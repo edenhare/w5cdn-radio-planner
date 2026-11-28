@@ -303,7 +303,7 @@
                   <div class="plan-actions">
                     <button type="button" class="btn btn-violet btn-sm" id="btnPlanExpandDmr" title="Expand DMR channels across standard talkgroups">Expand DMR</button>
                     <button type="button" class="btn btn-sm" id="btnPlanSaveRecipe" title="Save radio-agnostic YAML recipe">Save Recipe</button>
-                    <button type="button" class="btn btn-amber btn-sm" id="btnPlanReport" title="View &amp; print codeplug pocket reference card">Pocket Card / Report</button>
+                    <button type="button" class="btn btn-amber btn-sm" id="btnPlanReport" title="View &amp; print Channel Listing and Pocket Reference Card">Channel Listing</button>
                     <div class="export-inline-group">
                       <select id="exportProgrammerSelect" class="select select-sm export-prog-select" aria-label="Export CSV Format">
                         <option value="CHIRP">CHIRP CSV</option>
@@ -322,7 +322,7 @@
 
               <!-- Live Target Radio, Naming Format & Band Controls -->
               <section class="target-bar" id="targetBar">
-                <div class="pane-header-strip">
+                <div class="pane-header-strip" title="Double-click to collapse or expand">
                   <span class="section-label">Target Radio Hardware, Naming &amp; Bands</span>
                   <button type="button" class="btn btn-ghost btn-xs pane-toggle-btn" data-toggle-pane="targetBarBody" aria-expanded="true" title="Collapse or expand target radio &amp; bands pane">▾ Collapse</button>
                 </div>
@@ -347,7 +347,7 @@
 
               <!-- Telemetry KPI Chips, Filters, Multi-Select Delete & Undo Toolbar -->
               <section class="log-toolbar" id="logToolbar">
-                <div class="pane-header-strip">
+                <div class="pane-header-strip" title="Double-click to collapse or expand">
                   <span class="section-label">Band Telemetry &amp; Channel Filters</span>
                   <button type="button" class="btn btn-ghost btn-xs pane-toggle-btn" data-toggle-pane="logToolbarBody" aria-expanded="true" title="Collapse or expand band KPIs &amp; channel filters pane">▾ Collapse</button>
                 </div>
@@ -1124,12 +1124,12 @@
     </div>
   </div>
 
-  <!-- Modal: Printable Codeplug Pocket Reference Card / Plan Report -->
+  <!-- Modal: Printable Channel Listing & Pocket Reference Card -->
   <div class="modal-backdrop hidden" id="planReportBackdrop">
     <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="planReportTitle">
       <div class="modal-header">
         <div class="plan-title-block">
-          <h2 id="planReportTitle">Codeplug Pocket Reference Card &amp; Report</h2>
+          <h2 id="planReportTitle">Channel Listing &amp; Pocket Reference Card</h2>
           <span class="pill pill-blue" id="reportModePill">ROUTE_CORRIDOR</span>
         </div>
         <button type="button" class="btn btn-ghost btn-sm" data-close-modal="planReportBackdrop">✕</button>
@@ -1137,10 +1137,16 @@
       <div class="modal-body">
         <div class="report-meta-strip" id="reportMetaStrip"></div>
         <div class="report-kpi-grid" id="reportKpiGrid"></div>
+        <div class="report-view-bar">
+          <div class="segmented" role="tablist" aria-label="Reference Card Format">
+            <button type="button" role="tab" class="seg-btn active" id="btnReportViewFull" data-report-view="full" aria-selected="true">Channel Listing (Full)</button>
+            <button type="button" role="tab" class="seg-btn" id="btnReportViewPocket" data-report-view="pocket" aria-selected="false">Pocket Reference Card (Compact)</button>
+          </div>
+          <button type="button" class="btn btn-ghost btn-xs" id="btnReportRefresh">↻ Refresh</button>
+        </div>
         <div class="field">
           <label for="planReportText">
-            <span>Shareable / Printable Reference Text (Editable Before Copying or Saving)</span>
-            <button type="button" class="btn btn-ghost btn-xs" id="btnReportRefresh">↻ Refresh</button>
+            <span id="planReportTextLabel">Channel Listing (Full — Editable Before Copying or Saving)</span>
           </label>
           <textarea id="planReportText" class="textarea mono" rows="14" style="line-height:1.45; font-size:0.84em; white-space:pre;"></textarea>
         </div>
@@ -1149,7 +1155,7 @@
         <div class="plan-actions">
           <button type="button" class="btn btn-primary btn-sm" id="btnReportCopy">Copy Text</button>
           <button type="button" class="btn btn-sm" id="btnReportSaveTxt">Save .txt</button>
-          <button type="button" class="btn btn-success btn-sm" id="btnReportPrint">Print Pocket Card</button>
+          <button type="button" class="btn btn-success btn-sm" id="btnReportPrint">Print Channel Listing</button>
         </div>
         <button type="button" class="btn" data-close-modal="planReportBackdrop">Close</button>
       </div>

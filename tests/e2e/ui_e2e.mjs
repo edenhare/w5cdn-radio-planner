@@ -62,6 +62,29 @@ async function run() {
     await page.click('[data-toggle-pane="targetBarBody"]');
     assert.ok(!(await page.locator("#targetBarBody").evaluate((el) => el.classList.contains("hidden"))), "targetBarBody should expand");
 
+    // Verify double-clicking Target Radio Hardware & Band Telemetry header labels collapses/expands each pane
+    await page.dblclick("#targetBar .pane-header-strip .section-label");
+    assert.ok(
+      await page.locator("#targetBarBody").evaluate((el) => el.classList.contains("hidden")),
+      "Double-clicking Target Radio Hardware header should collapse targetBarBody",
+    );
+    await page.dblclick("#targetBar .pane-header-strip .section-label");
+    assert.ok(
+      !(await page.locator("#targetBarBody").evaluate((el) => el.classList.contains("hidden"))),
+      "Double-clicking Target Radio Hardware header again should expand targetBarBody",
+    );
+
+    await page.dblclick("#logToolbar .pane-header-strip .section-label");
+    assert.ok(
+      await page.locator("#logToolbarBody").evaluate((el) => el.classList.contains("hidden")),
+      "Double-clicking Band Telemetry header should collapse logToolbarBody",
+    );
+    await page.dblclick("#logToolbar .pane-header-strip .section-label");
+    assert.ok(
+      !(await page.locator("#logToolbarBody").evaluate((el) => el.classList.contains("hidden"))),
+      "Double-clicking Band Telemetry header again should expand logToolbarBody",
+    );
+
     // Verify dynamic channel filters (no "Repeaters" button, "Call" matches CALL tags, Wouxun KG-UV980P has no GMRS)
     const filterLabels = await page.locator("#channelTypeFilters [data-ch-filter]").allTextContents();
     assert.ok(!filterLabels.includes("Repeaters"), `Repeaters filter should not exist: ${filterLabels.join(",")}`);
@@ -126,11 +149,31 @@ async function run() {
     await page.selectOption("#targetRadioSelect", "btech_dmr6x2");
     await page.waitForTimeout(400);
 
-    // 3. Open Pocket Card / Report modal
+    // 3. Open Channel Listing & Pocket Reference Card modal and switch between Full and Compact views
+    assert.equal(
+      (await page.locator("#btnPlanReport").textContent()).trim(),
+      "Channel Listing",
+      "Route planner action button should be labeled 'Channel Listing'",
+    );
     await page.click("#btnPlanReport");
     await page.waitForSelector("#planReportBackdrop:not(.hidden)");
+    assert.ok(await page.locator("#btnReportViewFull").isVisible(), "Full Channel Listing selector missing");
+    assert.ok(await page.locator("#btnReportViewPocket").isVisible(), "Compact Pocket Reference Card selector missing");
+
     const reportText = await page.locator("#planReportText").inputValue();
-    assert.ok(reportText.includes("RADIOPLANNER CODEPLUG REFERENCE CARD"), "Pocket report missing header");
+    assert.ok(reportText.includes("RADIOPLANNER CODEPLUG REFERENCE CARD"), "Channel listing missing header");
+    assert.ok(reportText.includes("RX (MHz)"), "Channel listing should include full frequency columns");
+
+    await page.click("#btnReportViewPocket");
+    const pocketText = await page.locator("#planReportText").inputValue();
+    assert.ok(pocketText.includes("RADIOPLANNER CODEPLUG REFERENCE CARD"), "Pocket card missing header");
+    assert.ok(pocketText.includes("CH  NAME"), "Pocket card missing CH/NAME header");
+    assert.ok(pocketText.includes("LOCATION"), "Pocket card missing LOCATION header");
+    assert.ok(!pocketText.includes("RX (MHz)"), "Pocket card should omit full listing columns like RX (MHz)");
+
+    await page.click("#btnReportViewFull");
+    const restoredFullText = await page.locator("#planReportText").inputValue();
+    assert.ok(restoredFullText.includes("RX (MHz)"), "Switching back to Channel Listing should restore full listing");
     await page.click('#planReportBackdrop [data-close-modal="planReportBackdrop"]');
 
     // 4. Open Radios panel and verify Export YAML & Import YAML controls

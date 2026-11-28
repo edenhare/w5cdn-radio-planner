@@ -168,6 +168,8 @@
     cachedStates: [],
     activePlan: null,
     activeReport: null,
+    reportView: "full",
+    reportDrafts: { full: "", pocket: "" },
     builderMode: "ROUTE_CORRIDOR",
     waypoints: ["Tyler, TX", "Shreveport, LA", "Jackson, MS"],
     sequenceOrder: ["TEMPLATE:calling_channels", "ROUTE_PLAN", "TEMPLATE:noaa_wx_channels"],
@@ -1174,9 +1176,56 @@
   }
 
   // -------------------------------------------------------------------------
-  // Printable Pocket Reference Card / Plan Report Modal
+  // Printable Channel Listing & Compact Pocket Reference Card Modal
   // -------------------------------------------------------------------------
-  function populatePrintCard(report) {
+  function formatPocketLocation(ch) {
+    if (ch.city && ch.state) return `${ch.city}, ${ch.state}`;
+    if (ch.city) return ch.city;
+    const cleaned = String(ch.comment || "")
+      .replace(/^\[[^\]]+\]\s*/, "")
+      .replace(/\s+\d+(?:\.\d+)?\s*MHz\b.*$/i, "")
+      .trim();
+    return cleaned || "-";
+  }
+
+  function populatePrintCard(report, view = "full") {
+    if (!report) return;
+    if (view === "pocket") {
+      const pocketRowsHtml = (report.channels || [])
+        .map(
+          (ch) => `
+          <tr>
+            <td class="mono">${ch.number}</td>
+            <td class="mono"><strong>${escHtml(ch.name)}</strong></td>
+            <td>${escHtml(formatPocketLocation(ch))}</td>
+          </tr>`
+        )
+        .join("");
+
+      $("printCardContainer").innerHTML = `
+        <div class="print-card-pocket">
+          <div class="print-card-header">
+            <h3>RADIOPLANNER CODEPLUG REFERENCE CARD — ${escHtml(report.name)}</h3>
+            <div class="mono" style="font-size:7.5pt;">
+              Target Radio: ${escHtml(report.radio)} (${escHtml(report.radio_id || "")})<br/>
+              Generated: ${escHtml(report.generated_at)} | Operator: ${escHtml(report.operator)}
+            </div>
+          </div>
+          <table class="print-card-table">
+            <thead>
+              <tr>
+                <th>CH</th>
+                <th>NAME</th>
+                <th>LOCATION</th>
+              </tr>
+            </thead>
+            <tbody>${pocketRowsHtml}</tbody>
+          </table>
+        </div>
+      `;
+      return;
+    }
+
     const rowsHtml = (report.channels || [])
       .map((ch) => {
         const dup = ch.is_simplex ? "Simplex" : `${ch.offsetDir}${Number(ch.offset).toFixed(3)}`;
@@ -1203,7 +1252,7 @@
 
     $("printCardContainer").innerHTML = `
       <div class="print-card-header">
-        <h2 style="margin:0 0 4px 0;">RadioPlanner Pocket Reference Card — ${escHtml(report.name)}</h2>
+        <h2 style="margin:0 0 4px 0;">RadioPlanner Channel Listing — ${escHtml(report.name)}</h2>
         <div class="mono" style="font-size:9pt;">
           Target: ${escHtml(report.radio)} | Mode: ${escHtml(report.mode)} | Operator: ${escHtml(report.operator)} | Generated: ${escHtml(report.generated_at)}
         </div>
@@ -1227,12 +1276,42 @@
     `;
   }
 
+  function setReportView(view, preserveCurrentDraft = true) {
+    const nextView = view === "pocket" ? "pocket" : "full";
+    if (preserveCurrentDraft && state.activeReport) {
+      state.reportDrafts[state.reportView] = $("planReportText").value;
+    }
+    state.reportView = nextView;
+    document.querySelectorAll("[data-report-view]").forEach((btn) => {
+      const active = btn.dataset.reportView === nextView;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    const labelEl = $("planReportTextLabel");
+    if (labelEl) {
+      labelEl.textContent =
+        nextView === "pocket"
+          ? "Pocket Reference Card (Compact — Editable Before Copying or Saving)"
+          : "Channel Listing (Full — Editable Before Copying or Saving)";
+    }
+    const printBtn = $("btnReportPrint");
+    if (printBtn) {
+      printBtn.textContent = nextView === "pocket" ? "Print Pocket Card" : "Print Channel Listing";
+    }
+    $("planReportText").value = state.reportDrafts[nextView] || "";
+    populatePrintCard(state.activeReport, nextView);
+  }
+
   async function openPlanReportModal() {
     if (!state.activePlan) return;
     try {
       const report = await api("/api/codeplug/report");
       state.activeReport = report;
-      $("planReportTitle").textContent = `Pocket Reference Card — ${report.name}`;
+      state.reportDrafts = {
+        full: report.text || "",
+        pocket: report.pocket_text || "",
+      };
+      $("planReportTitle").textContent = `Channel Listing & Pocket Reference Card — ${report.name}`;
       $("reportModePill").textContent = report.mode;
       $("reportMetaStrip").innerHTML = `
         <span>Radio: <strong>${escHtml(report.radio)}</strong></span>
@@ -1250,8 +1329,7 @@
         <div class="report-kpi-card"><span class="report-kpi-label">DMR</span><span class="report-kpi-value">${k.dmr ?? 0}</span></div>
         <div class="report-kpi-card"><span class="report-kpi-label">Active Bands</span><span class="report-kpi-value">${k.bands_active ?? 0}</span></div>
       `;
-      $("planReportText").value = report.text || "";
-      populatePrintCard(report);
+      setReportView(state.reportView || "full", false);
       $("planReportBackdrop").classList.remove("hidden");
     } catch (err) {
       toast(`Could not load report: ${err.message}`, "error");
@@ -2330,12 +2408,20 @@
       if (savedCollapsed[`pane:${paneId}`] === true) {
         applyPaneCollapse(true);
       }
-      btn.addEventListener("click", () => {
+      const togglePane = () => {
         const nextCollapsed = !paneEl.classList.contains("hidden");
         savedCollapsed[`pane:${paneId}`] = nextCollapsed;
         persistCollapsedState();
         applyPaneCollapse(nextCollapsed);
-      });
+      };
+      btn.addEventListener("click", togglePane);
+      const headerStrip = btn.closest(".pane-header-strip");
+      if (headerStrip) {
+        headerStrip.addEventListener("dblclick", (e) => {
+          if (e.target.closest("button")) return;
+          togglePane();
+        });
+      }
     });
 
     document.querySelectorAll("details.collapsible-pane[data-pane-key]").forEach((detailsEl) => {
@@ -2614,22 +2700,32 @@
       }
     });
 
-    // Pocket Reference Card / Plan Report Modal Actions
+    // Channel Listing & Pocket Reference Card Modal Actions
+    document.querySelectorAll("[data-report-view]").forEach((btn) => {
+      btn.addEventListener("click", () => setReportView(btn.dataset.reportView, true));
+    });
     $("btnReportRefresh").addEventListener("click", openPlanReportModal);
     $("btnReportCopy").addEventListener("click", async () => {
       try {
         await navigator.clipboard.writeText($("planReportText").value);
-        toast("Pocket reference card copied to clipboard", "success");
+        const label = state.reportView === "pocket" ? "Pocket reference card" : "Channel listing";
+        toast(`${label} copied to clipboard`, "success");
       } catch {
         toast("Could not access clipboard", "error");
       }
     });
     $("btnReportSaveTxt").addEventListener("click", () => {
-      const fname = state.activeReport?.filename || "codeplug_pocket_card.txt";
+      const fname =
+        state.reportView === "pocket"
+          ? state.activeReport?.pocket_filename || "codeplug_pocket_card.txt"
+          : state.activeReport?.filename || "codeplug_channel_listing.txt";
       downloadTextFile(fname, $("planReportText").value, "text/plain;charset=utf-8");
       toast(`Saved ${fname}`, "success");
     });
-    $("btnReportPrint").addEventListener("click", () => window.print());
+    $("btnReportPrint").addEventListener("click", () => {
+      populatePrintCard(state.activeReport, state.reportView);
+      window.print();
+    });
 
     // Saved Recipes Drawer Actions
     $("recipesSearch").addEventListener("input", renderRecipesList);

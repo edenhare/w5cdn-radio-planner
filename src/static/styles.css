@@ -1391,6 +1391,16 @@ button, input, select, textarea {
   justify-content: space-between;
   gap: 8px;
   min-width: 0;
+  cursor: pointer;
+  user-select: none;
+}
+
+.report-view-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .target-bar-body {
@@ -2685,6 +2695,28 @@ table.tpl-sheet-table td {
     border: 1px solid var(--print-border);
     padding: 3px 5px;
     text-align: left;
+  }
+  .print-card-pocket {
+    max-width: 3.5in;
+    border: 1.5px solid var(--print-border);
+    padding: 5px 6px;
+  }
+  .print-card-pocket .print-card-header {
+    border-bottom: 1.5px solid var(--print-border);
+    padding-bottom: 4px;
+    margin-bottom: 5px;
+  }
+  .print-card-pocket h3 {
+    margin: 0 0 2px 0;
+    font-size: 9pt;
+    line-height: 1.2;
+  }
+  .print-card-pocket .print-card-table {
+    font-size: 7.5pt;
+  }
+  .print-card-pocket .print-card-table th,
+  .print-card-pocket .print-card-table td {
+    padding: 2px 4px;
   }
 }
 

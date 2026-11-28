@@ -473,12 +473,23 @@ function parseNetLoggerJsonToTemplate(opts: {
   };
 }
 
-function buildPocketReportText(
+function formatPocketLocation(ch: RadioChannel): string {
+  if (ch.city && ch.state) return `${ch.city}, ${ch.state}`;
+  if (ch.city) return ch.city;
+  const cleaned = (ch.comment || "")
+    .replace(/^\[[^\]]+\]\s*/, "")
+    .replace(/\s+\d+(?:\.\d+)?\s*MHz\b.*$/i, "")
+    .trim();
+  return cleaned || "-";
+}
+
+function buildChannelListingText(
   recipe: RadioPlannerRecipe,
   codeplug: CodeplugState,
   spec: TargetRadioSpec,
   summary: Record<string, unknown>,
   operatorCallsign: string,
+  generatedAt: string,
 ): string {
   const total = codeplug.channels.length;
   const endSlot = spec.startChannel + Math.max(total - 1, 0);
@@ -488,7 +499,7 @@ function buildPocketReportText(
     `Mode:         ${recipe.mode}`,
     `Target Radio: ${spec.brand} ${spec.model} (${spec.id}) | Slots ${spec.startChannel}..${endSlot} (${total}/${spec.maxChannels})`,
     `LCD Limit:    ${spec.maxNameLength} chars | Naming: ${recipe.radio_target.naming_format} | Format: ${recipe.radio_target.programmer_format || spec.programmerType}`,
-    `Generated:    ${utcNowIso()} | Operator: ${operatorCallsign}`,
+    `Generated:    ${generatedAt} | Operator: ${operatorCallsign}`,
   ];
   if (summary.subtitle) lines.push(`Coverage:     ${String(summary.subtitle)}`);
   if (Array.isArray(summary.states) && summary.states.length > 0) {
@@ -516,6 +527,32 @@ function buildPocketReportText(
     );
   }
   lines.push("-".repeat(78), `Total Channels: ${total}`);
+  return `${lines.join("\n")}\n`;
+}
+
+function buildPocketCardText(
+  codeplug: CodeplugState,
+  spec: TargetRadioSpec,
+  operatorCallsign: string,
+  generatedAt: string,
+): string {
+  const nameWidth = Math.max(12, Math.min(16, spec.maxNameLength));
+  const lines: string[] = [
+    `RADIOPLANNER CODEPLUG REFERENCE CARD — ${codeplug.name}`,
+    "=".repeat(78),
+    `Target Radio: ${spec.brand} ${spec.model} (${spec.id})`,
+    `Generated:    ${generatedAt} | Operator: ${operatorCallsign}`,
+    "-".repeat(78),
+    `${"CH".padStart(4)}  ${"NAME".padEnd(nameWidth)} LOCATION`,
+    "-".repeat(78),
+  ];
+
+  for (const ch of codeplug.channels) {
+    const loc = formatPocketLocation(ch);
+    lines.push(
+      `${String(ch.number).padStart(4)}  ${ch.name.slice(0, nameWidth).padEnd(nameWidth)} ${loc}`,
+    );
+  }
   return `${lines.join("\n")}\n`;
 }
 
@@ -2025,13 +2062,23 @@ export class ApiRouter {
     const simplexCnt = channels.filter((c) => channelIsSimplex(c)).length;
     const dmrCnt = channels.filter((c) => c.mode.toUpperCase() === "DMR").length;
     const opCall = this.workspace.prefsMgr.preferences.callsign;
-    const reportText = buildPocketReportText(sess.recipe, sess.codeplug, sess.radio_spec, summary, opCall);
+    const generatedAt = utcNowIso();
+    const channelListingText = buildChannelListingText(
+      sess.recipe,
+      sess.codeplug,
+      sess.radio_spec,
+      summary,
+      opCall,
+      generatedAt,
+    );
+    const pocketCardText = buildPocketCardText(sess.codeplug, sess.radio_spec, opCall, generatedAt);
+    const baseName = sanitizeFilename(sess.codeplug.name, "codeplug");
 
     return {
       name: sess.codeplug.name,
       mode: sess.recipe.mode,
       description: sess.recipe.description,
-      generated_at: utcNowIso(),
+      generated_at: generatedAt,
       operator: opCall,
       radio: `${sess.radio_spec.brand} ${sess.radio_spec.model}`,
       radio_id: sess.radio_spec.id,
@@ -2050,8 +2097,10 @@ export class ApiRouter {
         bands_active: Object.values(bandCounts).filter((v) => v > 0).length,
       },
       channels: channels.map(serializeChannel),
-      text: reportText,
-      filename: `${sanitizeFilename(sess.codeplug.name, "codeplug")}_pocket_card.txt`,
+      text: channelListingText,
+      filename: `${baseName}_channel_listing.txt`,
+      pocket_text: pocketCardText,
+      pocket_filename: `${baseName}_pocket_card.txt`,
     };
   }
 
