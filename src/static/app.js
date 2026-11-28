@@ -100,6 +100,15 @@
     Other: "#94a3b8",
   };
 
+  function getBandColor(band) {
+    if (BAND_PALETTE[band]) return BAND_PALETTE[band];
+    const low = String(band || "").trim().toLowerCase();
+    for (const [key, color] of Object.entries(BAND_PALETTE)) {
+      if (key.toLowerCase() === low) return color;
+    }
+    return "#10b981";
+  }
+
   const PRIMARY_SEQ_META = {
     ROUTE_CORRIDOR: { key: "ROUTE_PLAN", title: "Highway Route Corridor Repeaters", badge: "PRIMARY" },
     PROXIMITY_SEARCH: { key: "PROXIMITY_PLAN", title: "Radial Proximity Ring Repeaters", badge: "PRIMARY" },
@@ -737,15 +746,27 @@
     const activePrev = previews.find((p) => p.code === curNaming) || previews[0];
     $("targetNamingSample").textContent = activePrev ? activePrev.sample : "";
 
-    // Band Checkboxes + Optional Standard GMRS Toggle
-    const activeBands = new Set(recipe.radio_target.bands || []);
-    const hasGmrsCapable = (spec.supportedBands || []).includes("GMRS");
-    const hasGmrsStd = (recipe.sequence_order || []).includes("TEMPLATE:gmrs_channels");
+    // Band Checkboxes + Optional Standard GMRS Toggle (strictly limited to radio's supportedBands)
+    const latestRadioSpec = state.radios.find((r) => r.id === spec.id);
+    const effectiveSupportedBands = [];
+    const seenBandKeys = new Set();
+    for (const rawBand of (latestRadioSpec?.supportedBands || spec.supportedBands || [])) {
+      const band = String(rawBand || "").trim();
+      const key = band.toLowerCase();
+      if (!band || seenBandKeys.has(key)) continue;
+      seenBandKeys.add(key);
+      effectiveSupportedBands.push(band);
+    }
+    const activeBandsLower = new Set(
+      (recipe.radio_target.bands || []).map((b) => String(b || "").trim().toLowerCase())
+    );
+    const hasGmrsCapable = seenBandKeys.has("gmrs");
+    const hasGmrsStd = hasGmrsCapable && (recipe.sequence_order || []).includes("TEMPLATE:gmrs_channels");
     let bandsHtml = `<span class="section-label">Bands:</span>`;
-    bandsHtml += (spec.supportedBands || [])
+    bandsHtml += effectiveSupportedBands
       .map((band) => {
-        const checked = activeBands.has(band);
-        const dotColor = BAND_PALETTE[band] || "#10b981";
+        const checked = activeBandsLower.has(band.toLowerCase());
+        const dotColor = getBandColor(band);
         return `
         <label class="band-chip-label ${checked ? "active" : ""}">
           <input type="checkbox" data-target-band="${escHtml(band)}" ${checked ? "checked" : ""} />
@@ -1928,6 +1949,11 @@
       renderTemplatesPanel();
       renderRadiosPanel();
       renderRecipesList();
+      if (body.active_plan && body.active_plan.active) {
+        renderActivePlan(body.active_plan);
+      } else if (state.activePlan) {
+        renderActivePlan(state.activePlan);
+      }
       toast(body.message || "Configuration restored", "success");
     } catch (err) {
       toast(`Backup restore failed: ${err.message}`, "error");
@@ -2826,6 +2852,11 @@
         });
         state.radios = res.radios || [];
         renderRadiosPanel();
+        if (res.active_plan && res.active_plan.active) {
+          renderActivePlan(res.active_plan);
+        } else if (state.activePlan) {
+          renderActivePlan(state.activePlan);
+        }
         toast(res.message || `Imported radio profile from ${file.name}`, "success");
       } catch (err) {
         toast(`Radio YAML validation failed: ${err.message}`, "error");
@@ -2858,6 +2889,11 @@
           const res = await api(`/api/radios/${encodeURIComponent(spec.id)}`, { method: "DELETE" });
           state.radios = res.radios || [];
           renderRadiosPanel();
+          if (res.active_plan && res.active_plan.active) {
+            renderActivePlan(res.active_plan);
+          } else if (state.activePlan) {
+            renderActivePlan(state.activePlan);
+          }
           toast(`Deleted radio ${spec.id}`, "success");
         } catch (err) {
           toast(`Delete failed: ${err.message}`, "error");
@@ -2886,6 +2922,11 @@
         });
         state.radios = res.radios || [];
         renderRadiosPanel();
+        if (res.active_plan && res.active_plan.active) {
+          renderActivePlan(res.active_plan);
+        } else if (state.activePlan) {
+          renderActivePlan(state.activePlan);
+        }
         $("radioEditorBackdrop").classList.add("hidden");
         toast(res.message || "Radio saved", "success");
       } catch (err) {
@@ -2997,6 +3038,11 @@
         renderTemplatesPanel();
         renderRadiosPanel();
         renderRecipesList();
+        if (res.active_plan && res.active_plan.active) {
+          renderActivePlan(res.active_plan);
+        } else if (state.activePlan) {
+          renderActivePlan(state.activePlan);
+        }
         toast("Reloaded radios, templates, recipes & preferences from disk", "success");
       } catch (err) {
         toast(`Reload failed: ${err.message}`, "error");

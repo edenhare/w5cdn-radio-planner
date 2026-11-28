@@ -289,14 +289,46 @@ function defaultExportFilename(recipe: RadioPlannerRecipe, spec: TargetRadioSpec
   return `${sanitizeFilename(recipe.name, "codeplug")}-${spec.id}-${prog}-${mm}${dd}${yy}.csv`;
 }
 
+function hasBand(bands: readonly string[], target: string): boolean {
+  const needle = target.trim().toLowerCase();
+  return bands.some((b) => String(b).trim().toLowerCase() === needle);
+}
+
+function filterBandsForSpec(
+  requested: readonly string[],
+  spec: TargetRadioSpec,
+  allowAirbandPreview = false,
+): string[] {
+  const lowerToCanonical = new Map<string, string>();
+  for (const raw of spec.supportedBands || []) {
+    const clean = String(raw || "").trim();
+    const key = clean.toLowerCase();
+    if (clean && !lowerToCanonical.has(key)) {
+      lowerToCanonical.set(key, clean);
+    }
+  }
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of requested) {
+    const key = String(raw || "").trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    if (lowerToCanonical.has(key)) {
+      seen.add(key);
+      out.push(lowerToCanonical.get(key)!);
+    } else if (allowAirbandPreview && key === "airband") {
+      seen.add("airband");
+      out.push("Airband");
+    }
+  }
+  return out;
+}
+
 function defaultBandsForRadio(spec: TargetRadioSpec, mode: string, sequenceOrder: string[] = []): string[] {
   if (mode.toUpperCase() === "AVIATION_PLANNER") {
     const hasTemplates = sequenceOrder.some((k) => k.startsWith("TEMPLATE:"));
     return hasTemplates ? Array.from(new Set([...spec.supportedBands, "Airband"])) : ["Airband"];
   }
-  const isGmrsOnly =
-    spec.supportedBands.some((b) => b.toLowerCase() === "gmrs") &&
-    !spec.supportedBands.some((b) => b.toLowerCase() === "2m");
+  const isGmrsOnly = hasBand(spec.supportedBands, "GMRS") && !hasBand(spec.supportedBands, "2m");
   const hasGmrsTemplate = sequenceOrder.includes("TEMPLATE:gmrs_channels");
   const defaultAmateur = spec.supportedBands.filter((b) => {
     const low = b.toLowerCase();
@@ -593,11 +625,36 @@ export class ApiRouter {
     }));
   }
 
+  private refreshActiveSessionForRadioChanges(): void {
+    const sess = this.workspace.session;
+    if (!sess.recipe || !sess.codeplug || !sess.radio_spec) return;
+    if (this.workspace.radioMgr.hasRadio(sess.radio_spec.id)) {
+      const latestSpec = this.workspace.radioMgr.getRadio(sess.radio_spec.id);
+      if (JSON.stringify(latestSpec) !== JSON.stringify(sess.radio_spec)) {
+        const supportsGmrs = hasBand(latestSpec.supportedBands, "GMRS");
+        this.handleCodeplugUpdate({
+          radio_id: latestSpec.id,
+          naming_format: sess.recipe.radio_target.naming_format,
+          bands: filterBandsForSpec(
+            sess.recipe.radio_target.bands,
+            latestSpec,
+            sess.recipe.mode === "AVIATION_PLANNER",
+          ),
+          include_gmrs_std: supportsGmrs && sess.recipe.sequence_order.includes("TEMPLATE:gmrs_channels"),
+          radio_changed: false,
+        });
+        return;
+      }
+    }
+    this.workspace.reconcileSessionRadioSpec();
+  }
+
   private serializeActivePlan(message = ""): Record<string, unknown> {
     const sess = this.workspace.session;
     if (!sess.recipe || !sess.codeplug || !sess.radio_spec) {
       return { active: false };
     }
+    this.workspace.reconcileSessionRadioSpec();
     return {
       active: true,
       message,
@@ -633,12 +690,14 @@ export class ApiRouter {
       // ─── Workspace reload (hand-edited files on disk) ─────────────────────
       if (method === "POST" && p === "/api/workspace/reload") {
         this.workspace.reloadAll();
+        this.refreshActiveSessionForRadioChanges();
         return jsonResponse({
           reloaded: true,
           preferences: this.serializePreferences(),
           radios: this.serializeRadios(),
           templates: this.serializeTemplates(),
           recipes: this.serializeRecipes(),
+          active_plan: this.serializeActivePlan(),
         });
       }
 
@@ -1033,11 +1092,13 @@ export class ApiRouter {
         const yamlText = typeof body.yaml_text === "string" ? body.yaml_text : String(body.content ?? "");
         const filename = cleanSingleLine(body.filename ?? "imported_radio.yaml", 120) || "imported_radio.yaml";
         const spec = this.workspace.radioMgr.importRadioYaml(yamlText, filename);
+        this.refreshActiveSessionForRadioChanges();
         return jsonResponse({
           imported: true,
           radio: spec,
           message: `Validated and imported radio profile '${spec.brand} ${spec.model}' (${spec.id}).`,
           radios: this.serializeRadios(),
+          active_plan: this.serializeActivePlan(),
         });
       }
 
@@ -1068,7 +1129,13 @@ export class ApiRouter {
         const radioId = cleanSingleLine(decodeURIComponent(radioDeleteMatch[1]), 64);
         const deleted = this.workspace.radioMgr.deleteUserRadio(radioId);
         if (!deleted) throw new ApiError(404, `Custom user radio '${radioId}' not found.`);
-        return jsonResponse({ deleted: true, id: radioId, radios: this.serializeRadios() });
+        this.refreshActiveSessionForRadioChanges();
+        return jsonResponse({
+          deleted: true,
+          id: radioId,
+          radios: this.serializeRadios(),
+          active_plan: this.serializeActivePlan(),
+        });
       }
 
       // ─── Backup & Restore ─────────────────────────────────────────────────
@@ -1092,12 +1159,14 @@ export class ApiRouter {
       if (method === "POST" && p === "/api/backup/restore") {
         const rawBuf = req.bodyBuffer ?? Buffer.from(req.bodyText ?? "", "utf-8");
         const res = await restoreConfigBackupZipBytes(this.workspace, rawBuf);
+        this.refreshActiveSessionForRadioChanges();
         return jsonResponse({
           ...res,
           preferences: this.serializePreferences(),
           radios: this.serializeRadios(),
           templates: this.serializeTemplates(),
           recipes: this.serializeRecipes(),
+          active_plan: this.serializeActivePlan(),
         });
       }
 
@@ -1159,16 +1228,25 @@ export class ApiRouter {
     } else {
       const defPref = this.workspace.prefsMgr.preferences.defaultRadioId;
       radioId = defPref && this.workspace.radioMgr.hasRadio(defPref) ? defPref : allRadios[0].id;
-      if (mode === "AVIATION_PLANNER" && !this.workspace.radioMgr.getRadio(radioId).supportedBands.includes("Airband")) {
-        const airRadio = allRadios.find((r) => r.supportedBands.includes("Airband"));
+      if (mode === "AVIATION_PLANNER" && !hasBand(this.workspace.radioMgr.getRadio(radioId).supportedBands, "Airband")) {
+        const airRadio = allRadios.find((r) => hasBand(r.supportedBands, "Airband"));
         if (airRadio) radioId = airRadio.id;
       }
     }
 
     const radioSpec = this.workspace.radioMgr.getRadio(radioId);
-    const submittedBands = Array.isArray(body.bands)
+    const radioSupportsGmrs = hasBand(radioSpec.supportedBands, "GMRS");
+    if (!radioSupportsGmrs) {
+      sequenceOrder = sequenceOrder.filter((k) => k !== "TEMPLATE:gmrs_channels");
+    }
+    const rawSubmittedBands = Array.isArray(body.bands)
       ? body.bands.map((b) => String(b).trim()).filter(Boolean)
       : [];
+    const submittedBands = filterBandsForSpec(
+      rawSubmittedBands,
+      radioSpec,
+      mode === "AVIATION_PLANNER",
+    );
     let bands = submittedBands.length > 0 ? submittedBands : defaultBandsForRadio(radioSpec, mode, sequenceOrder);
     const submittedNaming = typeof body.naming_format === "string" ? body.naming_format.trim().toUpperCase() : "";
     const namingFormat = submittedNaming || this.smartDefaultNaming(radioSpec, mode);
@@ -1203,7 +1281,7 @@ export class ApiRouter {
       if (sequenceOrder.length === 0) {
         sequenceOrder = ["TEMPLATE:calling_channels", "ROUTE_PLAN", "TEMPLATE:noaa_wx_channels"];
       }
-      if (radioSpec.supportedBands.includes("GMRS") && !radioSpec.supportedBands.includes("2m")) {
+      if (radioSupportsGmrs && !hasBand(radioSpec.supportedBands, "2m")) {
         if (!sequenceOrder.includes("TEMPLATE:gmrs_channels")) {
           sequenceOrder = ["TEMPLATE:gmrs_channels", ...sequenceOrder];
         }
@@ -1293,7 +1371,7 @@ export class ApiRouter {
       if (sequenceOrder.length === 0) {
         sequenceOrder = ["TEMPLATE:calling_channels", "PROXIMITY_PLAN", "TEMPLATE:noaa_wx_channels"];
       }
-      if (radioSpec.supportedBands.includes("GMRS") && !radioSpec.supportedBands.includes("2m")) {
+      if (radioSupportsGmrs && !hasBand(radioSpec.supportedBands, "2m")) {
         if (!sequenceOrder.includes("TEMPLATE:gmrs_channels")) {
           sequenceOrder = ["TEMPLATE:gmrs_channels", ...sequenceOrder];
         }
@@ -1384,7 +1462,7 @@ export class ApiRouter {
         sequenceOrder = ["AVIATION_BLOCK"];
       }
 
-      if (!radioSpec.supportedBands.includes("Airband")) {
+      if (!hasBand(radioSpec.supportedBands, "Airband")) {
         notices.push({
           level: "warning",
           message: `${radioSpec.brand} ${radioSpec.model} does not list 'Airband' (108–137 MHz AM) in its supported hardware bands. Airband channels are shown below for preview, or switch to an Airband-capable radio.`,
@@ -1537,31 +1615,40 @@ export class ApiRouter {
 
     const isRadioSwitch =
       radioChanged || (sess.radio_spec !== null && sess.radio_spec.id !== spec.id && reqBands.length === 0);
-    const isGmrsOnly = spec.supportedBands.includes("GMRS") && !spec.supportedBands.includes("2m");
+    const supportsGmrs = hasBand(spec.supportedBands, "GMRS");
+    const isGmrsOnly = supportsGmrs && !hasBand(spec.supportedBands, "2m");
+    const isAviationMode = sess.recipe.mode === "AVIATION_PLANNER";
 
     let activeNaming: string;
     let activeBands: string[];
     let seq = [...sess.recipe.sequence_order];
 
+    if (!supportsGmrs) {
+      seq = seq.filter((k) => k !== "TEMPLATE:gmrs_channels");
+    }
+
     if (isRadioSwitch) {
       activeNaming = !reqNaming || radioChanged ? this.smartDefaultNaming(spec, sess.recipe.mode) : reqNaming;
-      activeBands = defaultBandsForRadio(spec, sess.recipe.mode, seq);
       if (isGmrsOnly && !seq.includes("TEMPLATE:gmrs_channels")) {
         seq = ["TEMPLATE:gmrs_channels", ...seq];
       }
+      activeBands = defaultBandsForRadio(spec, sess.recipe.mode, seq);
     } else {
       activeNaming = reqNaming || sess.recipe.radio_target.naming_format || this.smartDefaultNaming(spec, sess.recipe.mode);
       activeBands =
         reqBands.length > 0
-          ? reqBands.filter((b) => spec.supportedBands.includes(b))
-          : sess.recipe.radio_target.bands.filter((b) => spec.supportedBands.includes(b));
+          ? filterBandsForSpec(reqBands, spec, isAviationMode)
+          : filterBandsForSpec(sess.recipe.radio_target.bands, spec, isAviationMode);
       if (activeBands.length === 0) {
         activeBands = defaultBandsForRadio(spec, sess.recipe.mode, seq);
       }
-      if (spec.supportedBands.includes("GMRS")) {
+      if (supportsGmrs) {
         if (includeGmrsStd) {
           if (!seq.includes("TEMPLATE:gmrs_channels")) seq = ["TEMPLATE:gmrs_channels", ...seq];
-          if (!activeBands.includes("GMRS")) activeBands.push("GMRS");
+          if (!hasBand(activeBands, "GMRS")) {
+            const gmrsCanonical = spec.supportedBands.find((b) => b.toLowerCase() === "gmrs") || "GMRS";
+            activeBands.push(gmrsCanonical);
+          }
         } else {
           seq = seq.filter((k) => k !== "TEMPLATE:gmrs_channels");
         }
@@ -1620,7 +1707,7 @@ export class ApiRouter {
     });
 
     const notices: Array<{ level: string; message: string }> = [];
-    if (updatedRecipe.mode === "AVIATION_PLANNER" && !spec.supportedBands.includes("Airband")) {
+    if (updatedRecipe.mode === "AVIATION_PLANNER" && !hasBand(spec.supportedBands, "Airband")) {
       notices.push({
         level: "warning",
         message: `${spec.brand} ${spec.model} does not list 'Airband' in its supported hardware bands.`,
@@ -2124,9 +2211,18 @@ export class ApiRouter {
       ? this.workspace.radioMgr.getRadio(cleanId).columns
       : [];
 
-    const bands = Array.isArray(body.supportedBands)
+    const rawBands = Array.isArray(body.supportedBands)
       ? body.supportedBands.map((b) => cleanSingleLine(b, 24)).filter(Boolean)
       : ["2m", "70cm", "WX"];
+    const bands: string[] = [];
+    const seenBandKeys = new Set<string>();
+    for (const b of rawBands) {
+      const key = b.toLowerCase();
+      if (!seenBandKeys.has(key)) {
+        seenBandKeys.add(key);
+        bands.push(b);
+      }
+    }
     const modes = Array.isArray(body.supportedModes)
       ? body.supportedModes.map((m) => cleanSingleLine(m, 16).toUpperCase()).filter(Boolean)
       : ["FM"];
@@ -2153,11 +2249,13 @@ export class ApiRouter {
     };
 
     this.workspace.radioMgr.saveUserRadio(spec);
+    this.refreshActiveSessionForRadioChanges();
     return {
       saved: true,
       radio: spec,
       message: `Saved radio specification ${spec.brand} ${spec.model}`,
       radios: this.serializeRadios(),
+      active_plan: this.serializeActivePlan(),
     };
   }
 

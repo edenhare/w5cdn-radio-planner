@@ -71,12 +71,47 @@ async function run() {
     assert.ok(callPillTexts.length > 0 && callPillTexts.every((t) => t === "CALL"), `Expected all filtered rows to have CALL tag, got ${callPillTexts.join(",")}`);
     await page.click('#channelTypeFilters [data-ch-filter="ALL"]');
 
+    // Verify every configured radio renders strictly its own supportedBands and only shows GMRS selectors if supported
+    const allRadios = await page.evaluate(async () => {
+      const res = await fetch("/api/radios");
+      const data = await res.json();
+      return data.radios || [];
+    });
+    assert.ok(allRadios.length >= 8, `Expected >=8 configured radios, got ${allRadios.length}`);
+    for (const radio of allRadios) {
+      await page.selectOption("#targetRadioSelect", radio.id);
+      await page.waitForFunction(
+        (expectedId) => {
+          const sel = document.getElementById("targetRadioSelect");
+          return sel && sel.value === expectedId;
+        },
+        radio.id,
+      );
+      await page.waitForTimeout(150);
+      const renderedBands = await page.locator("#targetBandsRow [data-target-band]").evaluateAll((els) =>
+        els.map((e) => e.getAttribute("data-target-band")),
+      );
+      const hasStdGmrs = (await page.locator("#chkTargetGmrsStd").count()) > 0;
+      const expectsGmrs = radio.supportedBands.some((b) => String(b).toLowerCase() === "gmrs");
+      assert.deepEqual(
+        renderedBands,
+        radio.supportedBands,
+        `Radio ${radio.id} rendered bands [${renderedBands.join(",")}] instead of [${radio.supportedBands.join(",")}]`,
+      );
+      assert.equal(
+        hasStdGmrs,
+        expectsGmrs,
+        `Radio ${radio.id} Std GMRS checkbox presence (${hasStdGmrs}) did not match GMRS support (${expectsGmrs})`,
+      );
+    }
+
     await page.selectOption("#targetRadioSelect", "wouxun_kg_uv980p");
     await page.waitForTimeout(300);
     const uv980pBands = await page.locator("#targetBandsRow [data-target-band]").evaluateAll((els) =>
       els.map((e) => e.getAttribute("data-target-band")),
     );
     assert.ok(!uv980pBands.includes("GMRS"), `KG-UV980P should not list GMRS band: ${uv980pBands.join(",")}`);
+    assert.equal(await page.locator("#chkTargetGmrsStd").count(), 0, "KG-UV980P should not render Std GMRS checkbox");
 
     // Verify Save Recipe modal edits plan name and description
     await page.click("#btnPlanSaveRecipe");
