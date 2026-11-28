@@ -118,10 +118,23 @@ describe("Phase 2: ApiRouter Full Parity, Hand-Edit YAML & Backup/Restore", () =
     expect(undoRes.status).toBe(200);
     expect((undoRes.data.codeplug as { total_channels: number }).total_channels).toBe(countBefore);
 
-    // Pocket report & CSV export
+    // Channel listing & compact Pocket Reference Card report + CSV export
     const report = await apiJson("GET", "/api/codeplug/report");
     expect(report.status).toBe(200);
-    expect(String(report.data.text)).toContain("RADIOPLANNER CODEPLUG REFERENCE CARD");
+    const fullText = String(report.data.text);
+    const pocketText = String(report.data.pocket_text);
+    expect(fullText).toContain("RADIOPLANNER CODEPLUG REFERENCE CARD");
+    expect(fullText).toContain("RX (MHz)");
+    expect(String(report.data.filename)).toContain("_channel_listing.txt");
+    expect(pocketText).toContain("RADIOPLANNER CODEPLUG REFERENCE CARD");
+    expect(pocketText).toContain("Target Radio:");
+    expect(pocketText).toContain("Generated:");
+    expect(pocketText).toContain("Operator:");
+    expect(pocketText).toContain("CH  NAME");
+    expect(pocketText).toContain("LOCATION");
+    expect(pocketText).not.toContain("RX (MHz)");
+    expect(pocketText).not.toContain("TONE");
+    expect(String(report.data.pocket_filename)).toContain("_pocket_card.txt");
 
     const csvRes = await router.handle({
       method: "POST",
