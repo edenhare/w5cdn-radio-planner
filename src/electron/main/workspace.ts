@@ -5,6 +5,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { channelBand } from "../shared/sanitize";
 import {
   RadioChannel,
   RadioPlannerRecipe,
@@ -208,12 +209,170 @@ export class WebWorkspace {
       const restored = ActivePlanSessionState.fromPersistedDict(parsed);
       if (restored.codeplug) {
         this.session = restored;
+        this.reconcileSessionRadioSpec();
         return true;
       }
     } catch {
       // Ignore corrupt session
     }
     return false;
+  }
+
+  /**
+   * Reconciles any active persisted session against the authoritative TargetRadioSpec
+   * currently loaded in RadioManager (e.g. after app upgrades or radio profile edits).
+   * Strips unsupported bands, removes TEMPLATE:gmrs_channels when GMRS is unsupported,
+   * and drops any cached codeplug/map channels on unsupported bands.
+   */
+  reconcileSessionRadioSpec(): boolean {
+    const sess = this.session;
+    if (!sess.recipe || !sess.codeplug || !sess.radio_spec) {
+      return false;
+    }
+
+    const currentSpec = this.radioMgr.hasRadio(sess.radio_spec.id)
+      ? this.radioMgr.getRadio(sess.radio_spec.id)
+      : sess.radio_spec;
+
+    const specChanged = JSON.stringify(currentSpec) !== JSON.stringify(sess.radio_spec);
+    const mode = String(sess.recipe.mode || "ROUTE_CORRIDOR").toUpperCase();
+    const isAviation = mode === "AVIATION_PLANNER";
+
+    const lowerToCanonical = new Map<string, string>();
+    for (const band of currentSpec.supportedBands || []) {
+      const clean = String(band || "").trim();
+      const key = clean.toLowerCase();
+      if (clean && !lowerToCanonical.has(key)) {
+        lowerToCanonical.set(key, clean);
+      }
+    }
+    const supportsGmrs = lowerToCanonical.has("gmrs");
+
+    // 1. Reconcile sequence_order (strip GMRS standard template if radio does not support GMRS)
+    const nextSeq = supportsGmrs
+      ? [...sess.recipe.sequence_order]
+      : sess.recipe.sequence_order.filter((k) => k !== "TEMPLATE:gmrs_channels");
+    const seqChanged = JSON.stringify(nextSeq) !== JSON.stringify(sess.recipe.sequence_order);
+
+    // 2. Reconcile active bands strictly against currentSpec.supportedBands
+    const nextBands: string[] = [];
+    const seenNextBands = new Set<string>();
+    for (const rawBand of sess.recipe.radio_target.bands || []) {
+      const key = String(rawBand || "").trim().toLowerCase();
+      if (!key || seenNextBands.has(key)) continue;
+      if (lowerToCanonical.has(key)) {
+        seenNextBands.add(key);
+        nextBands.push(lowerToCanonical.get(key)!);
+      } else if (isAviation && key === "airband") {
+        seenNextBands.add("airband");
+        nextBands.push("Airband");
+      }
+    }
+    if (nextBands.length === 0) {
+      if (isAviation) {
+        const hasTemplates = nextSeq.some((k) => k.startsWith("TEMPLATE:"));
+        nextBands.push(
+          ...(hasTemplates
+            ? Array.from(new Set([...currentSpec.supportedBands, "Airband"]))
+            : ["Airband"]),
+        );
+      } else {
+        const isGmrsOnly = supportsGmrs && !lowerToCanonical.has("2m");
+        const hasGmrsTemplate = nextSeq.includes("TEMPLATE:gmrs_channels");
+        const fallback = currentSpec.supportedBands.filter((b) => {
+          const low = b.toLowerCase();
+          if (low === "airband") return false;
+          if (low === "gmrs" && !isGmrsOnly && !hasGmrsTemplate) return false;
+          return true;
+        });
+        nextBands.push(...(fallback.length > 0 ? fallback : [...currentSpec.supportedBands]));
+      }
+    }
+    const bandsChanged = JSON.stringify(nextBands) !== JSON.stringify(sess.recipe.radio_target.bands);
+
+    // 3. Reconcile supported modes
+    const nextModes = Array.from(
+      new Set([...currentSpec.supportedModes, ...(isAviation ? ["AM"] : [])]),
+    );
+    const modesChanged = JSON.stringify(nextModes) !== JSON.stringify(sess.recipe.radio_target.modes);
+
+    // 4. Filter any cached channels on bands no longer supported by the radio
+    const allowedChannelBands = new Set<string>(lowerToCanonical.keys());
+    if (isAviation) allowedChannelBands.add("airband");
+
+    const origChannels = sess.codeplug.channels;
+    const keptIndices: number[] = [];
+    if (allowedChannelBands.size > 0) {
+      origChannels.forEach((ch, idx) => {
+        if (allowedChannelBands.has(channelBand(ch.rxFreq).toLowerCase())) {
+          keptIndices.push(idx);
+        }
+      });
+    } else {
+      origChannels.forEach((_, idx) => keptIndices.push(idx));
+    }
+    const channelsChanged = keptIndices.length !== origChannels.length;
+
+    if (!specChanged && !seqChanged && !bandsChanged && !modesChanged && !channelsChanged) {
+      return false;
+    }
+
+    sess.radio_spec = currentSpec;
+    sess.recipe = {
+      ...sess.recipe,
+      sequence_order: nextSeq,
+      radio_target: {
+        ...sess.recipe.radio_target,
+        radio_id: currentSpec.id,
+        programmer_format: currentSpec.programmerType,
+        bands: nextBands,
+        modes: nextModes,
+      },
+    };
+
+    if (channelsChanged) {
+      const startSlot = Math.max(0, currentSpec.startChannel ?? 1);
+      const filteredChannels = keptIndices.map((i, idx) => ({
+        ...origChannels[i],
+        number: startSlot + idx,
+      }));
+      sess.codeplug = {
+        name: sess.codeplug.name,
+        channels: filteredChannels,
+      };
+      if (sess.raw_channels.length === origChannels.length) {
+        sess.raw_channels = keptIndices.map((i, idx) => ({
+          ...sess.raw_channels[i],
+          number: startSlot + idx,
+        }));
+      }
+    }
+
+    // Recompute summary band_counts & drop unsupported bands from map_data.channels
+    const counts: Record<string, number> = {};
+    for (const b of nextBands) counts[b] = 0;
+    for (const ch of sess.codeplug.channels) {
+      const b = channelBand(ch.rxFreq);
+      counts[b] = (counts[b] ?? 0) + 1;
+    }
+    sess.summary_data = {
+      ...sess.summary_data,
+      band_counts: counts,
+    };
+
+    if (Array.isArray(sess.map_data.channels)) {
+      const activeBandKeys = new Set(nextBands.map((b) => b.toLowerCase()));
+      sess.map_data = {
+        ...sess.map_data,
+        channels: (sess.map_data.channels as Array<Record<string, unknown>>).filter((mc) => {
+          const bandKey = String(mc.band || "").toLowerCase();
+          return !bandKey || (allowedChannelBands.has(bandKey) && (activeBandKeys.has(bandKey) || (counts[String(mc.band)] ?? 0) > 0));
+        }),
+      };
+    }
+
+    this.saveSession();
+    return true;
   }
 
   reloadAll(): void {
@@ -228,5 +387,6 @@ export class WebWorkspace {
       this.prefsMgr.tokens.qrzUsername,
       this.prefsMgr.tokens.qrzPassword,
     );
+    this.reconcileSessionRadioSpec();
   }
 }

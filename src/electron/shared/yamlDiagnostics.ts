@@ -229,7 +229,17 @@ export function validateRadioSpec(raw: Record<string, unknown>, sourceLabel?: st
   const allowedSpecialChars =
     typeof raw.allowedSpecialChars === "string" ? raw.allowedSpecialChars : " -_./#";
 
-  const supportedBands = raw.supportedBands !== undefined ? asStringArray(raw.supportedBands) : ["2m", "70cm"];
+  const rawSupportedBands =
+    raw.supportedBands !== undefined ? asStringArray(raw.supportedBands) : ["2m", "70cm"];
+  const supportedBands: string[] = [];
+  const seenBandKeys = new Set<string>();
+  for (const b of rawSupportedBands) {
+    const key = b.toLowerCase();
+    if (!seenBandKeys.has(key)) {
+      seenBandKeys.add(key);
+      supportedBands.push(b);
+    }
+  }
   if (supportedBands.length === 0) {
     issues.push("Field 'supportedBands' must contain at least one band (e.g. ['2m', '70cm']).");
   }

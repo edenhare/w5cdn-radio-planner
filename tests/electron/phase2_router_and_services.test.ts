@@ -273,6 +273,127 @@ describe("Phase 2: ApiRouter Full Parity, Hand-Edit YAML & Backup/Restore", () =
     expect(String(evilRes.body)).toContain("unsafe path");
   });
 
+  it("reconciles stale persisted session radio_spec and live radio edits so unsupported bands never leak", async () => {
+    // 1. Generate an active plan on wouxun_kg_uv980p
+    const gen = await apiJson("POST", "/api/plan/generate", {
+      mode: "ROUTE_CORRIDOR",
+      waypoints: ["Tyler, TX", "Shreveport, LA"],
+      corridor_width: 25,
+      radio_id: "wouxun_kg_uv980p",
+    });
+    expect(gen.status).toBe(200);
+    const genSpec = gen.data.radio_spec as { supportedBands: string[] };
+    expect(genSpec.supportedBands).not.toContain("GMRS");
+
+    // 2. Simulate an older persisted session.json that still cached GMRS on wouxun_kg_uv980p
+    const sessPath = path.join(tmpDir, "session.json");
+    const persisted = JSON.parse(fs.readFileSync(sessPath, "utf-8")) as {
+      radio_spec: { supportedBands: string[] };
+      recipe: { radio_target: { bands: string[] }; sequence_order: string[] };
+      codeplug: { channels: Array<Record<string, unknown>> };
+    };
+    persisted.radio_spec.supportedBands = ["10m", "6m", "2m", "70cm", "GMRS", "Airband", "WX"];
+    persisted.recipe.radio_target.bands = ["10m", "6m", "GMRS"];
+    persisted.recipe.sequence_order = ["TEMPLATE:gmrs_channels", ...persisted.recipe.sequence_order];
+    persisted.codeplug.channels.push({
+      number: 999,
+      name: "GMRS 1",
+      callsign: null,
+      rxFreq: 462.5625,
+      txFreq: 462.5625,
+      offset: 0,
+      offsetDir: "off",
+      mode: "FM",
+      power: "High",
+      toneMode: "None",
+      ctcss: "None",
+      rxCtcss: "None",
+      dcs: "None",
+      rxDcs: "None",
+      dcsPolarity: "NN",
+      bandwidth: "25KHz",
+      city: null,
+      state: null,
+      lat: null,
+      lon: null,
+      specialType: "GMRS",
+      colorCode: null,
+      timeSlot: null,
+      dmrId: null,
+      contact: null,
+      comment: "[GMRS] Stale channel",
+    });
+    fs.writeFileSync(sessPath, JSON.stringify(persisted, null, 2), "utf-8");
+
+    // 3. Reload into a fresh workspace + router: stale GMRS spec, bands, template, and channels are stripped
+    const wsReloaded = new WebWorkspace({ baseDir: tmpDir, loadPersistedSession: true, offlineOnly: true });
+    const routerReloaded = new ApiRouter(wsReloaded, "0.3.0");
+    const cfgRes = await routerReloaded.handle({
+      method: "GET",
+      pathname: "/api/config",
+      query: new URLSearchParams(),
+    });
+    expect(cfgRes.status).toBe(200);
+    const cfgData = JSON.parse(String(cfgRes.body)) as {
+      active_plan: {
+        radio_spec: { supportedBands: string[] };
+        recipe: { radio_target: { bands: string[] }; sequence_order: string[] };
+        codeplug: { channels: Array<{ band: string }> };
+      };
+    };
+    expect(cfgData.active_plan.radio_spec.supportedBands).toEqual(["10m", "6m", "2m", "70cm", "Airband", "WX"]);
+    expect(cfgData.active_plan.recipe.radio_target.bands).toEqual(["10m", "6m"]);
+    expect(cfgData.active_plan.recipe.sequence_order).not.toContain("TEMPLATE:gmrs_channels");
+    expect(cfgData.active_plan.codeplug.channels.some((c) => c.band === "GMRS")).toBe(false);
+
+    // 4. Switching from a GMRS-capable radio with Std GMRS enabled to a non-GMRS radio clears TEMPLATE:gmrs_channels
+    const toGmrs = await apiJson("POST", "/api/codeplug/update", {
+      radio_id: "wouxun_kg_1000g",
+      radio_changed: true,
+    });
+    expect(toGmrs.status).toBe(200);
+    expect((toGmrs.data.recipe as { sequence_order: string[] }).sequence_order).toContain("TEMPLATE:gmrs_channels");
+
+    const toNonGmrs = await apiJson("POST", "/api/codeplug/update", {
+      radio_id: "alinco_dr735t",
+      radio_changed: true,
+    });
+    expect(toNonGmrs.status).toBe(200);
+    expect((toNonGmrs.data.radio_spec as { supportedBands: string[] }).supportedBands).not.toContain("GMRS");
+    expect((toNonGmrs.data.recipe as { sequence_order: string[] }).sequence_order).not.toContain("TEMPLATE:gmrs_channels");
+    expect((toNonGmrs.data.recipe as { radio_target: { bands: string[] } }).radio_target.bands).not.toContain("GMRS");
+
+    // 5. Editing the active radio profile to remove GMRS immediately updates active_plan
+    await apiJson("POST", "/api/codeplug/update", {
+      radio_id: "baofeng_5rm",
+      radio_changed: true,
+    });
+    await apiJson("POST", "/api/codeplug/update", {
+      radio_id: "baofeng_5rm",
+      bands: ["2m", "70cm", "GMRS"],
+      include_gmrs_std: true,
+      radio_changed: false,
+    });
+    const editedRadio = await apiJson("POST", "/api/radios", {
+      id: "baofeng_5rm",
+      brand: "Baofeng",
+      model: "5RM",
+      maxChannels: 999,
+      maxNameLength: 10,
+      programmerType: "RT_SYSTEMS",
+      supportedBands: ["2m", "70cm", "WX"],
+      supportedModes: ["FM"],
+    });
+    expect(editedRadio.status).toBe(200);
+    const updatedPlan = editedRadio.data.active_plan as {
+      radio_spec: { supportedBands: string[] };
+      recipe: { radio_target: { bands: string[] }; sequence_order: string[] };
+    };
+    expect(updatedPlan.radio_spec.supportedBands).toEqual(["2m", "70cm", "WX"]);
+    expect(updatedPlan.recipe.radio_target.bands).toEqual(["2m", "70cm"]);
+    expect(updatedPlan.recipe.sequence_order).not.toContain("TEMPLATE:gmrs_channels");
+  });
+
   it("serves static UI and API over ephemeral localhost testServer", async () => {
     const srv = await startTestServer({ baseDir: tmpDir, offlineOnly: true });
     try {
