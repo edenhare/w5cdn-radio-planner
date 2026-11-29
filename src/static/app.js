@@ -3326,6 +3326,56 @@
       $("radProg").value = "VENDOR_CPS";
       updateRadColMapPreview();
     });
+    $("btnRadMapLoadDm32")?.addEventListener("click", () => {
+      const dm32Spec = state.radios.find((r) => r.id === "baofeng_dm32uv");
+      const dm32Preset = dm32Spec?.columnMappings?.length
+        ? dm32Spec.columnMappings
+        : [
+            { header: "No.", source: "number" },
+            { header: "Channel Name", source: "name" },
+            { header: "Channel Type", source: "channelType" },
+            { header: "RX Frequency[MHz]", source: "rxFreq", decimals: 5 },
+            { header: "TX Frequency[MHz]", source: "txFreq", decimals: 5 },
+            { header: "Power", source: "power", defaultValue: "High", valueMap: { High: "High", Mid: "Middle", Low: "Low" } },
+            { header: "Band Width", source: "bandwidth", defaultValue: "12.5KHz" },
+            { header: "Scan List", source: "static", defaultValue: "None" },
+            { header: "TX Admit", source: "channelType", defaultValue: "Allow TX", valueMap: { Digital: "Always", Analog: "Allow TX" } },
+            { header: "Emergency System", source: "static", defaultValue: "None" },
+            { header: "Squelch Level", source: "static", defaultValue: "3" },
+            { header: "APRS Report Type", source: "channelType", defaultValue: "Off", valueMap: { Digital: "Digital", Analog: "Off" } },
+            { header: "Forbid TX", source: "static", defaultValue: "0" },
+            { header: "APRS Receive", source: "channelType", defaultValue: "0", valueMap: { Digital: "1", Analog: "0" } },
+            { header: "Forbid Talkaround", source: "static", defaultValue: "0" },
+            { header: "Auto Scan", source: "static", defaultValue: "0" },
+            { header: "Lone Work", source: "static", defaultValue: "0" },
+            { header: "Emergency Indicator", source: "static", defaultValue: "0" },
+            { header: "Emergency ACK", source: "static", defaultValue: "0" },
+            { header: "Analog APRS PTT Mode", source: "static", defaultValue: "0" },
+            { header: "Digital APRS PTT Mode", source: "static", defaultValue: "0" },
+            { header: "TX Contact", source: "contact", defaultValue: "None" },
+            { header: "RX Group List", source: "static", defaultValue: "None" },
+            { header: "Color Code", source: "colorCode", defaultValue: "1" },
+            { header: "Time Slot", source: "timeSlot", defaultValue: "Slot 1", valueMap: { "1": "Slot 1", "2": "Slot 2" } },
+            { header: "Encryption", source: "static", defaultValue: "0" },
+            { header: "Encryption ID", source: "static", defaultValue: "None" },
+            { header: "APRS Report Channel", source: "static", defaultValue: "1" },
+            { header: "Direct Dual Mode", source: "static", defaultValue: "0" },
+            { header: "Private Confirm", source: "static", defaultValue: "0" },
+            { header: "Short Data Confirm", source: "static", defaultValue: "0" },
+            { header: "DMR ID", source: "dmrId", defaultValue: "None" },
+            { header: "CTC/DCS Decode", source: "rxTone", defaultValue: "None" },
+            { header: "CTC/DCS Encode", source: "txTone", defaultValue: "None" },
+            { header: "Scramble", source: "static", defaultValue: "None" },
+            { header: "RX Squelch Mode", source: "static", defaultValue: "Carrier/CTC" },
+            { header: "Signaling Type", source: "static", defaultValue: "None" },
+            { header: "PTT ID", source: "static", defaultValue: "OFF" },
+            { header: "VOX Function", source: "static", defaultValue: "0" },
+            { header: "PTT ID Display", source: "static", defaultValue: "0" },
+          ];
+      $("radColMapTbody").innerHTML = dm32Preset.map((m) => createRadColMapRowHtml(m)).join("");
+      $("radProg").value = "VENDOR_CPS";
+      updateRadColMapPreview();
+    });
     $("btnRadMapImportCsv")?.addEventListener("click", () => $("radMapCsvFile")?.click());
     $("radMapCsvFile")?.addEventListener("change", async (e) => {
       const file = e.target.files?.[0];
@@ -3639,7 +3689,7 @@
 
     try {
       const cfg = await api("/api/config");
-      state.appVersion = cfg.version || "0.3.1";
+      state.appVersion = cfg.version || "0.3.2";
       state.installMode = cfg.install_mode || "source";
       state.configDir = cfg.config_dir || "";
       if ($("rpVersionPill")) $("rpVersionPill").textContent = `v${state.appVersion}`;

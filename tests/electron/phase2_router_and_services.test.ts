@@ -145,6 +145,23 @@ describe("Phase 2: ApiRouter Full Parity, Hand-Edit YAML & Backup/Restore", () =
     expect(csvRes.status).toBe(200);
     expect(String(csvRes.body)).toContain("Location,Name,Frequency");
 
+    // Verify built-in Baofeng DM-32UV custom CPS profile and 40-column VENDOR_CPS export
+    expect(workspace.radioMgr.hasRadio("baofeng_dm32uv")).toBe(true);
+    const dm32Spec = workspace.radioMgr.getRadio("baofeng_dm32uv");
+    expect(dm32Spec.programmerType).toBe("VENDOR_CPS");
+    expect(dm32Spec.columnMappings?.length).toBe(40);
+    await apiJson("POST", "/api/codeplug/update", { radio_id: "baofeng_dm32uv", radio_changed: true });
+    const dm32Exp = await router.handle({
+      method: "POST",
+      pathname: "/api/codeplug/export",
+      query: new URLSearchParams(),
+      bodyText: JSON.stringify({ programmer_type: "VENDOR_CPS", filename: "dm32uv.csv" }),
+    });
+    expect(dm32Exp.status).toBe(200);
+    const dm32Header = String(dm32Exp.body).trim().split("\n")[0];
+    expect(dm32Header).toContain("No.,Channel Name,Channel Type,RX Frequency[MHz],TX Frequency[MHz],Power,Band Width");
+    expect(dm32Header).toContain("TX Contact,RX Group List,Color Code,Time Slot");
+
     // Save custom radio with CPS columnMappings, target it, and export VENDOR_CPS CSV
     const cpsSave = await apiJson("POST", "/api/radios", {
       id: "custom_cps_rig",
