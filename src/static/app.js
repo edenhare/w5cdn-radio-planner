@@ -3711,6 +3711,48 @@
     });
   }
 
+  async function refreshSuiteAppSwitcher() {
+    const switcher = $("suiteAppSwitcher");
+    if (!switcher) return;
+    try {
+      const res = await api("/api/suite/apps");
+      const otherApps = Array.isArray(res?.otherApps) ? res.otherApps : [];
+      if (!res?.visible || otherApps.length === 0) {
+        switcher.classList.add("hidden");
+        switcher.innerHTML = "";
+        return;
+      }
+      switcher.classList.remove("hidden");
+      switcher.innerHTML =
+        `<span class="suite-switcher-label">SUITE</span>` +
+        otherApps
+          .map(
+            (app) =>
+              `<button type="button" class="suite-app-btn" data-suite-launch="${escHtml(app.id)}" title="Launch ${escHtml(app.name)}">${escHtml(app.shortLabel)} ↗</button>`,
+          )
+          .join("");
+      switcher.querySelectorAll("[data-suite-launch]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const targetId = btn.dataset.suiteLaunch;
+          try {
+            const launchRes = await api("/api/suite/launch", {
+              method: "POST",
+              body: JSON.stringify({ app_id: targetId }),
+            });
+            toast(launchRes?.detail || `Launched ${targetId}`, "success");
+          } catch (err) {
+            toast(err.message || `Failed to launch ${targetId}`, "error");
+          }
+        });
+      });
+    } catch {
+      switcher.classList.add("hidden");
+      switcher.innerHTML = "";
+    }
+  }
+
+  window.refreshSuiteAppSwitcher = refreshSuiteAppSwitcher;
+
   // -------------------------------------------------------------------------
   // Boot
   // -------------------------------------------------------------------------
@@ -3722,6 +3764,7 @@
     renderWaypointsList();
 
     try {
+      await refreshSuiteAppSwitcher();
       const cfg = await api("/api/config");
       state.appVersion = cfg.version || "0.3.2";
       state.installMode = cfg.install_mode || "source";

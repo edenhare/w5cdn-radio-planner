@@ -363,6 +363,39 @@ async function run() {
     assert.equal(badHttp.status, 400);
     assert.ok(String(badBody.detail).includes("schema validation"));
 
+    // 9. Verify Smart Suite App Switcher (0, 1, and 2 installed sibling apps)
+    const emptySuiteRoot = path.join(tmpDir, "empty-suite");
+    fs.mkdirSync(emptySuiteRoot, { recursive: true });
+    srv.router.setSuiteDiscoveryOptions({
+      sharedDir: path.join(tmpDir, "empty-shared"),
+      installRoots: [emptySuiteRoot],
+      workspaceParentDir: emptySuiteRoot,
+      includeDefaultInstallRoots: false,
+    });
+    await page.evaluate(() => window.refreshSuiteAppSwitcher());
+    assert.ok(
+      await page.evaluate(() => document.getElementById("suiteAppSwitcher").classList.contains("hidden")),
+      "Suite switcher must be hidden when 0 other apps are installed",
+    );
+
+    const netLoggerExe = path.join(emptySuiteRoot, "NetLogger", "W5CDN Net Logger.exe");
+    fs.mkdirSync(path.dirname(netLoggerExe), { recursive: true });
+    fs.writeFileSync(netLoggerExe, "binary");
+    await page.evaluate(() => window.refreshSuiteAppSwitcher());
+    const oneAppIds = await page.locator("#suiteAppSwitcher [data-suite-launch]").evaluateAll((els) =>
+      els.map((e) => e.getAttribute("data-suite-launch")),
+    );
+    assert.deepEqual(oneAppIds, ["Net-Logger"], "Suite switcher must only show installed app (Net-Logger)");
+
+    const ntsExe = path.join(emptySuiteRoot, "NTS", "W5CDN NTS Traffic Manager.exe");
+    fs.mkdirSync(path.dirname(ntsExe), { recursive: true });
+    fs.writeFileSync(ntsExe, "binary");
+    await page.evaluate(() => window.refreshSuiteAppSwitcher());
+    const twoAppIds = await page.locator("#suiteAppSwitcher [data-suite-launch]").evaluateAll((els) =>
+      els.map((e) => e.getAttribute("data-suite-launch")),
+    );
+    assert.deepEqual(twoAppIds, ["Net-Logger", "NTS"], "Suite switcher must show both installed sibling apps");
+
     console.log(`PLAYWRIGHT_E2E_OK rows=${rowCount} theme=${activeTheme}`);
   } finally {
     await browser.close();
