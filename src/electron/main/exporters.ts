@@ -397,9 +397,14 @@ function resolveCirFieldValue(ch: RadioChannel, mapping: CustomColumnMapping): s
       raw = ch.comment || "";
       break;
     case "static":
-      return csvSafeCell(mapping.defaultValue ?? "");
+      raw = mapping.defaultValue ?? "";
+      break;
     default:
       raw = "";
+  }
+
+  if (raw === "" && mapping.defaultValue !== undefined && mapping.defaultValue !== "") {
+    raw = mapping.defaultValue;
   }
 
   if (mapping.valueMap && Object.keys(mapping.valueMap).length > 0) {
