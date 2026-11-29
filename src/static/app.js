@@ -19,8 +19,6 @@
     builder: { visible: true, position: "left" },
     map: { visible: true, position: "right" },
     summary: { visible: true, position: "right" },
-    templates: { visible: false, position: "right" },
-    radios: { visible: false, position: "right" },
     vfo: { visible: true },
     footer: { visible: true },
   };
@@ -30,8 +28,6 @@
       builder: { visible: true, position: "left" },
       map: { visible: true, position: "right" },
       summary: { visible: true, position: "right" },
-      templates: { visible: false, position: "right" },
-      radios: { visible: false, position: "right" },
       vfo: { visible: true },
       footer: { visible: true },
     },
@@ -39,17 +35,6 @@
       builder: { visible: false, position: "left" },
       map: { visible: true, position: "top" },
       summary: { visible: true, position: "right" },
-      templates: { visible: false, position: "right" },
-      radios: { visible: false, position: "right" },
-      vfo: { visible: true },
-      footer: { visible: true },
-    },
-    managers: {
-      builder: { visible: false, position: "left" },
-      map: { visible: false, position: "right" },
-      summary: { visible: false, position: "right" },
-      templates: { visible: true, position: "left" },
-      radios: { visible: true, position: "right" },
       vfo: { visible: true },
       footer: { visible: true },
     },
@@ -57,8 +42,6 @@
       builder: { visible: false, position: "left" },
       map: { visible: false, position: "right" },
       summary: { visible: false, position: "right" },
-      templates: { visible: false, position: "right" },
-      radios: { visible: false, position: "right" },
       vfo: { visible: true },
       footer: { visible: true },
     },
@@ -68,8 +51,6 @@
     builder: "panelBuilder",
     map: "panelMap",
     summary: "panelSummary",
-    templates: "panelTemplates",
-    radios: "panelRadios",
   };
 
   const DOCK_ZONES = {
@@ -221,6 +202,7 @@
     markerBySlot: new Map(),
     draggedEl: null,
     editingTemplateId: null,
+    editingRadioId: null,
   };
 
   // -------------------------------------------------------------------------
@@ -354,8 +336,6 @@
     $("btnToggleBuilder")?.classList.toggle("active", Boolean(clean.builder.visible));
     $("btnToggleMap")?.classList.toggle("active", Boolean(clean.map.visible));
     $("btnToggleSummary")?.classList.toggle("active", Boolean(clean.summary.visible));
-    $("btnToggleTemplates")?.classList.toggle("active", Boolean(clean.templates.visible));
-    $("btnToggleRadios")?.classList.toggle("active", Boolean(clean.radios.visible));
 
     $("shortcutFooter")?.classList.toggle("hidden", !clean.footer.visible);
     const vfoEl = $("vfoCluster");
@@ -1651,10 +1631,13 @@
   }
 
   // -------------------------------------------------------------------------
-  // Preset Templates Panel & Spreadsheet Editor Modal
+  // Preset Templates Window & Inline Spreadsheet Editor
   // -------------------------------------------------------------------------
   function renderTemplatesPanel() {
     $("railTplBadge").textContent = String(state.templates.length);
+    if ($("tplWindowCountPill")) {
+      $("tplWindowCountPill").textContent = `${state.templates.length} template${state.templates.length === 1 ? "" : "s"}`;
+    }
     renderTemplatePicker();
     const q = $("templatesSearch").value.trim().toLowerCase();
     const filtered = state.templates.filter((t) => {
@@ -1665,7 +1648,7 @@
       ? filtered
           .map(
             (t) => `
-        <div class="mgr-card" data-tpl-id="${escHtml(t.id)}">
+        <div class="mgr-card ${state.editingTemplateId === t.id ? "active" : ""}" data-tpl-id="${escHtml(t.id)}">
           <div class="mgr-card-head">
             <span class="mgr-card-title">${escHtml(t.name)}</span>
             <span class="pill pill-cyan mono">${escHtml(t.tagText)} • ${t.channelCount} ch</span>
@@ -1730,7 +1713,7 @@
       </tr>`;
   }
 
-  function openTemplateEditorModal(tpl = null) {
+  function populateTemplateEditor(tpl = null) {
     state.editingTemplateId = tpl ? tpl.id : null;
     $("tplEditorTitle").textContent = tpl ? `Edit Template — ${tpl.name}` : "New Blank Preset Template";
     $("tplEditId").value = tpl ? tpl.id : "";
@@ -1744,7 +1727,36 @@
       ? tpl.channels
       : [{ name: "2m CALL", rxFreq: 146.52, offsetDir: "off", offset: 0, mode: "FM", power: "High", toneMode: "None", toneVal: "None", comment: "Simplex" }];
     $("tplEditorTbody").innerHTML = channels.map((c) => createTplSheetRowHtml(c)).join("");
+    renderTemplatesPanel();
+  }
+
+  function openTemplateEditorModal(tpl = null) {
+    populateTemplateEditor(tpl);
     $("templateEditorBackdrop").classList.remove("hidden");
+    $("btnToggleTemplates")?.classList.add("active");
+    if (!tpl) {
+      $("tplEditId")?.focus();
+    }
+  }
+
+  function toggleTemplatesWindow(forceOpen = null) {
+    const backdrop = $("templateEditorBackdrop");
+    if (!backdrop) return;
+    const isOpen = !backdrop.classList.contains("hidden");
+    const willOpen = forceOpen === null ? !isOpen : Boolean(forceOpen);
+    if (!willOpen) {
+      backdrop.classList.add("hidden");
+      $("templateImportBackdrop")?.classList.add("hidden");
+      $("btnToggleTemplates")?.classList.remove("active");
+      return;
+    }
+    const existing =
+      (state.editingTemplateId && state.templates.find((t) => t.id === state.editingTemplateId)) ||
+      state.templates[0] ||
+      null;
+    populateTemplateEditor(existing);
+    backdrop.classList.remove("hidden");
+    $("btnToggleTemplates")?.classList.add("active");
   }
 
   // -------------------------------------------------------------------------
@@ -1935,6 +1947,9 @@
 
   function renderRadiosPanel() {
     $("railRadioBadge").textContent = String(state.radios.length);
+    if ($("radioWindowCountPill")) {
+      $("radioWindowCountPill").textContent = `${state.radios.length} radio${state.radios.length === 1 ? "" : "s"}`;
+    }
     const q = $("radiosSearch").value.trim().toLowerCase();
     const filtered = state.radios.filter((r) => {
       if (!q) return true;
@@ -1944,7 +1959,7 @@
       ? filtered
           .map(
             (r) => `
-        <div class="mgr-card" data-radio-id="${escHtml(r.id)}">
+        <div class="mgr-card ${state.editingRadioId === r.id ? "active" : ""}" data-radio-id="${escHtml(r.id)}">
           <div class="mgr-card-head">
             <span class="mgr-card-title">${escHtml(r.brand)} ${escHtml(r.model)}</span>
             <span class="pill pill-emerald mono">${r.maxChannels} ch • ${r.maxNameLength}c</span>
@@ -1964,7 +1979,8 @@
       : `<div class="table-empty">No matching radio hardware models.</div>`;
   }
 
-  function openRadioEditorModal(spec = null) {
+  function populateRadioEditor(spec = null) {
+    state.editingRadioId = spec ? spec.id : null;
     $("radioEditorTitle").textContent = spec ? `Edit Radio — ${spec.brand} ${spec.model}` : "Add Custom Radio Model";
     $("radBrand").value = spec ? spec.brand : "";
     $("radModel").value = spec ? spec.model : "";
@@ -1984,7 +2000,37 @@
       tbody.innerHTML = mappings.map((m) => createRadColMapRowHtml(m)).join("");
     }
     updateRadColMapPreview();
+    renderRadiosPanel();
+  }
+
+  function openRadioEditorModal(spec = null) {
+    populateRadioEditor(spec);
     $("radioEditorBackdrop").classList.remove("hidden");
+    $("btnToggleRadios")?.classList.add("active");
+    if (!spec) {
+      $("radBrand")?.focus();
+    }
+  }
+
+  function toggleRadiosWindow(forceOpen = null) {
+    const backdrop = $("radioEditorBackdrop");
+    if (!backdrop) return;
+    const isOpen = !backdrop.classList.contains("hidden");
+    const willOpen = forceOpen === null ? !isOpen : Boolean(forceOpen);
+    if (!willOpen) {
+      backdrop.classList.add("hidden");
+      $("btnToggleRadios")?.classList.remove("active");
+      return;
+    }
+    const activeRadId = state.activePlan?.radio_spec?.id || state.prefs.defaultRadioId || "";
+    const existing =
+      (state.editingRadioId && state.radios.find((r) => r.id === state.editingRadioId)) ||
+      (activeRadId && state.radios.find((r) => r.id === activeRadId)) ||
+      state.radios[0] ||
+      null;
+    populateRadioEditor(existing);
+    backdrop.classList.remove("hidden");
+    $("btnToggleRadios")?.classList.add("active");
   }
 
   // -------------------------------------------------------------------------
@@ -2455,7 +2501,9 @@
       cancelPreferencesModal();
     }
     ALL_OVERLAY_IDS.forEach((id) => $(id).classList.add("hidden"));
-    $("btnToggleRecipes").classList.remove("active");
+    $("btnToggleRecipes")?.classList.remove("active");
+    $("btnToggleTemplates")?.classList.remove("active");
+    $("btnToggleRadios")?.classList.remove("active");
   }
 
   function isTypingElement(el) {
@@ -2556,8 +2604,8 @@
     $("btnToggleBuilder").addEventListener("click", () => togglePanel("builder"));
     $("btnToggleMap").addEventListener("click", () => togglePanel("map"));
     $("btnToggleSummary").addEventListener("click", () => togglePanel("summary"));
-    $("btnToggleTemplates").addEventListener("click", () => togglePanel("templates"));
-    $("btnToggleRadios").addEventListener("click", () => togglePanel("radios"));
+    $("btnToggleTemplates").addEventListener("click", () => toggleTemplatesWindow());
+    $("btnToggleRadios").addEventListener("click", () => toggleRadiosWindow());
     $("btnRailPanels").addEventListener("click", () => $("panelsModalBackdrop").classList.remove("hidden"));
     $("btnShortcuts").addEventListener("click", () => $("shortcutsBackdrop").classList.remove("hidden"));
     $("btnOpenPrefs").addEventListener("click", () => openPreferencesModal("appearance"));
@@ -2683,7 +2731,16 @@
 
     // Close Modal Buttons
     document.querySelectorAll("[data-close-modal]").forEach((btn) => {
-      btn.addEventListener("click", () => $(btn.dataset.closeModal).classList.add("hidden"));
+      btn.addEventListener("click", () => {
+        const modalId = btn.dataset.closeModal;
+        $(modalId)?.classList.add("hidden");
+        if (modalId === "templateEditorBackdrop") {
+          $("templateImportBackdrop")?.classList.add("hidden");
+          $("btnToggleTemplates")?.classList.remove("active");
+        } else if (modalId === "radioEditorBackdrop") {
+          $("btnToggleRadios")?.classList.remove("active");
+        }
+      });
     });
 
     // Builder Controls
@@ -3014,9 +3071,10 @@
       }
     });
 
-    // Templates Panel & Spreadsheet Editor
+    // Templates Window & Inline Spreadsheet Editor
     $("templatesSearch").addEventListener("input", renderTemplatesPanel);
     $("btnNewTemplate").addEventListener("click", () => openTemplateEditorModal(null));
+    $("btnTplResetEditor")?.addEventListener("click", () => openTemplateEditorModal(null));
     $("btnImportTemplate").addEventListener("click", () => {
       $("tplImpId").value = "";
       $("tplImpName").value = "";
@@ -3025,14 +3083,14 @@
       $("templateImportBackdrop").classList.remove("hidden");
     });
     $("templatesList").addEventListener("click", async (e) => {
-      const btn = e.target.closest("[data-tpl-action]");
-      if (!btn) return;
-      const card = btn.closest("[data-tpl-id]");
+      const card = e.target.closest("[data-tpl-id]");
+      if (!card) return;
       const tplId = card.dataset.tplId;
       const tpl = state.templates.find((t) => t.id === tplId);
       if (!tpl) return;
-      const action = btn.dataset.tplAction;
-      if (action === "edit") openTemplateEditorModal(tpl);
+      const btn = e.target.closest("[data-tpl-action]");
+      const action = btn ? btn.dataset.tplAction : "edit";
+      if (action === "edit") populateTemplateEditor(tpl);
       else if (action === "export") {
         try {
           const resp = await fetch(`/api/templates/${encodeURIComponent(tpl.id)}/export`);
@@ -3055,7 +3113,11 @@
         try {
           const res = await api(`/api/templates/${encodeURIComponent(tpl.id)}`, { method: "DELETE" });
           state.templates = res.templates || [];
-          renderTemplatesPanel();
+          const nextTpl =
+            state.editingTemplateId === tpl.id
+              ? state.templates[0] || null
+              : state.templates.find((t) => t.id === state.editingTemplateId) || state.templates[0] || null;
+          populateTemplateEditor(nextTpl);
           toast(`Deleted template ${tpl.id}`, "success");
         } catch (err) {
           toast(`Delete failed: ${err.message}`, "error");
@@ -3118,10 +3180,11 @@
         comment: tr.querySelector('[data-f="comment"]').value.trim(),
       }));
       try {
+        const savedId = $("tplEditId").value.trim();
         const res = await api("/api/templates", {
           method: "POST",
           body: JSON.stringify({
-            id: $("tplEditId").value.trim(),
+            id: savedId,
             name: $("tplEditName").value.trim(),
             tagText: $("tplEditTag").value.trim().toUpperCase(),
             tagColorHex: $("tplEditColor").value,
@@ -3130,9 +3193,9 @@
           }),
         });
         state.templates = res.templates || [];
-        renderTemplatesPanel();
+        const savedTpl = state.templates.find((t) => t.id === savedId) || state.templates[0] || null;
+        populateTemplateEditor(savedTpl);
         renderSequenceList();
-        $("templateEditorBackdrop").classList.add("hidden");
         toast(res.message || "Template saved", "success");
       } catch (err) {
         toast(`Template save failed: ${err.message}`, "error");
@@ -3144,11 +3207,12 @@
       const file = $("tplImpFile").files?.[0];
       if (!file) return;
       try {
+        const impId = $("tplImpId").value.trim();
         const content = await file.text();
         const res = await api("/api/templates/import", {
           method: "POST",
           body: JSON.stringify({
-            id: $("tplImpId").value.trim(),
+            id: impId,
             name: $("tplImpName").value.trim(),
             tagText: $("tplImpTag").value.trim().toUpperCase(),
             filename: file.name,
@@ -3156,7 +3220,8 @@
           }),
         });
         state.templates = res.templates || [];
-        renderTemplatesPanel();
+        const importedTpl = state.templates.find((t) => t.id === impId) || state.templates[0] || null;
+        populateTemplateEditor(importedTpl);
         $("templateImportBackdrop").classList.add("hidden");
         toast(res.message || "Template imported", "success");
       } catch (err) {
@@ -3164,9 +3229,10 @@
       }
     });
 
-    // Radios Panel & Editor Modal
+    // Radios Window & Inline Specification Editor
     $("radiosSearch").addEventListener("input", renderRadiosPanel);
     $("btnNewRadio").addEventListener("click", () => openRadioEditorModal(null));
+    $("btnRadioResetEditor")?.addEventListener("click", () => openRadioEditorModal(null));
     $("btnImportRadioYaml")?.addEventListener("click", () => $("radioImportYamlFile")?.click());
     $("radioImportYamlFile")?.addEventListener("change", async (e) => {
       const file = e.target.files?.[0];
@@ -3179,7 +3245,9 @@
           body: JSON.stringify({ filename: file.name, yaml_text: yamlText }),
         });
         state.radios = res.radios || [];
-        renderRadiosPanel();
+        const importedId = res.radio?.id;
+        const importedSpec = (importedId && state.radios.find((r) => r.id === importedId)) || state.radios[0] || null;
+        populateRadioEditor(importedSpec);
         if (res.active_plan && res.active_plan.active) {
           renderActivePlan(res.active_plan);
         } else if (state.activePlan) {
@@ -3191,13 +3259,13 @@
       }
     });
     $("radiosList").addEventListener("click", async (e) => {
-      const btn = e.target.closest("[data-radio-action]");
-      if (!btn) return;
-      const card = btn.closest("[data-radio-id]");
+      const card = e.target.closest("[data-radio-id]");
+      if (!card) return;
       const spec = state.radios.find((r) => r.id === card.dataset.radioId);
       if (!spec) return;
-      const action = btn.dataset.radioAction;
-      if (action === "edit") openRadioEditorModal(spec);
+      const btn = e.target.closest("[data-radio-action]");
+      const action = btn ? btn.dataset.radioAction : "edit";
+      if (action === "edit") populateRadioEditor(spec);
       else if (action === "export") {
         try {
           const resp = await fetch(`/api/radios/${encodeURIComponent(spec.id)}/export`);
@@ -3216,7 +3284,11 @@
         try {
           const res = await api(`/api/radios/${encodeURIComponent(spec.id)}`, { method: "DELETE" });
           state.radios = res.radios || [];
-          renderRadiosPanel();
+          const nextRadio =
+            state.editingRadioId === spec.id
+              ? state.radios[0] || null
+              : state.radios.find((r) => r.id === state.editingRadioId) || state.radios[0] || null;
+          populateRadioEditor(nextRadio);
           if (res.active_plan && res.active_plan.active) {
             renderActivePlan(res.active_plan);
           } else if (state.activePlan) {
@@ -3300,10 +3372,11 @@
     $("radioEditorForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       try {
+        const savedId = $("radId").value.trim();
         const res = await api("/api/radios", {
           method: "POST",
           body: JSON.stringify({
-            id: $("radId").value.trim(),
+            id: savedId,
             brand: $("radBrand").value.trim(),
             model: $("radModel").value.trim(),
             description: $("radDesc").value.trim(),
@@ -3319,13 +3392,13 @@
           }),
         });
         state.radios = res.radios || [];
-        renderRadiosPanel();
+        const savedSpec = state.radios.find((r) => r.id === savedId) || state.radios[0] || null;
+        populateRadioEditor(savedSpec);
         if (res.active_plan && res.active_plan.active) {
           renderActivePlan(res.active_plan);
         } else if (state.activePlan) {
           renderActivePlan(state.activePlan);
         }
-        $("radioEditorBackdrop").classList.add("hidden");
         toast(res.message || "Radio saved", "success");
       } catch (err) {
         toast(`Radio save failed: ${err.message}`, "error");
@@ -3484,6 +3557,10 @@
       const lower = key.toLowerCase();
 
       if (key === "Escape") {
+        if (!$("templateImportBackdrop").classList.contains("hidden")) {
+          $("templateImportBackdrop").classList.add("hidden");
+          return;
+        }
         if (anyOverlayOpen()) {
           closeAllOverlays();
         }
@@ -3515,8 +3592,8 @@
         if (lower === "b") { e.preventDefault(); togglePanel("builder"); return; }
         if (lower === "m") { e.preventDefault(); togglePanel("map"); return; }
         if (lower === "u") { e.preventDefault(); togglePanel("summary"); return; }
-        if (lower === "t") { e.preventDefault(); togglePanel("templates"); return; }
-        if (lower === "r") { e.preventDefault(); togglePanel("radios"); return; }
+        if (lower === "t") { e.preventDefault(); toggleTemplatesWindow(); return; }
+        if (lower === "r") { e.preventDefault(); toggleRadiosWindow(); return; }
         if (lower === "l") { e.preventDefault(); $("panelsModalBackdrop").classList.toggle("hidden"); return; }
         if (lower === "n") { e.preventDefault(); $("btnNewPlan").click(); return; }
         if (key === ",") {

@@ -41,6 +41,10 @@ describe("UI Integrity & Offline Assets", () => {
     for (const id of requiredIds) {
       expect(html).toContain(`id="${id}"`);
     }
+    expect(html).toContain('id="templateEditorBackdrop"');
+    expect(html).toContain('id="radioEditorBackdrop"');
+    expect(html).not.toContain('id="panelTemplates"');
+    expect(html).not.toContain('id="panelRadios"');
 
     const css = fs.readFileSync(path.join(staticDir, "styles.css"), "utf-8");
     for (const theme of [

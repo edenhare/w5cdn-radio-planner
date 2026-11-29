@@ -87,12 +87,12 @@
             <svg viewBox="0 0 24 24"><path d="M4 19h16M7 16V9M12 16V5M17 16v-4"/></svg>
             <span class="rail-label">Summary</span>
           </button>
-          <button type="button" class="rail-btn" id="btnToggleTemplates" title="Toggle Preset Templates Manager (Alt+T)">
+          <button type="button" class="rail-btn" id="btnToggleTemplates" title="Open Preset Templates Window (Alt+T)">
             <svg viewBox="0 0 24 24"><path d="M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>
             <span class="rail-label">Templates</span>
             <span class="rail-badge" id="railTplBadge">0</span>
           </button>
-          <button type="button" class="rail-btn" id="btnToggleRadios" title="Toggle Radios &amp; Hardware Specs Panel (Alt+R)">
+          <button type="button" class="rail-btn" id="btnToggleRadios" title="Open Radios &amp; Hardware Specs Window (Alt+R)">
             <svg viewBox="0 0 24 24"><rect x="6" y="7" width="12" height="14" rx="2"/><path d="M9 7V3M10 11h4M10 15h4"/></svg>
             <span class="rail-label">Radios</span>
             <span class="rail-badge" id="railRadioBadge">0</span>
@@ -487,61 +487,6 @@
                 </details>
               </div>
             </aside>
-
-            <!-- Dockable Panel: Preset Codeplug Templates Manager -->
-            <aside class="dock-panel hidden" id="panelTemplates" data-panel-id="templates" aria-label="Preset Templates Manager">
-              <div class="dock-panel-header">
-                <span class="sidebar-title">Preset Templates</span>
-                <div class="plan-actions">
-                  <div class="dock-mini-group" title="Move Preset Templates panel">
-                    <button type="button" class="dock-mini-btn" data-panel-dock="templates:left" title="Left">◧</button>
-                    <button type="button" class="dock-mini-btn active" data-panel-dock="templates:right" title="Right">◨</button>
-                    <button type="button" class="dock-mini-btn" data-panel-dock="templates:top" title="Top">⬒</button>
-                    <button type="button" class="dock-mini-btn" data-panel-dock="templates:bottom" title="Bottom">⬓</button>
-                  </div>
-                  <button type="button" class="btn btn-ghost btn-xs pane-collapse-dock-btn" data-collapse-panel="panelTemplates" aria-expanded="true" title="Collapse or expand Preset Templates body">▾</button>
-                  <button type="button" class="btn btn-ghost btn-xs" data-panel-hide="templates" title="Hide Templates Panel (Alt+T)">✕</button>
-                </div>
-              </div>
-              <div class="dock-panel-body">
-                <div class="plan-header-row">
-                  <input type="search" id="templatesSearch" class="input input-sm" style="flex:1; min-width:110px;" placeholder="Filter templates..." />
-                  <div class="plan-actions">
-                    <button type="button" class="btn btn-xs" id="btnImportTemplate">Import</button>
-                    <button type="button" class="btn btn-primary btn-xs" id="btnNewTemplate">+ New</button>
-                  </div>
-                </div>
-                <div id="templatesList" class="builder-list"></div>
-              </div>
-            </aside>
-
-            <!-- Dockable Panel: Radios & Hardware Specs Manager -->
-            <aside class="dock-panel hidden" id="panelRadios" data-panel-id="radios" aria-label="Radios and Hardware Specs">
-              <div class="dock-panel-header">
-                <span class="sidebar-title">Radios &amp; Specs</span>
-                <div class="plan-actions">
-                  <div class="dock-mini-group" title="Move Radios panel">
-                    <button type="button" class="dock-mini-btn" data-panel-dock="radios:left" title="Left">◧</button>
-                    <button type="button" class="dock-mini-btn active" data-panel-dock="radios:right" title="Right">◨</button>
-                    <button type="button" class="dock-mini-btn" data-panel-dock="radios:top" title="Top">⬒</button>
-                    <button type="button" class="dock-mini-btn" data-panel-dock="radios:bottom" title="Bottom">⬓</button>
-                  </div>
-                  <button type="button" class="btn btn-ghost btn-xs pane-collapse-dock-btn" data-collapse-panel="panelRadios" aria-expanded="true" title="Collapse or expand Radios &amp; Specs body">▾</button>
-                  <button type="button" class="btn btn-ghost btn-xs" data-panel-hide="radios" title="Hide Radios Panel (Alt+R)">✕</button>
-                </div>
-              </div>
-              <div class="dock-panel-body">
-                <div class="plan-header-row">
-                  <input type="search" id="radiosSearch" class="input input-sm" style="flex:1; min-width:110px;" placeholder="Filter radio models..." />
-                  <div class="plan-actions">
-                    <button type="button" class="btn btn-xs" id="btnImportRadioYaml" title="Import and strictly validate a hand-edited Radio Profile YAML">Import YAML</button>
-                    <input type="file" id="radioImportYamlFile" accept=".yaml,.yml" class="hidden" />
-                    <button type="button" class="btn btn-primary btn-xs" id="btnNewRadio">+ Add Radio</button>
-                  </div>
-                </div>
-                <div id="radiosList" class="builder-list"></div>
-              </div>
-            </aside>
           </div>
         </div>
 
@@ -564,7 +509,6 @@
           <div class="preset-row">
             <button type="button" class="btn btn-xs btn-primary" data-layout-preset="studio">Studio Default (Builder L + Map/Summary R)</button>
             <button type="button" class="btn btn-xs btn-success" data-layout-preset="mapFocus">Map Focus (Map Top + Summary R)</button>
-            <button type="button" class="btn btn-xs" data-layout-preset="managers">Managers (Templates L + Radios R)</button>
             <button type="button" class="btn btn-xs" data-layout-preset="codeplug">Wide Codeplug Only</button>
           </div>
         </div>
@@ -610,34 +554,6 @@
             <button type="button" class="seg-btn active" data-set-panel-pos="summary:right">Right</button>
             <button type="button" class="seg-btn" data-set-panel-pos="summary:top">Top</button>
             <button type="button" class="seg-btn" data-set-panel-pos="summary:bottom">Bottom</button>
-          </div>
-        </div>
-
-        <div class="panels-grid-row">
-          <div>
-            <div class="mgr-card-title">Preset Templates</div>
-            <div class="mgr-card-sub">Manage calling, NOAA WX, GMRS &amp; custom channel blocks</div>
-          </div>
-          <label class="panel-toggle-switch"><input type="checkbox" data-panel-vis="templates" /> Show</label>
-          <div class="segmented" data-panel-pos-group="templates">
-            <button type="button" class="seg-btn" data-set-panel-pos="templates:left">Left</button>
-            <button type="button" class="seg-btn active" data-set-panel-pos="templates:right">Right</button>
-            <button type="button" class="seg-btn" data-set-panel-pos="templates:top">Top</button>
-            <button type="button" class="seg-btn" data-set-panel-pos="templates:bottom">Bottom</button>
-          </div>
-        </div>
-
-        <div class="panels-grid-row">
-          <div>
-            <div class="mgr-card-title">Radios &amp; Specs</div>
-            <div class="mgr-card-sub">Hardware memory limits, LCD length &amp; band support</div>
-          </div>
-          <label class="panel-toggle-switch"><input type="checkbox" data-panel-vis="radios" /> Show</label>
-          <div class="segmented" data-panel-pos-group="radios">
-            <button type="button" class="seg-btn" data-set-panel-pos="radios:left">Left</button>
-            <button type="button" class="seg-btn active" data-set-panel-pos="radios:right">Right</button>
-            <button type="button" class="seg-btn" data-set-panel-pos="radios:top">Top</button>
-            <button type="button" class="seg-btn" data-set-panel-pos="radios:bottom">Bottom</button>
           </div>
         </div>
 
@@ -1163,65 +1079,93 @@
     </div>
   </div>
 
-  <!-- Modal: Template Spreadsheet Editor -->
+  <!-- Window: Preset Templates Manager & Spreadsheet Editor -->
   <div class="modal-backdrop hidden" id="templateEditorBackdrop">
-    <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="tplEditorTitle">
+    <div class="modal modal-xl modal-manager" role="dialog" aria-modal="true" aria-labelledby="tplWindowTitle">
       <div class="modal-header">
-        <h2 id="tplEditorTitle">Edit Preset Template</h2>
-        <button type="button" class="btn btn-ghost btn-sm" data-close-modal="templateEditorBackdrop">✕</button>
+        <div class="plan-title-block">
+          <h2 id="tplWindowTitle">Preset Templates Manager</h2>
+          <span class="pill pill-cyan mono" id="tplWindowCountPill">0 templates</span>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" data-close-modal="templateEditorBackdrop" title="Close Preset Templates Window (Esc)">✕</button>
       </div>
-      <form id="templateEditorForm">
-        <div class="modal-body">
-          <div class="form-grid-3">
-            <div class="field">
-              <label for="tplEditId">Template ID Slug *</label>
-              <input type="text" id="tplEditId" class="input mono" required placeholder="e.g. east_tx_skywarn" />
+      <div class="manager-window-split">
+        <!-- Left Sidebar: Searchable Templates List -->
+        <aside class="manager-window-sidebar" aria-label="Preset Templates List">
+          <div class="manager-sidebar-toolbar">
+            <input type="search" id="templatesSearch" class="input input-sm" placeholder="Filter templates..." />
+            <div class="plan-actions">
+              <button type="button" class="btn btn-xs" id="btnImportTemplate" title="Import template from CSV, YAML, or Net Logger JSON">Import</button>
+              <button type="button" class="btn btn-primary btn-xs" id="btnNewTemplate" title="Create a new preset template">+ New</button>
             </div>
-            <div class="field">
-              <label for="tplEditName">Display Name *</label>
-              <input type="text" id="tplEditName" class="input" required placeholder="e.g. East Texas Skywarn" />
-            </div>
-            <div class="field">
-              <label for="tplEditTag">Badge Tag &amp; Color</label>
-              <div class="secret-input-wrap">
-                <input type="text" id="tplEditTag" class="input mono" value="CUSTOM" required />
-                <input type="color" id="tplEditColor" value="#00BCD4" style="width:40px; height:34px; border:1px solid var(--border-strong); border-radius:var(--radius-sm); background:var(--bg-input);" />
+          </div>
+          <div id="templatesList" class="builder-list manager-cards-list"></div>
+        </aside>
+
+        <!-- Right Pane: Inline Template Metadata & Channel Spreadsheet Editor -->
+        <section class="manager-window-main" aria-label="Preset Template Editor">
+          <form id="templateEditorForm" class="manager-editor-form">
+            <div class="manager-editor-header">
+              <div class="plan-title-block">
+                <h3 id="tplEditorTitle">Edit Preset Template</h3>
+              </div>
+              <div class="plan-actions">
+                <button type="button" class="btn btn-xs" id="btnTplAddRow">+ Add Channel Row</button>
               </div>
             </div>
-          </div>
-          <div class="field">
-            <label for="tplEditDesc">Description</label>
-            <input type="text" id="tplEditDesc" class="input" placeholder="Purpose or region of this template" />
-          </div>
-          <div class="tpl-sheet-wrap">
-            <table class="tpl-sheet-table">
-              <thead>
-                <tr>
-                  <th style="width:66px;">Order</th>
-                  <th style="width:125px;">Name</th>
-                  <th style="width:105px;">RX (MHz)</th>
-                  <th style="width:86px;">Duplex</th>
-                  <th style="width:76px;">Offset</th>
-                  <th style="width:68px;">Mode</th>
-                  <th style="width:68px;">Power</th>
-                  <th style="width:78px;">Tone</th>
-                  <th style="width:76px;">Value</th>
-                  <th>Comment</th>
-                  <th style="width:36px;">Del</th>
-                </tr>
-              </thead>
-              <tbody id="tplEditorTbody"></tbody>
-            </table>
-          </div>
-          <div>
-            <button type="button" class="btn btn-sm" id="btnTplAddRow">+ Add Channel Row</button>
-          </div>
-        </div>
-        <div class="modal-footer">
-          <button type="button" class="btn" data-close-modal="templateEditorBackdrop">Cancel</button>
-          <button type="submit" class="btn btn-success">Save Template YAML</button>
-        </div>
-      </form>
+            <div class="manager-editor-body">
+              <div class="form-grid-3">
+                <div class="field">
+                  <label for="tplEditId">Template ID Slug *</label>
+                  <input type="text" id="tplEditId" class="input mono" required placeholder="e.g. east_tx_skywarn" />
+                </div>
+                <div class="field">
+                  <label for="tplEditName">Display Name *</label>
+                  <input type="text" id="tplEditName" class="input" required placeholder="e.g. East Texas Skywarn" />
+                </div>
+                <div class="field">
+                  <label for="tplEditTag">Badge Tag &amp; Color</label>
+                  <div class="secret-input-wrap">
+                    <input type="text" id="tplEditTag" class="input mono" value="CUSTOM" required />
+                    <input type="color" id="tplEditColor" value="#00BCD4" style="width:40px; height:34px; border:1px solid var(--border-strong); border-radius:var(--radius-sm); background:var(--bg-input);" />
+                  </div>
+                </div>
+              </div>
+              <div class="field">
+                <label for="tplEditDesc">Description</label>
+                <input type="text" id="tplEditDesc" class="input" placeholder="Purpose or region of this template" />
+              </div>
+              <div class="tpl-sheet-wrap">
+                <table class="tpl-sheet-table">
+                  <thead>
+                    <tr>
+                      <th style="width:66px;">Order</th>
+                      <th style="width:125px;">Name</th>
+                      <th style="width:105px;">RX (MHz)</th>
+                      <th style="width:86px;">Duplex</th>
+                      <th style="width:76px;">Offset</th>
+                      <th style="width:68px;">Mode</th>
+                      <th style="width:68px;">Power</th>
+                      <th style="width:78px;">Tone</th>
+                      <th style="width:76px;">Value</th>
+                      <th>Comment</th>
+                      <th style="width:36px;">Del</th>
+                    </tr>
+                  </thead>
+                  <tbody id="tplEditorTbody"></tbody>
+                </table>
+              </div>
+            </div>
+            <div class="modal-footer modal-footer-split">
+              <button type="button" class="btn btn-sm" id="btnTplResetEditor">+ Clear for New Template</button>
+              <div class="plan-actions">
+                <button type="button" class="btn" data-close-modal="templateEditorBackdrop">Close</button>
+                <button type="submit" class="btn btn-success">Save Template YAML</button>
+              </div>
+            </div>
+          </form>
+        </section>
+      </div>
     </div>
   </div>
 
@@ -1261,110 +1205,139 @@
     </div>
   </div>
 
-  <!-- Modal: Add / Edit Radio Hardware Specification -->
+  <!-- Window: Radios & Hardware Specifications Manager -->
   <div class="modal-backdrop hidden" id="radioEditorBackdrop">
-    <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="radioEditorTitle">
+    <div class="modal modal-xl modal-manager" role="dialog" aria-modal="true" aria-labelledby="radioWindowTitle">
       <div class="modal-header">
-        <h2 id="radioEditorTitle">Add / Override Radio Model</h2>
-        <button type="button" class="btn btn-ghost btn-sm" data-close-modal="radioEditorBackdrop">✕</button>
+        <div class="plan-title-block">
+          <h2 id="radioWindowTitle">Radios &amp; Hardware Specifications</h2>
+          <span class="pill pill-emerald mono" id="radioWindowCountPill">0 radios</span>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" data-close-modal="radioEditorBackdrop" title="Close Radios &amp; Specs Window (Esc)">✕</button>
       </div>
-      <form id="radioEditorForm">
-        <div class="modal-body">
-          <div class="form-grid-2">
-            <div class="field">
-              <label for="radBrand">Brand *</label>
-              <input type="text" id="radBrand" class="input" required placeholder="e.g. AnyTone" />
-            </div>
-            <div class="field">
-              <label for="radModel">Model *</label>
-              <input type="text" id="radModel" class="input" required placeholder="e.g. AT-778UV" />
-            </div>
-          </div>
-          <div class="form-grid-2">
-            <div class="field">
-              <label for="radId">Unique Radio ID Slug *</label>
-              <input type="text" id="radId" class="input mono" required placeholder="e.g. anytone_at778uv" />
-            </div>
-            <div class="field">
-              <label for="radProg">Default Programmer</label>
-              <select id="radProg" class="select">
-                <option value="CHIRP">CHIRP</option>
-                <option value="RT_SYSTEMS">RT_SYSTEMS</option>
-                <option value="VENDOR_CPS">VENDOR_CPS (Custom CPS)</option>
-                <option value="GENERIC_CSV">GENERIC_CSV</option>
-              </select>
+      <div class="manager-window-split">
+        <!-- Left Sidebar: Searchable Radio Profiles List -->
+        <aside class="manager-window-sidebar" aria-label="Configured Radio Profiles">
+          <div class="manager-sidebar-toolbar">
+            <input type="search" id="radiosSearch" class="input input-sm" placeholder="Filter radio models..." />
+            <div class="plan-actions">
+              <button type="button" class="btn btn-xs" id="btnImportRadioYaml" title="Import and strictly validate a hand-edited Radio Profile YAML">Import YAML</button>
+              <input type="file" id="radioImportYamlFile" accept=".yaml,.yml" class="hidden" />
+              <button type="button" class="btn btn-primary btn-xs" id="btnNewRadio" title="Add a new radio specification">+ Add Radio</button>
             </div>
           </div>
-          <div class="field">
-            <label for="radDesc">Description</label>
-            <input type="text" id="radDesc" class="input" placeholder="Dual Band Mobile Transceiver" />
-          </div>
-          <div class="form-grid-3">
-            <div class="field">
-              <label for="radStart">Start Slot (0 or 1)</label>
-              <input type="number" id="radStart" class="input mono" min="0" max="1" value="1" />
-            </div>
-            <div class="field">
-              <label for="radMaxCh">Max Channels</label>
-              <input type="number" id="radMaxCh" class="input mono" min="1" max="10000" value="128" />
-            </div>
-            <div class="field">
-              <label for="radMaxName">LCD Chars</label>
-              <input type="number" id="radMaxName" class="input mono" min="1" max="32" value="8" />
-            </div>
-          </div>
-          <div class="form-grid-2">
-            <div class="field">
-              <label for="radBands">Supported Bands (comma-separated)</label>
-              <input type="text" id="radBands" class="input mono" value="2m, 70cm, WX" />
-            </div>
-            <div class="field">
-              <label for="radModes">Supported Modes (comma-separated)</label>
-              <input type="text" id="radModes" class="input mono" value="FM, AM" />
-            </div>
-          </div>
-          <div class="form-grid-2">
-            <label class="check-card"><input type="checkbox" id="radAllowDots" checked /> Allow Dots (.)</label>
-            <label class="check-card"><input type="checkbox" id="radAllowSpaces" checked /> Allow Spaces</label>
-          </div>
+          <div id="radiosList" class="builder-list manager-cards-list"></div>
+        </aside>
 
-          <div class="rad-map-section">
-            <div class="plan-header-row">
-              <div>
-                <div class="section-label">Custom Output Column Mapping (Vendor CPS / CSV)</div>
-                <div class="mgr-card-sub">Map internal channel fields (CIR) or static values to exact CSV headers for your radio's CPS. Used when exporting as <strong>Custom / Vendor CPS CSV</strong>.</div>
+        <!-- Right Pane: Inline Radio Hardware Specification & CPS Column Mapping Editor -->
+        <section class="manager-window-main" aria-label="Radio Specification Editor">
+          <form id="radioEditorForm" class="manager-editor-form">
+            <div class="manager-editor-header">
+              <div class="plan-title-block">
+                <h3 id="radioEditorTitle">Add / Override Radio Model</h3>
               </div>
+            </div>
+            <div class="manager-editor-body">
+              <div class="form-grid-2">
+                <div class="field">
+                  <label for="radBrand">Brand *</label>
+                  <input type="text" id="radBrand" class="input" required placeholder="e.g. AnyTone" />
+                </div>
+                <div class="field">
+                  <label for="radModel">Model *</label>
+                  <input type="text" id="radModel" class="input" required placeholder="e.g. AT-778UV" />
+                </div>
+              </div>
+              <div class="form-grid-2">
+                <div class="field">
+                  <label for="radId">Unique Radio ID Slug *</label>
+                  <input type="text" id="radId" class="input mono" required placeholder="e.g. anytone_at778uv" />
+                </div>
+                <div class="field">
+                  <label for="radProg">Default Programmer</label>
+                  <select id="radProg" class="select">
+                    <option value="CHIRP">CHIRP</option>
+                    <option value="RT_SYSTEMS">RT_SYSTEMS</option>
+                    <option value="VENDOR_CPS">VENDOR_CPS (Custom CPS)</option>
+                    <option value="GENERIC_CSV">GENERIC_CSV</option>
+                  </select>
+                </div>
+              </div>
+              <div class="field">
+                <label for="radDesc">Description</label>
+                <input type="text" id="radDesc" class="input" placeholder="Dual Band Mobile Transceiver" />
+              </div>
+              <div class="form-grid-3">
+                <div class="field">
+                  <label for="radStart">Start Slot (0 or 1)</label>
+                  <input type="number" id="radStart" class="input mono" min="0" max="1" value="1" />
+                </div>
+                <div class="field">
+                  <label for="radMaxCh">Max Channels</label>
+                  <input type="number" id="radMaxCh" class="input mono" min="1" max="10000" value="128" />
+                </div>
+                <div class="field">
+                  <label for="radMaxName">LCD Chars</label>
+                  <input type="number" id="radMaxName" class="input mono" min="1" max="32" value="8" />
+                </div>
+              </div>
+              <div class="form-grid-2">
+                <div class="field">
+                  <label for="radBands">Supported Bands (comma-separated)</label>
+                  <input type="text" id="radBands" class="input mono" value="2m, 70cm, WX" />
+                </div>
+                <div class="field">
+                  <label for="radModes">Supported Modes (comma-separated)</label>
+                  <input type="text" id="radModes" class="input mono" value="FM, AM" />
+                </div>
+              </div>
+              <div class="form-grid-2">
+                <label class="check-card"><input type="checkbox" id="radAllowDots" checked /> Allow Dots (.)</label>
+                <label class="check-card"><input type="checkbox" id="radAllowSpaces" checked /> Allow Spaces</label>
+              </div>
+
+              <div class="rad-map-section">
+                <div class="plan-header-row">
+                  <div>
+                    <div class="section-label">Custom Output Column Mapping (Vendor CPS / CSV)</div>
+                    <div class="mgr-card-sub">Map internal channel fields (CIR) or static values to exact CSV headers for your radio's CPS. Used when exporting as <strong>Custom / Vendor CPS CSV</strong>.</div>
+                  </div>
+                  <div class="plan-actions">
+                    <button type="button" class="btn btn-xs" id="btnRadMapImportCsv" title="Read column headers from a sample CPS CSV file">Import CSV Headers</button>
+                    <input type="file" id="radMapCsvFile" accept=".csv,.txt" class="hidden" />
+                    <button type="button" class="btn btn-xs" id="btnRadMapLoadPreset" title="Load a starter CPS column mapping">Starter Template</button>
+                    <button type="button" class="btn btn-xs" id="btnRadMapClear" title="Clear all custom column mappings">Clear</button>
+                    <button type="button" class="btn btn-primary btn-xs" id="btnRadMapAddRow">+ Add Column</button>
+                  </div>
+                </div>
+                <div class="tpl-sheet-wrap" style="max-height:220px;">
+                  <table class="tpl-sheet-table">
+                    <thead>
+                      <tr>
+                        <th style="width:62px;">Order</th>
+                        <th style="width:170px;">Output CSV Header</th>
+                        <th style="width:195px;">Internal Field (CIR)</th>
+                        <th style="width:125px;">Default / Static</th>
+                        <th>Value Map (e.g. High=H, Low=L)</th>
+                        <th style="width:36px;">Del</th>
+                      </tr>
+                    </thead>
+                    <tbody id="radColMapTbody"></tbody>
+                  </table>
+                </div>
+                <pre id="radColMapPreview" class="rad-map-preview mono"></pre>
+              </div>
+            </div>
+            <div class="modal-footer modal-footer-split">
+              <button type="button" class="btn btn-sm" id="btnRadioResetEditor">+ Clear for New Radio</button>
               <div class="plan-actions">
-                <button type="button" class="btn btn-xs" id="btnRadMapImportCsv" title="Read column headers from a sample CPS CSV file">Import CSV Headers</button>
-                <input type="file" id="radMapCsvFile" accept=".csv,.txt" class="hidden" />
-                <button type="button" class="btn btn-xs" id="btnRadMapLoadPreset" title="Load a starter CPS column mapping">Starter Template</button>
-                <button type="button" class="btn btn-xs" id="btnRadMapClear" title="Clear all custom column mappings">Clear</button>
-                <button type="button" class="btn btn-primary btn-xs" id="btnRadMapAddRow">+ Add Column</button>
+                <button type="button" class="btn" data-close-modal="radioEditorBackdrop">Close</button>
+                <button type="submit" class="btn btn-primary">Save Radio Spec</button>
               </div>
             </div>
-            <div class="tpl-sheet-wrap" style="max-height:220px;">
-              <table class="tpl-sheet-table">
-                <thead>
-                  <tr>
-                    <th style="width:62px;">Order</th>
-                    <th style="width:170px;">Output CSV Header</th>
-                    <th style="width:195px;">Internal Field (CIR)</th>
-                    <th style="width:125px;">Default / Static</th>
-                    <th>Value Map (e.g. High=H, Low=L)</th>
-                    <th style="width:36px;">Del</th>
-                  </tr>
-                </thead>
-                <tbody id="radColMapTbody"></tbody>
-              </table>
-            </div>
-            <pre id="radColMapPreview" class="rad-map-preview mono"></pre>
-          </div>
-        </div>
-        <div class="modal-footer">
-          <button type="button" class="btn" data-close-modal="radioEditorBackdrop">Cancel</button>
-          <button type="submit" class="btn btn-primary">Save Radio Spec</button>
-        </div>
-      </form>
+          </form>
+        </section>
+      </div>
     </div>
   </div>
 
@@ -1436,8 +1409,8 @@
           <div class="shortcut-item"><span>Toggle Plan Builder Panel</span><span class="kbd">Alt+B</span></div>
           <div class="shortcut-item"><span>Toggle Coverage Map Panel</span><span class="kbd">Alt+M</span></div>
           <div class="shortcut-item"><span>Toggle Plan Summary Panel</span><span class="kbd">Alt+U</span></div>
-          <div class="shortcut-item"><span>Toggle Preset Templates Panel</span><span class="kbd">Alt+T</span></div>
-          <div class="shortcut-item"><span>Toggle Radios &amp; Specs Panel</span><span class="kbd">Alt+R</span></div>
+          <div class="shortcut-item"><span>Open Preset Templates Window</span><span class="kbd">Alt+T</span></div>
+          <div class="shortcut-item"><span>Open Radios &amp; Specs Window</span><span class="kbd">Alt+R</span></div>
           <div class="shortcut-item"><span>Workspace Panels &amp; Layout</span><span class="kbd">Alt+L</span></div>
           <div class="shortcut-item"><span>Open Preferences</span><span class="kbd">Alt+,</span></div>
           <div class="shortcut-item"><span>Focus Channel Filter</span><span class="kbd">Alt+F</span></div>
