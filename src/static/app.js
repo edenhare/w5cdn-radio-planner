@@ -712,7 +712,7 @@
     $("vfoFormat").textContent = recipe.radio_target.programmer_format || spec.programmerType;
     const overLimit = codeplug.total_channels > spec.maxChannels;
     const beacon = $("vfoBeacon");
-    beacon.textContent = overLimit ? "⚠ OVER LIMIT" : "● READY";
+    beacon.textContent = overLimit ? "⚠ OVERFLOW" : "● FITS MEMORY";
     beacon.classList.toggle("warn", overLimit);
 
     // Header

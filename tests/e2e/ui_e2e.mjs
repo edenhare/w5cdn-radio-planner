@@ -34,6 +34,11 @@ async function run() {
     await page.waitForSelector("#activePlanWorkspace:not(.hidden)", { timeout: 10000 });
     const rowCount = await page.locator("#channelsTbody tr").count();
     assert.ok(rowCount > 5, `Expected >5 channels assembled, got ${rowCount}`);
+    assert.equal(
+      (await page.locator("#vfoBeacon").textContent()).trim(),
+      "● FITS MEMORY",
+      "Expected vfoBeacon to display ● FITS MEMORY when channels fit radio memory",
+    );
 
     // Verify WX station locations are plotted on the map alongside 2m and 70cm repeaters
     const mapBands = await page.evaluate(async () => {
