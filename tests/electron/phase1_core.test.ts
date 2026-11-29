@@ -278,6 +278,15 @@ describe("Phase 1: NameCondenser, Engines, Providers & Exporters", () => {
     const aviation = new AviationEngine().discover(tyler[0], tyler[1], 60);
     expect(aviation.airfields.length).toBeGreaterThan(0);
     expect(aviation.channels.length).toBeGreaterThan(0);
+    const ktyrAtis = aviation.channels.find((c) => c.callsign === "KTYR" && c.rxFreq === 126.25);
+    const ktyrUnicom = aviation.channels.find((c) => c.callsign === "KTYR" && c.rxFreq === 122.95);
+    const ktyrGnd = aviation.channels.find((c) => c.callsign === "KTYR" && c.rxFreq === 121.9);
+    expect(ktyrAtis?.comment).toContain("KTYR");
+    expect(ktyrAtis?.comment).toContain("Tyler Pounds Regional Airport");
+    expect(ktyrAtis?.comment).toContain("ATIS");
+    expect(ktyrUnicom?.comment).toContain("Tyler Pounds Regional Airport");
+    expect(ktyrUnicom?.comment).toContain("UNICOM");
+    expect(ktyrGnd?.comment).toContain("GND");
 
     const assembled = SequenceOrganizer.assemble({
       codeplugName: "Test Plan",

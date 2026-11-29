@@ -4,9 +4,54 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { AirfieldRecord, RadioChannel, createRadioChannel } from "../../shared/types";
+import { AirfieldRecord, AviationFrequency, RadioChannel, createRadioChannel } from "../../shared/types";
 import { resolveResourcesDir } from "../paths";
 import { haversineMiles } from "./geocoding";
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+export function formatAviationComment(af: Pick<AirfieldRecord, "ident" | "name" | "municipality">, freq: Pick<AviationFrequency, "type" | "description">): string {
+  const ident = (af.ident || "").trim();
+  const airportName = (af.name || "").trim();
+  const airportLabel = ident && airportName ? `${ident} ${airportName}` : airportName || ident || "Airport";
+
+  const freqType = (freq.type || "").trim();
+  let cleanDesc = (freq.description || "").trim();
+
+  if (cleanDesc) {
+    const shortAirport = airportName
+      .replace(/\s*\([^)]*\)\s*/g, " ")
+      .replace(/\s+(Regional|Municipal|Intl|International|Executive|Downtown|Memorial|Airport|Air Force Base|Field).*$/i, "")
+      .trim();
+    const prefixes = [airportName, shortAirport, (af.municipality || "").trim()]
+      .filter((p) => p.length >= 3)
+      .sort((a, b) => b.length - a.length);
+
+    for (const prefix of prefixes) {
+      const re = new RegExp(`^${escapeRegExp(prefix)}\\s+`, "i");
+      const stripped = cleanDesc.replace(re, "").trim();
+      if (re.test(cleanDesc) && stripped.length >= 3) {
+        cleanDesc = stripped;
+        break;
+      }
+    }
+  }
+
+  let serviceLabel: string;
+  if (!freqType) {
+    serviceLabel = cleanDesc || "Aviation";
+  } else if (!cleanDesc) {
+    serviceLabel = freqType;
+  } else if (new RegExp(`\\b${escapeRegExp(freqType)}\\b`, "i").test(cleanDesc)) {
+    serviceLabel = cleanDesc;
+  } else {
+    serviceLabel = `${freqType} (${cleanDesc})`;
+  }
+
+  return `${airportLabel} - ${serviceLabel}`.trim();
+}
 
 let offlineAirfieldsCache: AirfieldRecord[] | null = null;
 
@@ -62,7 +107,7 @@ export class AirportsProvider {
             lat: af.latitude,
             lon: af.longitude,
             specialType: "AVIATION",
-            comment: `${af.name} - ${freq.description || freq.type}`.trim(),
+            comment: formatAviationComment(af, freq),
           }),
         );
       }
