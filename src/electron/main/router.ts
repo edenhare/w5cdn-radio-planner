@@ -37,7 +37,15 @@ import {
 import { YamlDiagnosticError, parseYamlText, validateTemplateFile } from "../shared/yamlDiagnostics";
 import { createConfigBackupZipBytes, restoreConfigBackupZipBytes } from "./backup";
 import { NameCondenser } from "./condenser";
-import { SUITE_PREFERENCE_GROUPS, parseDmrTalkgroupsSpec } from "w5cdn-suite-core";
+import {
+  SUITE_PREFERENCE_GROUPS,
+  type SuiteAppId,
+  type SuiteDiscoveryOptions,
+  discoverInstalledSuiteApps,
+  launchInstalledSuiteApp,
+  parseDmrTalkgroupsSpec,
+  registerInstalledSuiteApp,
+} from "w5cdn-suite-core";
 import { AviationEngine } from "./engines/aviation";
 import { ProximityEngine } from "./engines/proximity";
 import { RouteCorridorEngine } from "./engines/routeCorridor";
@@ -574,10 +582,29 @@ export class ApiRouter {
   readonly appVersion: string;
   updateFetchFn?: typeof fetch;
   onUpdateRestartRequested?: () => void;
+  private suiteDiscoveryOpts: SuiteDiscoveryOptions;
 
   constructor(workspace: WebWorkspace, appVersion = readAppVersion()) {
     this.workspace = workspace;
     this.appVersion = appVersion;
+    const projectRoot = path.resolve(__dirname, "..", "..", "..");
+    const sharedDir = path.resolve(workspace.baseDir, "..", "shared");
+    this.suiteDiscoveryOpts = {
+      currentAppId: "RadioPlanner",
+      sharedDir,
+      workspaceParentDir: path.dirname(projectRoot),
+    };
+    registerInstalledSuiteApp({
+      sharedDir,
+      appId: "RadioPlanner",
+      mode: detectInstallMode() === "standalone" ? "packaged" : "source",
+      launchPath: detectInstallMode() === "standalone" ? process.execPath : projectRoot,
+      version: this.appVersion,
+    });
+  }
+
+  setSuiteDiscoveryOptions(patch: Partial<SuiteDiscoveryOptions>): void {
+    this.suiteDiscoveryOpts = { ...this.suiteDiscoveryOpts, ...patch, currentAppId: "RadioPlanner" };
   }
 
   private smartDefaultNaming(spec: TargetRadioSpec, mode: string): string {
@@ -755,6 +782,17 @@ export class ApiRouter {
       // ─── Client unload (no-op in Electron) ────────────────────────────────
       if (method === "POST" && p === "/api/client/unload") {
         return jsonResponse({ ok: true, shutdown_scheduled: false });
+      }
+
+      if (method === "GET" && p === "/api/suite/apps") {
+        return jsonResponse(discoverInstalledSuiteApps(this.suiteDiscoveryOpts));
+      }
+
+      if (method === "POST" && p === "/api/suite/launch") {
+        const body = parseJsonBody(req.bodyText);
+        const targetId = cleanSingleLine(body.app_id, 40) as SuiteAppId;
+        const res = launchInstalledSuiteApp(targetId, this.suiteDiscoveryOpts);
+        return jsonResponse(res, res.ok ? 200 : 400);
       }
 
       // ─── Workspace reload (hand-edited files on disk) ─────────────────────

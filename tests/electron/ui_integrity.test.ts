@@ -26,8 +26,39 @@ describe("UI Integrity & Offline Assets", () => {
 
   it("includes all 9 W5CDN Suite cockpit themes and required hand-edit UI controls in index.html", () => {
     const html = fs.readFileSync(path.join(staticDir, "index.html"), "utf-8");
+    const script = fs.readFileSync(path.join(staticDir, "app.js"), "utf-8");
+
+    const ids = new Set<string>();
+    const dupes: string[] = [];
+    for (const m of html.matchAll(/\bid="([A-Za-z0-9_-]+)"/g)) {
+      if (ids.has(m[1])) dupes.push(m[1]);
+      ids.add(m[1]);
+    }
+    expect(dupes).toEqual([]);
+
+    const dynamicIds = new Set<string>();
+    for (const m of script.matchAll(/\.id\s*=\s*["']([A-Za-z0-9_-]+)["']/g)) {
+      dynamicIds.add(m[1]);
+    }
+    for (const m of script.matchAll(/id="([A-Za-z0-9_-]+)"/g)) {
+      dynamicIds.add(m[1]);
+    }
+
+    const missing: string[] = [];
+    for (const m of script.matchAll(/(?:\$|getElementById)\(\s*["']([A-Za-z0-9_-]+)["']\s*\)(?!\s*\?\.)/g)) {
+      if (!ids.has(m[1]) && !dynamicIds.has(m[1])) missing.push(m[1]);
+    }
+    expect([...new Set(missing)]).toEqual([]);
+
+    expect(html).not.toMatch(/\son[a-z]+\s*=/i);
+    expect(html).not.toMatch(/(?:href|src)\s*=\s*["']\s*javascript:/i);
+    expect(script).not.toMatch(/\beval\s*\(/);
+    expect(script).not.toMatch(/\bnew\s+Function\s*\(/);
+    expect(script).not.toMatch(/\bdocument\.write\s*\(/);
+
     const requiredIds = [
       "rpVersionPill",
+      "suiteAppSwitcher",
       "btnImportRadioYaml",
       "radioImportYamlFile",
       "btnOpenConfigFolder",
