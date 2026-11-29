@@ -176,15 +176,24 @@ async function run() {
     assert.ok(restoredFullText.includes("RX (MHz)"), "Switching back to Channel Listing should restore full listing");
     await page.click('#planReportBackdrop [data-close-modal="planReportBackdrop"]');
 
-    // 4. Open Radios panel and verify Export YAML, Import YAML & Custom CPS Column Mapping editor
+    // 4. Open Preset Templates window and Radios & Specs window (two-pane manager windows, not dock panels)
+    assert.equal(await page.locator("#panelTemplates").count(), 0, "Templates should not be a dock panel");
+    assert.equal(await page.locator("#panelRadios").count(), 0, "Radios should not be a dock panel");
+
+    await page.click("#btnToggleTemplates");
+    await page.waitForSelector("#templateEditorBackdrop:not(.hidden)");
+    assert.ok(await page.locator("#templatesList").isVisible(), "Templates list pane missing in window");
+    assert.ok(await page.locator("#templateEditorForm").isVisible(), "Template editor pane missing in window");
+    await page.click('#templateEditorBackdrop .modal-header [data-close-modal="templateEditorBackdrop"]');
+    await page.waitForSelector("#templateEditorBackdrop", { state: "hidden" });
+
     await page.click("#btnToggleRadios");
-    await page.waitForSelector("#panelRadios:not(.hidden)");
+    await page.waitForSelector("#radioEditorBackdrop:not(.hidden)");
     assert.ok(await page.locator("#btnImportRadioYaml").isVisible(), "Import YAML button missing");
     assert.ok((await page.locator('#radiosList [data-radio-action="export"]').count()) >= 8, "Radio YAML export buttons missing");
 
-    // Create a custom radio with CPS column mappings via the Radios & Specs modal
+    // Create a custom radio with CPS column mappings inside the two-pane Radios & Specs window
     await page.click("#btnNewRadio");
-    await page.waitForSelector("#radioEditorBackdrop:not(.hidden)");
     await page.fill("#radBrand", "AnyTone");
     await page.fill("#radModel", "CPS Test");
     await page.fill("#radId", "anytone_cps_test");
@@ -194,9 +203,11 @@ async function run() {
     const mapPreview = await page.locator("#radColMapPreview").textContent();
     assert.ok(mapPreview.includes("Channel Number,Channel Name,Receive Frequency"), `Unexpected CPS preview: ${mapPreview}`);
     await page.click('#radioEditorForm button[type="submit"]');
-    await page.waitForSelector("#radioEditorBackdrop", { state: "hidden" });
+    await page.waitForSelector('[data-radio-id="anytone_cps_test"]');
     const cpsCardText = await page.locator('[data-radio-id="anytone_cps_test"]').textContent();
     assert.ok(cpsCardText.includes("CPS cols"), `Expected CPS cols indicator on saved radio card, got: ${cpsCardText}`);
+    await page.click('#radioEditorBackdrop .modal-header [data-close-modal="radioEditorBackdrop"]');
+    await page.waitForSelector("#radioEditorBackdrop", { state: "hidden" });
 
     // 5. Switch theme via Preferences modal, test RepeaterBook API Key button & verify hand-edit config section
     await page.click("#btnOpenPrefs");
