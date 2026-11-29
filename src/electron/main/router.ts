@@ -37,6 +37,7 @@ import {
 import { YamlDiagnosticError, parseYamlText, validateTemplateFile } from "../shared/yamlDiagnostics";
 import { createConfigBackupZipBytes, restoreConfigBackupZipBytes } from "./backup";
 import { NameCondenser } from "./condenser";
+import { SUITE_PREFERENCE_GROUPS, parseDmrTalkgroupsSpec } from "w5cdn-suite-core";
 import { AviationEngine } from "./engines/aviation";
 import { ProximityEngine } from "./engines/proximity";
 import { RouteCorridorEngine } from "./engines/routeCorridor";
@@ -591,12 +592,23 @@ export class ApiRouter {
     return {
       callsign: prefs.callsign,
       operatorName: prefs.operatorName,
+      operatorQth: prefs.operatorQth || "TYLER, TX",
+      homeGrid: prefs.homeGrid || "EM22",
+      homeCounty: prefs.homeCounty || "Smith",
+      homeState: prefs.homeState || "TX",
+      lookupCacheTtlDays: prefs.lookupCacheTtlDays || 30,
       primaryDmrId: prefs.primaryDmrId || "",
       distanceUnit: prefs.distanceUnit,
       defaultRadioId: prefs.defaultRadioId || "",
       channelNamingFormat: prefs.channelNamingFormat,
       repeaterAccess: [...prefs.repeaterAccess],
       repeaterMaxAgeDays: prefs.repeaterMaxAgeDays,
+      defaultCorridorWidthMiles: prefs.defaultCorridorWidthMiles || 25,
+      defaultProximityRadiusMiles: prefs.defaultProximityRadiusMiles || 50,
+      defaultDmrTalkgroups:
+        prefs.defaultDmrTalkgroups ||
+        "Local 9=9:2,Parrot=9990:2,Statewide=3148:1,USA Nationwide=3100:1,TAC 310=310:1",
+      defaultExportsDir: prefs.defaultExportsDir || "",
       webPort: prefs.webPort,
       theme: resolveCockpitTheme(prefs.colorTheme),
       ui_font: resolveUiFont(prefs.fontFamily),
@@ -611,6 +623,7 @@ export class ApiRouter {
       qrzConfigured: Boolean(tokens.qrzUsername && tokens.qrzPassword),
       has_api_key: this.workspace.repeaterProvider.hasApiKey(),
       config_dir: this.workspace.baseDir,
+      preference_groups: SUITE_PREFERENCE_GROUPS,
     };
   }
 
@@ -797,6 +810,37 @@ export class ApiRouter {
         }
         if (body.operatorName !== undefined && body.operatorName !== null) {
           nextPrefs.operatorName = cleanSingleLine(body.operatorName, 80) || "Radio Operator";
+        }
+        if (body.operatorQth !== undefined && body.operatorQth !== null) {
+          nextPrefs.operatorQth = cleanSingleLine(body.operatorQth, 120);
+        }
+        if (body.homeGrid !== undefined && body.homeGrid !== null) {
+          nextPrefs.homeGrid = cleanSingleLine(body.homeGrid, 8).toUpperCase() || "EM22";
+        }
+        if (body.homeCounty !== undefined && body.homeCounty !== null) {
+          nextPrefs.homeCounty = cleanSingleLine(body.homeCounty, 120) || "Smith";
+        }
+        if (body.homeState !== undefined && body.homeState !== null) {
+          const st = cleanSingleLine(body.homeState, 4).toUpperCase();
+          if (/^[A-Z]{2}$/.test(st)) nextPrefs.homeState = st;
+        }
+        if (body.lookupCacheTtlDays !== undefined && body.lookupCacheTtlDays !== null) {
+          const n = Number(body.lookupCacheTtlDays);
+          if (Number.isFinite(n) && n >= 1 && n <= 365) nextPrefs.lookupCacheTtlDays = Math.round(n);
+        }
+        if (body.defaultCorridorWidthMiles !== undefined && body.defaultCorridorWidthMiles !== null) {
+          const n = Number(body.defaultCorridorWidthMiles);
+          if (Number.isFinite(n) && n >= 5 && n <= 250) nextPrefs.defaultCorridorWidthMiles = Math.round(n);
+        }
+        if (body.defaultProximityRadiusMiles !== undefined && body.defaultProximityRadiusMiles !== null) {
+          const n = Number(body.defaultProximityRadiusMiles);
+          if (Number.isFinite(n) && n >= 5 && n <= 300) nextPrefs.defaultProximityRadiusMiles = Math.round(n);
+        }
+        if (body.defaultDmrTalkgroups !== undefined && body.defaultDmrTalkgroups !== null) {
+          nextPrefs.defaultDmrTalkgroups = cleanSingleLine(body.defaultDmrTalkgroups, 400);
+        }
+        if (body.defaultExportsDir !== undefined && body.defaultExportsDir !== null) {
+          nextPrefs.defaultExportsDir = cleanSingleLine(body.defaultExportsDir, 400);
         }
         if (body.primaryDmrId !== undefined) {
           nextPrefs.primaryDmrId = cleanSingleLine(body.primaryDmrId, 16) || null;
@@ -2051,10 +2095,14 @@ export class ApiRouter {
     }
     const expanded: RadioChannel[] = [];
     let dmrCount = 0;
+    const customSpec = this.workspace.prefsMgr.preferences.defaultDmrTalkgroups || "";
+    const customTgs = customSpec
+      ? parseDmrTalkgroupsSpec(customSpec).map((t) => ({ name: t.name, tgId: t.id, timeSlot: t.timeSlot }))
+      : undefined;
     for (const ch of sess.codeplug.channels) {
       if (ch.mode.toUpperCase() === "DMR") {
         dmrCount++;
-        expanded.push(...RadioIdProvider.duplicateChannelForTalkgroups(ch));
+        expanded.push(...RadioIdProvider.duplicateChannelForTalkgroups(ch, customTgs));
       } else {
         expanded.push(ch);
       }
@@ -2140,9 +2188,10 @@ export class ApiRouter {
     const programmer = cleanSingleLine(body.programmer_type ?? "CHIRP", 32).toUpperCase() || "CHIRP";
     const csvContent = exportCodeplugCsv(sess.codeplug.channels, sess.radio_spec, programmer);
 
-    // Best-effort archive copy into local exports/ dir
+    // Best-effort archive copy into configured or local exports/ dir
     try {
-      const outDir = getExportsDir();
+      const configuredOut = (this.workspace.prefsMgr.preferences.defaultExportsDir || "").trim();
+      const outDir = configuredOut ? path.resolve(configuredOut) : getExportsDir();
       fs.mkdirSync(outDir, { recursive: true });
       const dest = safeChildPath(outDir, safeName);
       fs.writeFileSync(dest, csvContent, "utf-8");

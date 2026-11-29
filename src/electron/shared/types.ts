@@ -269,6 +269,11 @@ export interface RadioPlannerRecipe {
 export interface UserPreferences {
   callsign: string;
   operatorName: string;
+  operatorQth?: string;
+  homeGrid?: string;
+  homeCounty?: string;
+  homeState?: string;
+  lookupCacheTtlDays?: number;
   primaryDmrId: string | null;
   distanceUnit: string;
   language: string;
@@ -283,6 +288,10 @@ export interface UserPreferences {
   channelNamingFormat: string;
   repeaterAccess: string[];
   repeaterMaxAgeDays: number;
+  defaultCorridorWidthMiles?: number;
+  defaultProximityRadiusMiles?: number;
+  defaultDmrTalkgroups?: string;
+  defaultExportsDir?: string;
   webPort: number;
 }
 

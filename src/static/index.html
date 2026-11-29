@@ -755,57 +755,115 @@
 
           <!-- Tab 2: Operator & Default Codeplug Settings -->
           <div id="prefTabOperator" class="builder-list hidden">
-            <div class="form-grid-3">
-              <div class="field">
-                <label for="prefCallsign">
-                  <span>Amateur Callsign</span>
-                  <button type="button" class="btn btn-ghost btn-xs" id="btnPrefLookupCall" title="Look up callsign via QRZ or Callook">🔍 Lookup</button>
-                </label>
-                <input type="text" id="prefCallsign" class="input callsign-input" placeholder="W5CDN" />
+            <!-- Group 1: Shared Suite Profile (All 3 Apps) -->
+            <div class="system-card" style="display:flex; flex-direction:column; gap:9px;">
+              <div class="plan-header-row">
+                <div>
+                  <div class="mgr-card-title">1. W5CDN Suite Shared Station &amp; Lookup Profile</div>
+                  <div class="mgr-card-sub">Synchronized across Net Logger, NTS Traffic Manager, and RadioPlanner via <code class="mono">W5CDN/shared/config.txt</code>.</div>
+                </div>
+                <span class="pill pill-blue mono">ALL 3 APPS • Net Logger • NTS • RadioPlanner</span>
               </div>
-              <div class="field">
-                <label for="prefOperatorName">Operator Name</label>
-                <input type="text" id="prefOperatorName" class="input" placeholder="Radio Operator" />
+              <div class="form-grid-3">
+                <div class="field">
+                  <label for="prefCallsign">
+                    <span>Amateur Callsign</span>
+                    <button type="button" class="btn btn-ghost btn-xs" id="btnPrefLookupCall" title="Look up callsign via QRZ or Callook">🔍 Lookup</button>
+                  </label>
+                  <input type="text" id="prefCallsign" class="input callsign-input" placeholder="W5CDN" />
+                </div>
+                <div class="field">
+                  <label for="prefOperatorName">Operator Name</label>
+                  <input type="text" id="prefOperatorName" class="input" placeholder="Radio Operator" />
+                </div>
+                <div class="field">
+                  <label for="prefOperatorQth">Default Place of Origin / QTH</label>
+                  <input type="text" id="prefOperatorQth" class="input" placeholder="TYLER, TX" />
+                </div>
               </div>
-              <div class="field">
-                <label for="prefDmrId">Primary 7-Digit DMR ID</label>
-                <input type="text" id="prefDmrId" class="input mono" placeholder="Optional" />
+              <div class="form-grid-4">
+                <div class="field">
+                  <label for="prefHomeGrid">Home Grid Square</label>
+                  <input type="text" id="prefHomeGrid" class="input mono" placeholder="EM22" />
+                </div>
+                <div class="field">
+                  <label for="prefHomeCounty">Home County (Skywarn / NWS)</label>
+                  <input type="text" id="prefHomeCounty" class="input" placeholder="Smith" />
+                </div>
+                <div class="field">
+                  <label for="prefHomeState">Home State (2-Letter)</label>
+                  <input type="text" id="prefHomeState" class="input mono" maxlength="2" placeholder="TX" />
+                </div>
+                <div class="field">
+                  <label for="prefLookupCacheTtl">Callsign Lookup Cache TTL (Days)</label>
+                  <input type="number" id="prefLookupCacheTtl" class="input mono" min="1" max="365" value="30" />
+                </div>
               </div>
             </div>
 
-            <div class="form-grid-2">
-              <div class="field">
-                <label for="prefDefaultRadio">Default Target Radio</label>
-                <select id="prefDefaultRadio" class="select"></select>
+            <!-- Group 2: RadioPlanner Only (Corridor, Proximity, DMR & Codeplug Defaults) -->
+            <div class="system-card" style="display:flex; flex-direction:column; gap:9px;">
+              <div class="plan-header-row">
+                <div>
+                  <div class="mgr-card-title">2. RadioPlanner (Corridor, Proximity, DMR &amp; Codeplug Defaults)</div>
+                  <div class="mgr-card-sub">Applies to W5CDN RadioPlanner travel corridors, proximity searches, DMR talkgroup expansion, and CSV exports.</div>
+                </div>
+                <span class="pill pill-emerald mono">RadioPlanner Only</span>
               </div>
-              <div class="field">
-                <label for="prefNamingFormat">Default Channel Naming Format</label>
-                <select id="prefNamingFormat" class="select">
-                  <option value="CITY_FREQ">City + Frequency (e.g. Tyler 7.20)</option>
-                  <option value="CALLSIGN_FREQ">Callsign + Frequency (e.g. W5ETX 7.20)</option>
-                  <option value="CALLSIGN">Callsign Only (e.g. W5ETX)</option>
-                  <option value="CITY">City Only (e.g. Tyler)</option>
-                  <option value="STANDARD">Standard / Full Name</option>
-                </select>
+              <div class="form-grid-3">
+                <div class="field">
+                  <label for="prefDmrId">Primary 7-Digit DMR ID</label>
+                  <input type="text" id="prefDmrId" class="input mono" placeholder="Optional" />
+                </div>
+                <div class="field">
+                  <label for="prefDefaultRadio">Default Target Radio</label>
+                  <select id="prefDefaultRadio" class="select"></select>
+                </div>
+                <div class="field">
+                  <label for="prefNamingFormat">Default Channel Naming Format</label>
+                  <select id="prefNamingFormat" class="select">
+                    <option value="CITY_FREQ">City + Frequency (e.g. Tyler 7.20)</option>
+                    <option value="CALLSIGN_FREQ">Callsign + Frequency (e.g. W5ETX 7.20)</option>
+                    <option value="CALLSIGN">Callsign Only (e.g. W5ETX)</option>
+                    <option value="CITY">City Only (e.g. Tyler)</option>
+                    <option value="STANDARD">Standard / Full Name</option>
+                  </select>
+                </div>
               </div>
-            </div>
 
-            <div class="form-grid-3">
-              <div class="field">
-                <label for="prefDistanceUnit">Distance Units</label>
-                <select id="prefDistanceUnit" class="select">
-                  <option value="MILES">MILES</option>
-                  <option value="KILOMETERS">KILOMETERS</option>
-                </select>
+              <div class="form-grid-4">
+                <div class="field">
+                  <label for="prefDefaultCorridorWidth">Default Corridor Width (mi)</label>
+                  <input type="number" id="prefDefaultCorridorWidth" class="input mono" min="5" max="250" value="25" />
+                </div>
+                <div class="field">
+                  <label for="prefDefaultProximityRadius">Default Proximity Radius (mi)</label>
+                  <input type="number" id="prefDefaultProximityRadius" class="input mono" min="5" max="300" value="50" />
+                </div>
+                <div class="field">
+                  <label for="prefDistanceUnit">Distance Units</label>
+                  <select id="prefDistanceUnit" class="select">
+                    <option value="MILES">MILES</option>
+                    <option value="KILOMETERS">KILOMETERS</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="prefCacheAge">RepeaterBook Cache TTL (Days)</label>
+                  <input type="number" id="prefCacheAge" class="input mono" min="1" max="365" value="30" />
+                </div>
               </div>
-              <div class="field">
-                <label for="prefCacheAge">State Cache Max Age (Days)</label>
-                <input type="number" id="prefCacheAge" class="input mono" min="1" max="365" value="30" />
+
+              <div class="form-grid-2">
+                <div class="field">
+                  <label for="prefDefaultDmrTgs">Default DMR Talkgroups for Expansion (Name=TG:TS)</label>
+                  <input type="text" id="prefDefaultDmrTgs" class="input mono" placeholder="Local 9=9:2,Parrot=9990:2,Statewide=3148:1,USA Nationwide=3100:1,TAC 310=310:1" />
+                </div>
+                <div class="field">
+                  <label for="prefDefaultExportsDir">Default CSV Export Archive Folder</label>
+                  <input type="text" id="prefDefaultExportsDir" class="input mono" placeholder="exports (relative or full folder path)" />
+                </div>
               </div>
-              <div class="field">
-                <label for="prefWebPort">Web Server Port</label>
-                <input type="number" id="prefWebPort" class="input mono" min="1024" max="65535" value="8000" />
-              </div>
+              <input type="hidden" id="prefWebPort" value="8000" />
             </div>
           </div>
 

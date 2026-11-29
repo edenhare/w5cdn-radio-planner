@@ -433,6 +433,17 @@
     }
 
     $("operatorCallBadge").textContent = `OP: ${state.prefs.callsign || "N0CALL"}`;
+    if (!state.loadedRecipeFile && !state.activePlan?.active) {
+      if ($("inCorridorWidth") && state.prefs.defaultCorridorWidthMiles) {
+        $("inCorridorWidth").value = String(state.prefs.defaultCorridorWidthMiles);
+      }
+      if ($("inRadiusMiles") && state.prefs.defaultProximityRadiusMiles) {
+        $("inRadiusMiles").value = String(state.prefs.defaultProximityRadiusMiles);
+      }
+      if ($("inCenterLocation") && !$("inCenterLocation").value.trim() && state.prefs.operatorQth) {
+        $("inCenterLocation").value = state.prefs.operatorQth;
+      }
+    }
     const apiPill = $("apiStatusPill");
     if (state.prefs.has_api_key) {
       apiPill.textContent = "REPEATERBOOK API";
@@ -2080,6 +2091,11 @@
 
     $("prefCallsign").value = state.prefs.callsign || "N0CALL";
     $("prefOperatorName").value = state.prefs.operatorName || "Radio Operator";
+    if ($("prefOperatorQth")) $("prefOperatorQth").value = state.prefs.operatorQth || "TYLER, TX";
+    if ($("prefHomeGrid")) $("prefHomeGrid").value = state.prefs.homeGrid || "EM22";
+    if ($("prefHomeCounty")) $("prefHomeCounty").value = state.prefs.homeCounty || "Smith";
+    if ($("prefHomeState")) $("prefHomeState").value = state.prefs.homeState || "TX";
+    if ($("prefLookupCacheTtl")) $("prefLookupCacheTtl").value = String(state.prefs.lookupCacheTtlDays || 30);
     $("prefDmrId").value = state.prefs.primaryDmrId || "";
     $("prefDefaultRadio").innerHTML =
       `<option value="">(None — Auto-Select)</option>` +
@@ -2092,6 +2108,10 @@
     $("prefNamingFormat").value = state.prefs.channelNamingFormat || "CITY_FREQ";
     $("prefDistanceUnit").value = state.prefs.distanceUnit || "MILES";
     $("prefCacheAge").value = String(state.prefs.repeaterMaxAgeDays || 30);
+    if ($("prefDefaultCorridorWidth")) $("prefDefaultCorridorWidth").value = String(state.prefs.defaultCorridorWidthMiles || 25);
+    if ($("prefDefaultProximityRadius")) $("prefDefaultProximityRadius").value = String(state.prefs.defaultProximityRadiusMiles || 50);
+    if ($("prefDefaultDmrTgs")) $("prefDefaultDmrTgs").value = state.prefs.defaultDmrTalkgroups || "Local 9=9:2,Parrot=9990:2,Statewide=3148:1,USA Nationwide=3100:1,TAC 310=310:1";
+    if ($("prefDefaultExportsDir")) $("prefDefaultExportsDir").value = state.prefs.defaultExportsDir || "";
     $("prefWebPort").value = String(state.prefs.webPort || 8000);
 
     $("prefRbKey").value = "";
@@ -3503,11 +3523,20 @@
             lcdFontSize: Number($("prefLcdSize").value),
             callsign: $("prefCallsign").value.trim(),
             operatorName: $("prefOperatorName").value.trim(),
+            operatorQth: $("prefOperatorQth") ? $("prefOperatorQth").value.trim() : undefined,
+            homeGrid: $("prefHomeGrid") ? $("prefHomeGrid").value.trim().toUpperCase() : undefined,
+            homeCounty: $("prefHomeCounty") ? $("prefHomeCounty").value.trim() : undefined,
+            homeState: $("prefHomeState") ? $("prefHomeState").value.trim().toUpperCase() : undefined,
+            lookupCacheTtlDays: $("prefLookupCacheTtl") ? (Number($("prefLookupCacheTtl").value) || 30) : 30,
             primaryDmrId: $("prefDmrId").value.trim(),
             defaultRadioId: $("prefDefaultRadio").value,
             channelNamingFormat: $("prefNamingFormat").value,
             distanceUnit: $("prefDistanceUnit").value,
             repeaterMaxAgeDays: Number($("prefCacheAge").value) || 30,
+            defaultCorridorWidthMiles: $("prefDefaultCorridorWidth") ? (Number($("prefDefaultCorridorWidth").value) || 25) : 25,
+            defaultProximityRadiusMiles: $("prefDefaultProximityRadius") ? (Number($("prefDefaultProximityRadius").value) || 50) : 50,
+            defaultDmrTalkgroups: $("prefDefaultDmrTgs") ? $("prefDefaultDmrTgs").value.trim() : undefined,
+            defaultExportsDir: $("prefDefaultExportsDir") ? $("prefDefaultExportsDir").value.trim() : undefined,
             webPort: Number($("prefWebPort").value) || 8000,
             repeaterBookApiKey: $("prefRbKey").value.trim() || null,
             clearRepeaterBookApiKey: $("prefClearRbKey").checked,
@@ -3534,6 +3563,11 @@
       if (res && res.found) {
         if (res.callsign) $("prefCallsign").value = res.callsign;
         if (res.name) $("prefOperatorName").value = res.name;
+        if ($("prefOperatorQth") && (res.city || res.state)) {
+          $("prefOperatorQth").value = [res.city, res.state].filter(Boolean).join(", ");
+        }
+        if ($("prefHomeGrid") && res.grid) $("prefHomeGrid").value = res.grid;
+        if ($("prefHomeState") && res.state) $("prefHomeState").value = res.state;
         toast(`Found ${res.callsign}: ${res.name} (${res.source.toUpperCase()})`, "success");
       } else if (res) {
         toast(res.error || `Callsign not found`, "error");
