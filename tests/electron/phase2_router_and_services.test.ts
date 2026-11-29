@@ -150,6 +150,10 @@ describe("Phase 2: ApiRouter Full Parity, Hand-Edit YAML & Backup/Restore", () =
     const dm32Spec = workspace.radioMgr.getRadio("baofeng_dm32uv");
     expect(dm32Spec.programmerType).toBe("VENDOR_CPS");
     expect(dm32Spec.columnMappings?.length).toBe(40);
+    for (const colMap of dm32Spec.columnMappings ?? []) {
+      expect(colMap.valueMap).toBeDefined();
+      expect(Object.keys(colMap.valueMap ?? {}).length).toBeGreaterThan(0);
+    }
     await apiJson("POST", "/api/codeplug/update", { radio_id: "baofeng_dm32uv", radio_changed: true });
     const dm32Exp = await router.handle({
       method: "POST",
