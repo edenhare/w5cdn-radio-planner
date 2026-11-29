@@ -92,4 +92,14 @@ describe("UI Integrity & Offline Assets", () => {
       expect(css).toContain(theme);
     }
   });
+
+  it("ensures Linux launcher scripts exist and use LF line endings", () => {
+    const rootDir = path.resolve(staticDir, "..", "..");
+    for (const rel of ["start.sh", "scripts/install_linux_desktop.sh"]) {
+      const p = path.join(rootDir, rel);
+      expect(fs.existsSync(p), `Missing ${rel}`).toBe(true);
+      const raw = fs.readFileSync(p, "utf-8");
+      expect(raw.includes("\r\n"), `${rel} contains CRLF`).toBe(false);
+    }
+  });
 });
