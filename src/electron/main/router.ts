@@ -677,23 +677,31 @@ export class ApiRouter {
   private refreshActiveSessionForRadioChanges(): void {
     const sess = this.workspace.session;
     if (!sess.recipe || !sess.codeplug || !sess.radio_spec) return;
-    if (this.workspace.radioMgr.hasRadio(sess.radio_spec.id)) {
-      const latestSpec = this.workspace.radioMgr.getRadio(sess.radio_spec.id);
-      if (JSON.stringify(latestSpec) !== JSON.stringify(sess.radio_spec)) {
-        const supportsGmrs = hasBand(latestSpec.supportedBands, "GMRS");
+    if (!this.workspace.radioMgr.hasRadio(sess.radio_spec.id)) {
+      const remaining = this.workspace.radioMgr.listRadios();
+      if (remaining.length > 0) {
         this.handleCodeplugUpdate({
-          radio_id: latestSpec.id,
-          naming_format: sess.recipe.radio_target.naming_format,
-          bands: filterBandsForSpec(
-            sess.recipe.radio_target.bands,
-            latestSpec,
-            sess.recipe.mode === "AVIATION_PLANNER",
-          ),
-          include_gmrs_std: supportsGmrs && sess.recipe.sequence_order.includes("TEMPLATE:gmrs_channels"),
-          radio_changed: false,
+          radio_id: remaining[0].id,
+          radio_changed: true,
         });
-        return;
       }
+      return;
+    }
+    const latestSpec = this.workspace.radioMgr.getRadio(sess.radio_spec.id);
+    if (JSON.stringify(latestSpec) !== JSON.stringify(sess.radio_spec)) {
+      const supportsGmrs = hasBand(latestSpec.supportedBands, "GMRS");
+      this.handleCodeplugUpdate({
+        radio_id: latestSpec.id,
+        naming_format: sess.recipe.radio_target.naming_format,
+        bands: filterBandsForSpec(
+          sess.recipe.radio_target.bands,
+          latestSpec,
+          sess.recipe.mode === "AVIATION_PLANNER",
+        ),
+        include_gmrs_std: supportsGmrs && sess.recipe.sequence_order.includes("TEMPLATE:gmrs_channels"),
+        radio_changed: false,
+      });
+      return;
     }
     this.workspace.reconcileSessionRadioSpec();
   }
@@ -1177,8 +1185,8 @@ export class ApiRouter {
       const radioDeleteMatch = p.match(/^\/api\/radios\/([^/]+)$/);
       if (method === "DELETE" && radioDeleteMatch) {
         const radioId = cleanSingleLine(decodeURIComponent(radioDeleteMatch[1]), 64);
-        const deleted = this.workspace.radioMgr.deleteUserRadio(radioId);
-        if (!deleted) throw new ApiError(404, `Custom user radio '${radioId}' not found.`);
+        const deleted = this.workspace.radioMgr.deleteRadio(radioId);
+        if (!deleted) throw new ApiError(404, `Radio '${radioId}' not found.`);
         this.refreshActiveSessionForRadioChanges();
         return jsonResponse({
           deleted: true,
