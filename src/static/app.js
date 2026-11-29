@@ -981,7 +981,11 @@
           toneText = `DCS ${ch.dcs}`;
         }
         const locText =
-          ch.city && ch.state ? `${ch.city}, ${ch.state}` : ch.city || ch.comment || "-";
+          (ch.specialType === "AVIATION" || ch.band === "Airband") && ch.comment
+            ? ch.comment
+            : ch.city && ch.state
+              ? `${ch.city}, ${ch.state}`
+              : ch.city || ch.comment || "-";
         const hasCoords = Boolean(ch.lat && ch.lon);
 
         return `
@@ -1179,6 +1183,7 @@
   // Printable Channel Listing & Compact Pocket Reference Card Modal
   // -------------------------------------------------------------------------
   function formatPocketLocation(ch) {
+    if ((ch.specialType === "AVIATION" || ch.band === "Airband") && ch.comment) return ch.comment;
     if (ch.city && ch.state) return `${ch.city}, ${ch.state}`;
     if (ch.city) return ch.city;
     const cleaned = String(ch.comment || "")
@@ -1235,7 +1240,12 @@
             : ["DCS", "DTCS"].includes(ch.toneMode) && ch.dcs !== "None"
               ? `DCS ${ch.dcs}`
               : "CSQ";
-        const loc = ch.city && ch.state ? `${ch.city}, ${ch.state}` : ch.city || ch.comment || "-";
+        const loc =
+          (ch.specialType === "AVIATION" || ch.band === "Airband") && ch.comment
+            ? ch.comment
+            : ch.city && ch.state
+              ? `${ch.city}, ${ch.state}`
+              : ch.city || ch.comment || "-";
         return `
           <tr>
             <td class="mono">${ch.number}</td>

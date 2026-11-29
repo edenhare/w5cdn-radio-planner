@@ -163,7 +163,17 @@ describe("Phase 2: ApiRouter Full Parity, Hand-Edit YAML & Backup/Restore", () =
       radio_id: "baofeng_5rm",
     });
     expect(air.status).toBe(200);
-    expect((air.data.codeplug as { total_channels: number }).total_channels).toBeGreaterThan(0);
+    const airChannels = (air.data.codeplug as { total_channels: number; channels: Array<{ callsign: string; comment: string }> }).channels;
+    expect(airChannels.length).toBeGreaterThan(0);
+    expect(airChannels.some((c) => c.callsign === "KTYR" && c.comment.includes("Tyler Pounds Regional Airport") && c.comment.includes("ATIS"))).toBe(true);
+    expect(airChannels.some((c) => c.callsign === "KTYR" && c.comment.includes("Tyler Pounds Regional Airport") && c.comment.includes("UNICOM"))).toBe(true);
+
+    const airReport = await apiJson("GET", "/api/codeplug/report");
+    expect(airReport.status).toBe(200);
+    expect(String(airReport.data.text)).toContain("Tyler Pounds Regional Airport");
+    expect(String(airReport.data.text)).toContain("UNICOM");
+    expect(String(airReport.data.pocket_text)).toContain("Tyler Pounds Regional Airport");
+    expect(String(airReport.data.pocket_text)).toContain("ATIS");
   });
 
   it("supports hand-editable YAML Export & Strictly Validated Import for Radios, Templates, and Recipes", async () => {

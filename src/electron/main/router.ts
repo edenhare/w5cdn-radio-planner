@@ -162,7 +162,10 @@ function computeBandCountsAndMapChannels(
         band,
         color: BAND_COLORS[band] ?? "#10b981",
         tone: toneLbl,
-        location: [ch.city, ch.state].filter(Boolean).join(", "),
+        location:
+          ch.specialType === "AVIATION" && ch.comment
+            ? ch.comment
+            : [ch.city, ch.state].filter(Boolean).join(", "),
         lat: ch.lat,
         lon: ch.lon,
       });
@@ -474,6 +477,7 @@ function parseNetLoggerJsonToTemplate(opts: {
 }
 
 function formatPocketLocation(ch: RadioChannel): string {
+  if (ch.specialType === "AVIATION" && ch.comment) return ch.comment;
   if (ch.city && ch.state) return `${ch.city}, ${ch.state}`;
   if (ch.city) return ch.city;
   const cleaned = (ch.comment || "")
@@ -521,7 +525,12 @@ function buildChannelListingText(
     } else if ((ch.toneMode === "DCS" || ch.toneMode === "DTCS") && ch.dcs !== "None") {
       tone = `DCS ${ch.dcs}`;
     }
-    const loc = ch.city && ch.state ? `${ch.city}, ${ch.state}` : ch.city || ch.comment.slice(0, 24) || "-";
+    const loc =
+      ch.specialType === "AVIATION" && ch.comment
+        ? ch.comment
+        : ch.city && ch.state
+          ? `${ch.city}, ${ch.state}`
+          : ch.city || ch.comment.slice(0, 24) || "-";
     lines.push(
       `${String(ch.number).padStart(4)}  ${ch.name.slice(0, 16).padEnd(16)} ${(ch.callsign || "-").padEnd(8)} ${ch.rxFreq.toFixed(4).padStart(10)} ${dup.padStart(7)} ${tone.padEnd(11)} ${ch.mode.padEnd(5)} ${loc}`,
     );
@@ -2015,7 +2024,10 @@ export class ApiRouter {
         mode: ch.mode,
         tone_offset: toneParts.join(" / ") || "CSQ",
         callsign: ch.callsign || "",
-        location: [ch.city, ch.state].filter(Boolean).join(", "),
+        location:
+          ch.specialType === "AVIATION" && ch.comment
+            ? ch.comment
+            : [ch.city, ch.state].filter(Boolean).join(", "),
       },
     };
   }

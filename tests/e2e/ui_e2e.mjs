@@ -278,7 +278,22 @@ async function run() {
     assert.equal(pageErrors.length, 0, `Page errors detected: ${pageErrors.join("; ")}`);
     assert.equal(consoleErrors.length, 0, `Console errors detected: ${consoleErrors.join("; ")}`);
 
-    // 7. Verify strict YAML validation rejects malformed radio YAML over HTTP API
+    // 7. Switch to Aviation Planner and verify comments identify airport and frequency name (ATIS, UNICOM, etc.)
+    await page.click('[data-builder-mode="AVIATION_PLANNER"]');
+    await page.fill("#inCenterLocation", "Tyler, TX");
+    await page.click("#btnTopAssemble");
+    await page.waitForFunction(() => document.getElementById("planModePill")?.textContent?.trim() === "AVIATION_PLANNER");
+    const airLocTexts = await page.locator("#channelsTbody td.col-loc").allTextContents();
+    assert.ok(
+      airLocTexts.some((t) => t.includes("Tyler Pounds Regional Airport") && t.includes("ATIS")),
+      `Expected aviation Location/Comment to include airport name and ATIS, got: ${airLocTexts.slice(0, 6).join(" | ")}`,
+    );
+    assert.ok(
+      airLocTexts.some((t) => t.includes("Tyler Pounds Regional Airport") && t.includes("UNICOM")),
+      `Expected aviation Location/Comment to include airport name and UNICOM, got: ${airLocTexts.slice(0, 6).join(" | ")}`,
+    );
+
+    // 8. Verify strict YAML validation rejects malformed radio YAML over HTTP API
     const badHttp = await fetch(`${srv.url}/api/radios/import`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
