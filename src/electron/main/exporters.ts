@@ -3,7 +3,7 @@
  */
 
 import { csvSafeCell } from "../shared/sanitize";
-import { RadioChannel, TargetRadioSpec } from "../shared/types";
+import { CustomColumnMapping, RadioChannel, TargetRadioSpec } from "../shared/types";
 import { NameCondenser } from "./condenser";
 
 export const CHIRP_COLUMNS = [
@@ -286,6 +286,156 @@ export function exportGenericCsv(channels: RadioChannel[], spec: TargetRadioSpec
   return `${lines.join("\n")}\n`;
 }
 
+function resolveCirFieldValue(ch: RadioChannel, mapping: CustomColumnMapping): string {
+  const dec =
+    typeof mapping.decimals === "number" && Number.isInteger(mapping.decimals) && mapping.decimals >= 0 && mapping.decimals <= 8
+      ? mapping.decimals
+      : null;
+
+  let raw = "";
+  switch (mapping.source) {
+    case "number":
+      raw = String(ch.number);
+      break;
+    case "name":
+      raw = ch.name || "";
+      break;
+    case "rxFreq":
+      raw = ch.rxFreq.toFixed(dec ?? 5);
+      break;
+    case "txFreq":
+      raw = ch.txFreq.toFixed(dec ?? 5);
+      break;
+    case "offset":
+      raw = ch.offset.toFixed(dec ?? 5);
+      break;
+    case "offsetDir":
+      raw = Math.abs(ch.offset) < 1e-5 ? "off" : ch.offsetDir === "+" || ch.offsetDir === "-" ? ch.offsetDir : "off";
+      break;
+    case "mode":
+      raw = ch.mode || "FM";
+      break;
+    case "channelType":
+      raw = (ch.mode || "").toUpperCase() === "DMR" || ch.colorCode !== null ? "Digital" : "Analog";
+      break;
+    case "power":
+      raw = ch.power ? ch.power[0].toUpperCase() + ch.power.slice(1).toLowerCase() : "High";
+      break;
+    case "toneMode": {
+      const tm = (ch.toneMode || "None").trim();
+      raw = !tm || tm.toUpperCase() === "OFF" ? "None" : tm;
+      break;
+    }
+    case "ctcss":
+      raw = ch.ctcss && ch.ctcss !== "None" ? ch.ctcss : "";
+      break;
+    case "rxCtcss":
+      raw = ch.rxCtcss && ch.rxCtcss !== "None" ? ch.rxCtcss : "";
+      break;
+    case "dcs":
+      raw = ch.dcs && ch.dcs !== "None" ? ch.dcs : "";
+      break;
+    case "rxDcs":
+      raw = ch.rxDcs && ch.rxDcs !== "None" ? ch.rxDcs : "";
+      break;
+    case "dcsPolarity":
+      raw = ch.dcsPolarity || "NN";
+      break;
+    case "txTone": {
+      const tm = (ch.toneMode || "None").toUpperCase();
+      if ((tm === "DCS" || tm === "DTCS") && ch.dcs && ch.dcs !== "None") {
+        raw = `D${ch.dcs}${(ch.dcsPolarity || "NN")[0] || "N"}`;
+      } else if ((tm === "TONE" || tm === "TSQL" || tm === "CTCSS") && ch.ctcss && ch.ctcss !== "None") {
+        raw = ch.ctcss;
+      } else {
+        raw = "";
+      }
+      break;
+    }
+    case "rxTone": {
+      const tm = (ch.toneMode || "None").toUpperCase();
+      if ((tm === "DCS" || tm === "DTCS") && ch.rxDcs && ch.rxDcs !== "None") {
+        raw = `D${ch.rxDcs}${(ch.dcsPolarity || "NN")[1] || "N"}`;
+      } else if ((tm === "TSQL" || tm === "CTCSS") && ch.rxCtcss && ch.rxCtcss !== "None") {
+        raw = ch.rxCtcss;
+      } else {
+        raw = "";
+      }
+      break;
+    }
+    case "bandwidth":
+      raw = ch.bandwidth || "25KHz";
+      break;
+    case "callsign":
+      raw = ch.callsign || "";
+      break;
+    case "city":
+      raw = ch.city || "";
+      break;
+    case "state":
+      raw = ch.state || "";
+      break;
+    case "lat":
+      raw = ch.lat !== null ? ch.lat.toFixed(dec ?? 5) : "";
+      break;
+    case "lon":
+      raw = ch.lon !== null ? ch.lon.toFixed(dec ?? 5) : "";
+      break;
+    case "colorCode":
+      raw = ch.colorCode !== null ? String(ch.colorCode) : "";
+      break;
+    case "timeSlot":
+      raw = ch.timeSlot !== null ? String(ch.timeSlot) : "";
+      break;
+    case "dmrId":
+      raw = ch.dmrId || "";
+      break;
+    case "contact":
+      raw = ch.contact || "";
+      break;
+    case "comment":
+      raw = ch.comment || "";
+      break;
+    case "static":
+      return csvSafeCell(mapping.defaultValue ?? "");
+    default:
+      raw = "";
+  }
+
+  if (mapping.valueMap && Object.keys(mapping.valueMap).length > 0) {
+    if (Object.prototype.hasOwnProperty.call(mapping.valueMap, raw)) {
+      raw = mapping.valueMap[raw];
+    } else {
+      const rawLow = raw.toLowerCase();
+      for (const [k, v] of Object.entries(mapping.valueMap)) {
+        if (k.toLowerCase() === rawLow) {
+          raw = v;
+          break;
+        }
+      }
+    }
+  }
+
+  if (raw === "" && mapping.defaultValue !== undefined && mapping.defaultValue !== "") {
+    raw = mapping.defaultValue;
+  }
+
+  return csvSafeCell(raw);
+}
+
+export function exportCustomCpsCsv(channels: RadioChannel[], spec: TargetRadioSpec): string {
+  const mappings = spec.columnMappings && spec.columnMappings.length > 0 ? spec.columnMappings : null;
+  if (!mappings) {
+    return exportRtSystemsCsv(channels, spec);
+  }
+  const prepared = prepareChannelsForExport(channels, spec);
+  const lines: string[] = [toCsvLine(mappings.map((m) => m.header))];
+  for (const ch of prepared) {
+    lines.push(toCsvLine(mappings.map((m) => resolveCirFieldValue(ch, m))));
+  }
+  return `${lines.join("\n")}\n`;
+}
+
 export function exportCodeplugCsv(channels: RadioChannel[], spec: TargetRadioSpec, formatType = "RT_SYSTEMS"): string {
   const fmt = (formatType || spec.programmerType || "RT_SYSTEMS").trim().toUpperCase();
   if (fmt === "CHIRP") {
@@ -293,6 +443,9 @@ export function exportCodeplugCsv(channels: RadioChannel[], spec: TargetRadioSpe
   }
   if (fmt === "GENERIC" || fmt === "GENERIC_CSV") {
     return exportGenericCsv(channels, spec);
+  }
+  if (fmt === "VENDOR_CPS") {
+    return exportCustomCpsCsv(channels, spec);
   }
   return exportRtSystemsCsv(channels, spec);
 }

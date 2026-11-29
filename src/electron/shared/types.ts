@@ -111,6 +111,48 @@ export interface RadioChannel {
   comment: string;
 }
 
+export const CIR_EXPORT_FIELDS = [
+  { key: "number", label: "Channel Number / Slot" },
+  { key: "name", label: "LCD Channel Name" },
+  { key: "rxFreq", label: "RX Frequency (MHz)" },
+  { key: "txFreq", label: "TX Frequency (MHz)" },
+  { key: "offset", label: "Offset Frequency (MHz)" },
+  { key: "offsetDir", label: "Offset Direction (+ / - / off)" },
+  { key: "mode", label: "Operating Mode (FM/AM/DMR)" },
+  { key: "channelType", label: "Channel Type (Analog/Digital)" },
+  { key: "power", label: "TX Power (High/Mid/Low)" },
+  { key: "toneMode", label: "Tone Mode (None/Tone/TSQL/DCS)" },
+  { key: "ctcss", label: "TX CTCSS Tone" },
+  { key: "rxCtcss", label: "RX CTCSS Tone" },
+  { key: "dcs", label: "TX DCS Code" },
+  { key: "rxDcs", label: "RX DCS Code" },
+  { key: "dcsPolarity", label: "DCS Polarity (NN/NR/RN/RR)" },
+  { key: "txTone", label: "Unified TX Tone / DCS" },
+  { key: "rxTone", label: "Unified RX Tone / DCS" },
+  { key: "bandwidth", label: "Bandwidth (25KHz/12.5KHz)" },
+  { key: "callsign", label: "Callsign / Ident" },
+  { key: "city", label: "City" },
+  { key: "state", label: "State" },
+  { key: "lat", label: "Latitude" },
+  { key: "lon", label: "Longitude" },
+  { key: "colorCode", label: "DMR Color Code" },
+  { key: "timeSlot", label: "DMR Time Slot" },
+  { key: "dmrId", label: "DMR Talkgroup / ID" },
+  { key: "contact", label: "DMR Contact" },
+  { key: "comment", label: "Comment / Notes" },
+  { key: "static", label: "(Static / Fixed Value)" },
+] as const;
+
+export type CirExportFieldKey = (typeof CIR_EXPORT_FIELDS)[number]["key"];
+
+export interface CustomColumnMapping {
+  header: string;
+  source: CirExportFieldKey;
+  defaultValue?: string;
+  decimals?: number | null;
+  valueMap?: Record<string, string>;
+}
+
 export interface TargetRadioSpec {
   id: string;
   brand: string;
@@ -126,6 +168,7 @@ export interface TargetRadioSpec {
   supportedModes: string[];
   programmerType: string;
   columns: string[];
+  columnMappings?: CustomColumnMapping[];
 }
 
 export interface TemplateChannelItem {

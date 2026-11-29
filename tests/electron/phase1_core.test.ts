@@ -364,6 +364,36 @@ describe("Phase 1: NameCondenser, Engines, Providers & Exporters", () => {
     expect(gen).toContain("Channel Number,Name,Receive Frequency");
     expect(exportCodeplugCsv([ch1], SAMPLE_SPEC, "CHIRP")).toContain("Location,Name,Frequency");
 
+    // Custom Vendor CPS output column mapping with valueMap, defaultValue, static column & CSV injection neutralization
+    const cpsSpec: TargetRadioSpec = {
+      ...SAMPLE_SPEC,
+      programmerType: "VENDOR_CPS",
+      columnMappings: [
+        { header: "Ch#", source: "number" },
+        { header: "Label", source: "name" },
+        { header: "RX MHz", source: "rxFreq", decimals: 4 },
+        { header: "TX MHz", source: "txFreq", decimals: 4 },
+        { header: "Pwr", source: "power", valueMap: { High: "H", Mid: "M", Low: "L" } },
+        { header: "TX Tone", source: "txTone", defaultValue: "OFF" },
+        { header: "Zone", source: "static", defaultValue: "EastTX" },
+        { header: "Notes", source: "comment" },
+      ],
+    };
+    const cpsCsv = exportCodeplugCsv([ch1, ch2], cpsSpec, "VENDOR_CPS");
+    const cpsLines = cpsCsv.trim().split("\n");
+    expect(cpsLines[0]).toBe("Ch#,Label,RX MHz,TX MHz,Pwr,TX Tone,Zone,Notes");
+    expect(cpsLines[1]).toBe(`1,Tyler 7.20,147.2000,147.8000,H,136.5,EastTX,"'=SUM(1,2) Test"`);
+    expect(cpsLines[2]).toContain("2,DMR Local,444.5000,449.5000,H,D023N,EastTX,");
+
+    // Round-trip YAML validation preserves columnMappings and rejects invalid CIR source fields
+    const cpsYaml = dumpYamlText(cpsSpec);
+    const validatedCps = validateRadioSpec(parseYamlText(cpsYaml, "cps.yaml"), "cps.yaml");
+    expect(validatedCps.columnMappings?.length).toBe(8);
+    expect(validatedCps.columnMappings?.[4].valueMap).toEqual({ High: "H", Mid: "M", Low: "L" });
+    expect(() =>
+      validateRadioSpec({ ...cpsSpec, columnMappings: [{ header: "Bad", source: "nonexistentField" }] }, "bad.yaml"),
+    ).toThrow(YamlDiagnosticError);
+
     const expanded = RadioIdProvider.duplicateChannelForTalkgroups(ch2);
     expect(expanded.length).toBe(5);
     expect(expanded[0].dmrId).toBe("9");

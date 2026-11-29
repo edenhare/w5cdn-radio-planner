@@ -308,6 +308,7 @@
                       <select id="exportProgrammerSelect" class="select select-sm export-prog-select" aria-label="Export CSV Format">
                         <option value="CHIRP">CHIRP CSV</option>
                         <option value="RT_SYSTEMS">RT Systems CSV</option>
+                        <option value="VENDOR_CPS">Custom / Vendor CPS CSV</option>
                         <option value="GENERIC_CSV">Generic CSV</option>
                       </select>
                       <input type="text" id="exportFilenameInput" class="input input-sm mono export-file-input" aria-label="Export CSV filename" />
@@ -1262,7 +1263,7 @@
 
   <!-- Modal: Add / Edit Radio Hardware Specification -->
   <div class="modal-backdrop hidden" id="radioEditorBackdrop">
-    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="radioEditorTitle">
+    <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="radioEditorTitle">
       <div class="modal-header">
         <h2 id="radioEditorTitle">Add / Override Radio Model</h2>
         <button type="button" class="btn btn-ghost btn-sm" data-close-modal="radioEditorBackdrop">✕</button>
@@ -1289,6 +1290,7 @@
               <select id="radProg" class="select">
                 <option value="CHIRP">CHIRP</option>
                 <option value="RT_SYSTEMS">RT_SYSTEMS</option>
+                <option value="VENDOR_CPS">VENDOR_CPS (Custom CPS)</option>
                 <option value="GENERIC_CSV">GENERIC_CSV</option>
               </select>
             </div>
@@ -1324,6 +1326,38 @@
           <div class="form-grid-2">
             <label class="check-card"><input type="checkbox" id="radAllowDots" checked /> Allow Dots (.)</label>
             <label class="check-card"><input type="checkbox" id="radAllowSpaces" checked /> Allow Spaces</label>
+          </div>
+
+          <div class="rad-map-section">
+            <div class="plan-header-row">
+              <div>
+                <div class="section-label">Custom Output Column Mapping (Vendor CPS / CSV)</div>
+                <div class="mgr-card-sub">Map internal channel fields (CIR) or static values to exact CSV headers for your radio's CPS. Used when exporting as <strong>Custom / Vendor CPS CSV</strong>.</div>
+              </div>
+              <div class="plan-actions">
+                <button type="button" class="btn btn-xs" id="btnRadMapImportCsv" title="Read column headers from a sample CPS CSV file">Import CSV Headers</button>
+                <input type="file" id="radMapCsvFile" accept=".csv,.txt" class="hidden" />
+                <button type="button" class="btn btn-xs" id="btnRadMapLoadPreset" title="Load a starter CPS column mapping">Starter Template</button>
+                <button type="button" class="btn btn-xs" id="btnRadMapClear" title="Clear all custom column mappings">Clear</button>
+                <button type="button" class="btn btn-primary btn-xs" id="btnRadMapAddRow">+ Add Column</button>
+              </div>
+            </div>
+            <div class="tpl-sheet-wrap" style="max-height:220px;">
+              <table class="tpl-sheet-table">
+                <thead>
+                  <tr>
+                    <th style="width:62px;">Order</th>
+                    <th style="width:170px;">Output CSV Header</th>
+                    <th style="width:195px;">Internal Field (CIR)</th>
+                    <th style="width:125px;">Default / Static</th>
+                    <th>Value Map (e.g. High=H, Low=L)</th>
+                    <th style="width:36px;">Del</th>
+                  </tr>
+                </thead>
+                <tbody id="radColMapTbody"></tbody>
+              </table>
+            </div>
+            <pre id="radColMapPreview" class="rad-map-preview mono"></pre>
           </div>
         </div>
         <div class="modal-footer">
