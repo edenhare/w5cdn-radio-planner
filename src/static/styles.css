@@ -1403,6 +1403,27 @@ button, input, select, textarea {
   flex-wrap: wrap;
 }
 
+.rad-map-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.rad-map-preview {
+  margin: 0;
+  padding: 7px 9px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: 0.78em;
+  line-height: 1.45;
+  overflow-x: auto;
+  white-space: pre;
+}
+
 .target-bar-body {
   display: flex;
   flex-direction: column;

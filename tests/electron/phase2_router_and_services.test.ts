@@ -145,6 +145,38 @@ describe("Phase 2: ApiRouter Full Parity, Hand-Edit YAML & Backup/Restore", () =
     expect(csvRes.status).toBe(200);
     expect(String(csvRes.body)).toContain("Location,Name,Frequency");
 
+    // Save custom radio with CPS columnMappings, target it, and export VENDOR_CPS CSV
+    const cpsSave = await apiJson("POST", "/api/radios", {
+      id: "custom_cps_rig",
+      brand: "Custom",
+      model: "CPS-100",
+      maxChannels: 500,
+      maxNameLength: 10,
+      programmerType: "VENDOR_CPS",
+      supportedBands: ["2m", "70cm", "WX"],
+      supportedModes: ["FM"],
+      columnMappings: [
+        { header: "Slot", source: "number" },
+        { header: "Ch Name", source: "name" },
+        { header: "RX", source: "rxFreq" },
+        { header: "PowerCode", source: "power", valueMap: { High: "HI", Low: "LO" } },
+        { header: "Bank", source: "static", defaultValue: "TRAVEL" },
+      ],
+    });
+    expect(cpsSave.status).toBe(200);
+    await apiJson("POST", "/api/codeplug/update", { radio_id: "custom_cps_rig", radio_changed: true });
+    const cpsExp = await router.handle({
+      method: "POST",
+      pathname: "/api/codeplug/export",
+      query: new URLSearchParams(),
+      bodyText: JSON.stringify({ programmer_type: "VENDOR_CPS", filename: "custom_cps.csv" }),
+    });
+    expect(cpsExp.status).toBe(200);
+    const cpsFirstLines = String(cpsExp.body).trim().split("\n");
+    expect(cpsFirstLines[0]).toBe("Slot,Ch Name,RX,PowerCode,Bank");
+    expect(cpsFirstLines[1]).toContain(",TRAVEL");
+    await apiJson("DELETE", "/api/radios/custom_cps_rig");
+
     // 2. Proximity Search
     const prox = await apiJson("POST", "/api/plan/generate", {
       mode: "PROXIMITY_SEARCH",

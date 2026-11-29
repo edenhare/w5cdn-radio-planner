@@ -176,11 +176,27 @@ async function run() {
     assert.ok(restoredFullText.includes("RX (MHz)"), "Switching back to Channel Listing should restore full listing");
     await page.click('#planReportBackdrop [data-close-modal="planReportBackdrop"]');
 
-    // 4. Open Radios panel and verify Export YAML & Import YAML controls
+    // 4. Open Radios panel and verify Export YAML, Import YAML & Custom CPS Column Mapping editor
     await page.click("#btnToggleRadios");
     await page.waitForSelector("#panelRadios:not(.hidden)");
     assert.ok(await page.locator("#btnImportRadioYaml").isVisible(), "Import YAML button missing");
     assert.ok((await page.locator('#radiosList [data-radio-action="export"]').count()) >= 8, "Radio YAML export buttons missing");
+
+    // Create a custom radio with CPS column mappings via the Radios & Specs modal
+    await page.click("#btnNewRadio");
+    await page.waitForSelector("#radioEditorBackdrop:not(.hidden)");
+    await page.fill("#radBrand", "AnyTone");
+    await page.fill("#radModel", "CPS Test");
+    await page.fill("#radId", "anytone_cps_test");
+    await page.click("#btnRadMapLoadPreset");
+    const mappedRowCount = await page.locator("#radColMapTbody tr.rad-map-row").count();
+    assert.ok(mappedRowCount >= 8, `Expected starter CPS column mapping rows, got ${mappedRowCount}`);
+    const mapPreview = await page.locator("#radColMapPreview").textContent();
+    assert.ok(mapPreview.includes("Channel Number,Channel Name,Receive Frequency"), `Unexpected CPS preview: ${mapPreview}`);
+    await page.click('#radioEditorForm button[type="submit"]');
+    await page.waitForSelector("#radioEditorBackdrop", { state: "hidden" });
+    const cpsCardText = await page.locator('[data-radio-id="anytone_cps_test"]').textContent();
+    assert.ok(cpsCardText.includes("CPS cols"), `Expected CPS cols indicator on saved radio card, got: ${cpsCardText}`);
 
     // 5. Switch theme via Preferences modal, test RepeaterBook API Key button & verify hand-edit config section
     await page.click("#btnOpenPrefs");

@@ -7,6 +7,9 @@ import fs from "node:fs";
 import YAML from "yaml";
 import {
   ApiTokens,
+  CIR_EXPORT_FIELDS,
+  CirExportFieldKey,
+  CustomColumnMapping,
   DEFAULT_PANEL_LAYOUT,
   PresetTemplateFile,
   RadioPlannerRecipe,
@@ -19,6 +22,8 @@ import {
   VALID_UI_FONTS,
   sanitizePanelLayout,
 } from "./types";
+
+const VALID_CIR_FIELD_KEYS = new Set<string>(CIR_EXPORT_FIELDS.map((f) => f.key));
 
 export class YamlDiagnosticError extends Error {
   filePath?: string;
@@ -257,6 +262,66 @@ export function validateRadioSpec(raw: Record<string, unknown>, sourceLabel?: st
 
   const columns = raw.columns !== undefined ? asStringArray(raw.columns) : [];
 
+  let columnMappings: CustomColumnMapping[] | undefined;
+  if (raw.columnMappings !== undefined && raw.columnMappings !== null) {
+    if (!Array.isArray(raw.columnMappings)) {
+      issues.push("Field 'columnMappings' must be a YAML list of { header, source, defaultValue?, decimals?, valueMap? } objects.");
+    } else {
+      const parsedMappings: CustomColumnMapping[] = [];
+      raw.columnMappings.forEach((entry, idx) => {
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+          issues.push(`columnMappings[${idx}] must be an object with 'header' and 'source'.`);
+          return;
+        }
+        const m = entry as Record<string, unknown>;
+        const header = asString(m.header);
+        const source = asString(m.source);
+        if (!header) {
+          issues.push(`columnMappings[${idx}].header is required.`);
+          return;
+        }
+        if (!VALID_CIR_FIELD_KEYS.has(source)) {
+          issues.push(
+            `columnMappings[${idx}].source '${source}' is invalid. Valid CIR fields: ${Array.from(VALID_CIR_FIELD_KEYS).join(", ")}.`,
+          );
+          return;
+        }
+        const item: CustomColumnMapping = {
+          header,
+          source: source as CirExportFieldKey,
+        };
+        if (m.defaultValue !== undefined && m.defaultValue !== null) {
+          const dv = String(m.defaultValue);
+          if (dv !== "") item.defaultValue = dv;
+        }
+        if (m.decimals !== undefined && m.decimals !== null && m.decimals !== "") {
+          const dec = asNumber(m.decimals);
+          if (dec === null || !Number.isInteger(dec) || dec < 0 || dec > 8) {
+            issues.push(`columnMappings[${idx}].decimals must be an integer between 0 and 8.`);
+          } else {
+            item.decimals = dec;
+          }
+        }
+        if (m.valueMap !== undefined && m.valueMap !== null) {
+          if (typeof m.valueMap !== "object" || Array.isArray(m.valueMap)) {
+            issues.push(`columnMappings[${idx}].valueMap must be a key-value mapping.`);
+          } else {
+            const vm: Record<string, string> = {};
+            for (const [k, v] of Object.entries(m.valueMap as Record<string, unknown>)) {
+              const cleanK = String(k).trim();
+              if (cleanK) vm[cleanK] = String(v ?? "").trim();
+            }
+            if (Object.keys(vm).length > 0) item.valueMap = vm;
+          }
+        }
+        parsedMappings.push(item);
+      });
+      if (parsedMappings.length > 0) {
+        columnMappings = parsedMappings;
+      }
+    }
+  }
+
   if (issues.length > 0) {
     throw new YamlDiagnosticError({
       message: "Radio profile YAML failed schema validation.",
@@ -266,7 +331,7 @@ export function validateRadioSpec(raw: Record<string, unknown>, sourceLabel?: st
     });
   }
 
-  return {
+  const validated: TargetRadioSpec = {
     id,
     brand,
     model,
@@ -282,6 +347,10 @@ export function validateRadioSpec(raw: Record<string, unknown>, sourceLabel?: st
     programmerType,
     columns,
   };
+  if (columnMappings && columnMappings.length > 0) {
+    validated.columnMappings = columnMappings;
+  }
+  return validated;
 }
 
 function parseLegacyRawCsv(rawCsv: string): TemplateChannelItem[] {

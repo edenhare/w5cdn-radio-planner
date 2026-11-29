@@ -20,6 +20,9 @@ import {
   AVIATION_NAMING_FORMAT_OPTIONS,
   ApiError,
   BAND_COLORS,
+  CIR_EXPORT_FIELDS,
+  CirExportFieldKey,
+  CustomColumnMapping,
   NAMING_FORMAT_OPTIONS,
   PresetTemplateFile,
   RING_COLORS,
@@ -763,6 +766,7 @@ export class ApiRouter {
           config_dir: this.workspace.baseDir,
           cached_states: this.workspace.repeaterProvider.listCachedStateFiles(),
           band_colors: BAND_COLORS,
+          cir_export_fields: CIR_EXPORT_FIELDS,
           active_plan: this.serializeActivePlan(),
         });
       }
@@ -2268,9 +2272,52 @@ export class ApiRouter {
     const cleanId = sanitizeSlug(String(body.id ?? ""), "");
     if (!cleanId) throw new ApiError(400, "Unique radio ID slug is required.");
 
-    const existingCols = this.workspace.radioMgr.hasRadio(cleanId)
-      ? this.workspace.radioMgr.getRadio(cleanId).columns
-      : [];
+    const existingRadio = this.workspace.radioMgr.hasRadio(cleanId)
+      ? this.workspace.radioMgr.getRadio(cleanId)
+      : null;
+    const existingCols = existingRadio ? existingRadio.columns : [];
+
+    const validCirKeys = new Set<string>(CIR_EXPORT_FIELDS.map((f) => f.key));
+    let columnMappings: CustomColumnMapping[] | undefined;
+    if (Array.isArray(body.columnMappings)) {
+      const parsed: CustomColumnMapping[] = [];
+      for (const rawEntry of body.columnMappings) {
+        if (!rawEntry || typeof rawEntry !== "object" || Array.isArray(rawEntry)) continue;
+        const entry = rawEntry as Record<string, unknown>;
+        const header = cleanSingleLine(entry.header ?? "", 64);
+        const source = cleanSingleLine(entry.source ?? "", 32);
+        if (!header) continue;
+        if (!validCirKeys.has(source)) {
+          throw new ApiError(400, `Unsupported CIR source field '${source}' for column '${header}'.`);
+        }
+        const item: CustomColumnMapping = {
+          header,
+          source: source as CirExportFieldKey,
+        };
+        if (entry.defaultValue !== undefined && entry.defaultValue !== null) {
+          const dv = cleanSingleLine(entry.defaultValue, 120);
+          if (dv !== "") item.defaultValue = dv;
+        }
+        if (entry.decimals !== undefined && entry.decimals !== null && entry.decimals !== "") {
+          const dec = Number(entry.decimals);
+          if (Number.isInteger(dec) && dec >= 0 && dec <= 8) {
+            item.decimals = dec;
+          }
+        }
+        if (entry.valueMap && typeof entry.valueMap === "object" && !Array.isArray(entry.valueMap)) {
+          const vm: Record<string, string> = {};
+          for (const [k, v] of Object.entries(entry.valueMap as Record<string, unknown>)) {
+            const cleanK = cleanSingleLine(k, 48);
+            if (cleanK) vm[cleanK] = cleanSingleLine(v ?? "", 48);
+          }
+          if (Object.keys(vm).length > 0) item.valueMap = vm;
+        }
+        parsed.push(item);
+      }
+      if (parsed.length > 0) columnMappings = parsed;
+    } else if (body.columnMappings === undefined && existingRadio?.columnMappings?.length) {
+      columnMappings = existingRadio.columnMappings;
+    }
 
     const rawBands = Array.isArray(body.supportedBands)
       ? body.supportedBands.map((b) => cleanSingleLine(b, 24)).filter(Boolean)
@@ -2303,10 +2350,11 @@ export class ApiRouter {
       programmerType: cleanSingleLine(body.programmerType ?? "RT_SYSTEMS", 32).toUpperCase() || "RT_SYSTEMS",
       allowDots: body.allowDots !== undefined ? Boolean(body.allowDots) : true,
       allowSpaces: body.allowSpaces !== undefined ? Boolean(body.allowSpaces) : true,
-      allowedSpecialChars: " -_./#",
+      allowedSpecialChars: existingRadio?.allowedSpecialChars || " -_./#",
       supportedBands: bands.length > 0 ? bands : ["2m", "70cm", "WX"],
       supportedModes: modes.length > 0 ? modes : ["FM"],
-      columns: existingCols,
+      columns: columnMappings && columnMappings.length > 0 ? columnMappings.map((m) => m.header) : existingCols,
+      ...(columnMappings && columnMappings.length > 0 ? { columnMappings } : {}),
     };
 
     this.workspace.radioMgr.saveUserRadio(spec);

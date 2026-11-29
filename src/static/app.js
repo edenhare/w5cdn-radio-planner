@@ -109,6 +109,38 @@
     return "#10b981";
   }
 
+  const DEFAULT_CIR_EXPORT_FIELDS = [
+    { key: "number", label: "Channel Number / Slot" },
+    { key: "name", label: "LCD Channel Name" },
+    { key: "rxFreq", label: "RX Frequency (MHz)" },
+    { key: "txFreq", label: "TX Frequency (MHz)" },
+    { key: "offset", label: "Offset Frequency (MHz)" },
+    { key: "offsetDir", label: "Offset Direction (+ / - / off)" },
+    { key: "mode", label: "Operating Mode (FM/AM/DMR)" },
+    { key: "channelType", label: "Channel Type (Analog/Digital)" },
+    { key: "power", label: "TX Power (High/Mid/Low)" },
+    { key: "toneMode", label: "Tone Mode (None/Tone/TSQL/DCS)" },
+    { key: "ctcss", label: "TX CTCSS Tone" },
+    { key: "rxCtcss", label: "RX CTCSS Tone" },
+    { key: "dcs", label: "TX DCS Code" },
+    { key: "rxDcs", label: "RX DCS Code" },
+    { key: "dcsPolarity", label: "DCS Polarity (NN/NR/RN/RR)" },
+    { key: "txTone", label: "Unified TX Tone / DCS" },
+    { key: "rxTone", label: "Unified RX Tone / DCS" },
+    { key: "bandwidth", label: "Bandwidth (25KHz/12.5KHz)" },
+    { key: "callsign", label: "Callsign / Ident" },
+    { key: "city", label: "City" },
+    { key: "state", label: "State" },
+    { key: "lat", label: "Latitude" },
+    { key: "lon", label: "Longitude" },
+    { key: "colorCode", label: "DMR Color Code" },
+    { key: "timeSlot", label: "DMR Time Slot" },
+    { key: "dmrId", label: "DMR Talkgroup / ID" },
+    { key: "contact", label: "DMR Contact" },
+    { key: "comment", label: "Comment / Notes" },
+    { key: "static", label: "(Static / Fixed Value)" },
+  ];
+
   const PRIMARY_SEQ_META = {
     ROUTE_CORRIDOR: { key: "ROUTE_PLAN", title: "Highway Route Corridor Repeaters", badge: "PRIMARY" },
     PROXIMITY_SEARCH: { key: "PROXIMITY_PLAN", title: "Radial Proximity Ring Repeaters", badge: "PRIMARY" },
@@ -166,6 +198,7 @@
     templates: [],
     recipes: [],
     cachedStates: [],
+    cirExportFields: DEFAULT_CIR_EXPORT_FIELDS,
     activePlan: null,
     activeReport: null,
     reportView: "full",
@@ -1715,8 +1748,191 @@
   }
 
   // -------------------------------------------------------------------------
-  // Radios & Hardware Specs Panel & Editor Modal
+  // Radios & Hardware Specs Panel & Editor Modal (+ Custom CPS Column Mapping)
   // -------------------------------------------------------------------------
+  function formatValueMapStr(valueMap) {
+    if (!valueMap || typeof valueMap !== "object") return "";
+    return Object.entries(valueMap)
+      .map(([k, v]) => `${k}=${v}`)
+      .join(", ");
+  }
+
+  function parseValueMapStr(raw) {
+    const out = {};
+    for (const part of String(raw || "").split(",")) {
+      const idx = part.indexOf("=");
+      if (idx <= 0) continue;
+      const k = part.slice(0, idx).trim();
+      const v = part.slice(idx + 1).trim();
+      if (k) out[k] = v;
+    }
+    return Object.keys(out).length > 0 ? out : undefined;
+  }
+
+  function guessCirFieldForHeader(header) {
+    const h = String(header || "").trim().toLowerCase();
+    if (!h) return "static";
+    if (/(^|[\s_-])(ch(annel)?\s*(no|num|number|#)|location|slot\s*#?)$/.test(h) || h === "no" || h === "no.") return "number";
+    if (/channel\s*type|ch\s*type/.test(h)) return "channelType";
+    if (/(channel|ch)\s*name|^name$|alpha|label/.test(h)) return "name";
+    if (/(rx|receive|recv)\s*(freq|frequency)|^frequency$/.test(h)) return "rxFreq";
+    if (/(tx|transmit)\s*(freq|frequency)/.test(h)) return "txFreq";
+    if (/offset\s*dir|duplex|shift/.test(h)) return "offsetDir";
+    if (/offset/.test(h)) return "offset";
+    if (/bandwidth|band\s*width|bw/.test(h)) return "bandwidth";
+    if (/mode/.test(h) && !/tone|cross/.test(h)) return "mode";
+    if (/power|pwr/.test(h)) return "power";
+    if (/tone\s*mode|^tone$/.test(h)) return "toneMode";
+    if (/rx.*ctcss|ctcss.*dec|decode.*ctcss|ctone/.test(h)) return "rxCtcss";
+    if (/ctcss|rtone|pl\s*tone/.test(h)) return "ctcss";
+    if (/dcs\s*pol|dtcs\s*pol/.test(h)) return "dcsPolarity";
+    if (/rx.*(dcs|dtcs)|(dcs|dtcs).*dec/.test(h)) return "rxDcs";
+    if (/dcs|dtcs/.test(h)) return "dcs";
+    if (/rx.*tone|decode/.test(h)) return "rxTone";
+    if (/tx.*tone|encode/.test(h)) return "txTone";
+    if (/color\s*code|^cc$/.test(h)) return "colorCode";
+    if (/time\s*slot|^slot$|^ts$/.test(h)) return "timeSlot";
+    if (/dmr\s*id|tg|talk\s*group/.test(h)) return "dmrId";
+    if (/contact/.test(h)) return "contact";
+    if (/callsign|call\s*sign/.test(h)) return "callsign";
+    if (/^city$|municipality/.test(h)) return "city";
+    if (/^state$/.test(h)) return "state";
+    if (/^lat(itude)?$/.test(h)) return "lat";
+    if (/^lon(g|gitude)?$/.test(h)) return "lon";
+    if (/comment|notes?|remark/.test(h)) return "comment";
+    return "static";
+  }
+
+  function parseCsvHeaderLine(line) {
+    const out = [];
+    let cur = "";
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i += 1) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQuotes && line[i + 1] === '"') {
+          cur += '"';
+          i += 1;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (ch === "," && !inQuotes) {
+        out.push(cur.trim());
+        cur = "";
+      } else {
+        cur += ch;
+      }
+    }
+    out.push(cur.trim());
+    return out.filter(Boolean);
+  }
+
+  function createRadColMapRowHtml(m = {}) {
+    const fields = state.cirExportFields?.length ? state.cirExportFields : DEFAULT_CIR_EXPORT_FIELDS;
+    const src = m.source || "static";
+    return `
+      <tr class="rad-map-row">
+        <td>
+          <div class="row-actions">
+            <button type="button" class="btn btn-ghost btn-xs" data-rad-map-row="up" title="Move Up">▲</button>
+            <button type="button" class="btn btn-ghost btn-xs" data-rad-map-row="down" title="Move Down">▼</button>
+          </div>
+        </td>
+        <td><input type="text" class="input input-sm mono" data-mf="header" value="${escHtml(m.header || "")}" placeholder="e.g. RX Frequency" /></td>
+        <td>
+          <select class="select select-sm" data-mf="source">
+            ${fields.map((f) => `<option value="${escHtml(f.key)}" ${src === f.key ? "selected" : ""}>${escHtml(f.label)}</option>`).join("")}
+          </select>
+        </td>
+        <td><input type="text" class="input input-sm mono" data-mf="defaultValue" value="${escHtml(m.defaultValue ?? "")}" placeholder="Optional" /></td>
+        <td><input type="text" class="input input-sm mono" data-mf="valueMap" value="${escHtml(formatValueMapStr(m.valueMap))}" placeholder="High=H, Mid=M, Low=L" /></td>
+        <td><button type="button" class="btn btn-danger btn-xs" data-rad-map-row="del" title="Remove column">✕</button></td>
+      </tr>`;
+  }
+
+  function readRadColMapFromDom() {
+    const tbody = $("radColMapTbody");
+    if (!tbody) return [];
+    const out = [];
+    for (const tr of tbody.querySelectorAll("tr.rad-map-row")) {
+      const header = tr.querySelector('[data-mf="header"]')?.value.trim() || "";
+      const source = tr.querySelector('[data-mf="source"]')?.value || "static";
+      const defaultValue = tr.querySelector('[data-mf="defaultValue"]')?.value.trim() || "";
+      const valueMap = parseValueMapStr(tr.querySelector('[data-mf="valueMap"]')?.value || "");
+      if (!header) continue;
+      const item = { header, source };
+      if (defaultValue !== "") item.defaultValue = defaultValue;
+      if (valueMap) item.valueMap = valueMap;
+      out.push(item);
+    }
+    return out;
+  }
+
+  function updateRadColMapPreview() {
+    const previewEl = $("radColMapPreview");
+    if (!previewEl) return;
+    const mappings = readRadColMapFromDom();
+    if (mappings.length === 0) {
+      previewEl.textContent = "No custom column mappings configured — export will use the selected programmer format's default columns.";
+      return;
+    }
+    const maxName = Math.max(1, Math.min(32, Number($("radMaxName")?.value) || 8));
+    const startSlot = Number($("radStart")?.value) === 0 ? 0 : 1;
+    const sample = {
+      number: String(startSlot),
+      name: "Tyler 7.20".slice(0, maxName),
+      rxFreq: "147.20000",
+      txFreq: "147.80000",
+      offset: "0.60000",
+      offsetDir: "+",
+      mode: "FM",
+      channelType: "Analog",
+      power: "High",
+      toneMode: "Tone",
+      ctcss: "136.5",
+      rxCtcss: "",
+      dcs: "",
+      rxDcs: "",
+      dcsPolarity: "NN",
+      txTone: "136.5",
+      rxTone: "",
+      bandwidth: "25KHz",
+      callsign: "W5ETX",
+      city: "Tyler",
+      state: "TX",
+      lat: "32.35126",
+      lon: "-95.30106",
+      colorCode: "",
+      timeSlot: "",
+      dmrId: "",
+      contact: "",
+      comment: "Tyler, TX W5ETX Repeater",
+    };
+    const csvCell = (val) => {
+      const s = String(val ?? "");
+      return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const headerRow = mappings.map((m) => csvCell(m.header)).join(",");
+    const dataRow = mappings
+      .map((m) => {
+        if (m.source === "static") return csvCell(m.defaultValue ?? "");
+        let v = sample[m.source] ?? "";
+        if (m.valueMap) {
+          if (Object.prototype.hasOwnProperty.call(m.valueMap, v)) {
+            v = m.valueMap[v];
+          } else {
+            const low = v.toLowerCase();
+            const found = Object.entries(m.valueMap).find(([k]) => k.toLowerCase() === low);
+            if (found) v = found[1];
+          }
+        }
+        if (v === "" && m.defaultValue) v = m.defaultValue;
+        return csvCell(v);
+      })
+      .join(",");
+    previewEl.textContent = `Preview (sample channel):\n${headerRow}\n${dataRow}`;
+  }
+
   function renderRadiosPanel() {
     $("railRadioBadge").textContent = String(state.radios.length);
     const q = $("radiosSearch").value.trim().toLowerCase();
@@ -1733,7 +1949,7 @@
             <span class="mgr-card-title">${escHtml(r.brand)} ${escHtml(r.model)}</span>
             <span class="pill pill-emerald mono">${r.maxChannels} ch • ${r.maxNameLength}c</span>
           </div>
-          <div class="mgr-card-sub mono">Start ${r.startChannel} • ${escHtml(r.programmerType)} • ${(r.supportedBands || []).join(", ")}</div>
+          <div class="mgr-card-sub mono">Start ${r.startChannel} • ${escHtml(r.programmerType)} • ${(r.supportedBands || []).join(", ")}${r.columnMappings?.length ? ` • ${r.columnMappings.length} CPS cols` : ""}</div>
           <div class="recipe-card-actions">
             <button type="button" class="btn btn-primary btn-xs" data-radio-action="edit">Edit Spec</button>
             <div class="plan-actions">
@@ -1762,6 +1978,12 @@
     $("radModes").value = spec ? (spec.supportedModes || []).join(", ") : "FM, AM";
     $("radAllowDots").checked = spec ? Boolean(spec.allowDots) : true;
     $("radAllowSpaces").checked = spec ? Boolean(spec.allowSpaces) : true;
+    const mappings = spec && Array.isArray(spec.columnMappings) ? spec.columnMappings : [];
+    const tbody = $("radColMapTbody");
+    if (tbody) {
+      tbody.innerHTML = mappings.map((m) => createRadColMapRowHtml(m)).join("");
+    }
+    updateRadColMapPreview();
     $("radioEditorBackdrop").classList.remove("hidden");
   }
 
@@ -3006,6 +3228,75 @@
         }
       }
     });
+    // Radio Editor Custom Output Column Mapping Controls
+    $("btnRadMapAddRow")?.addEventListener("click", () => {
+      $("radColMapTbody").insertAdjacentHTML("beforeend", createRadColMapRowHtml({ header: "", source: "static" }));
+      updateRadColMapPreview();
+    });
+    $("btnRadMapClear")?.addEventListener("click", () => {
+      $("radColMapTbody").innerHTML = "";
+      updateRadColMapPreview();
+    });
+    $("btnRadMapLoadPreset")?.addEventListener("click", () => {
+      const starter = [
+        { header: "Channel Number", source: "number" },
+        { header: "Channel Name", source: "name" },
+        { header: "Receive Frequency", source: "rxFreq" },
+        { header: "Transmit Frequency", source: "txFreq" },
+        { header: "Operating Mode", source: "mode" },
+        { header: "Tx Power", source: "power" },
+        { header: "Tone Mode", source: "toneMode" },
+        { header: "TX CTCSS", source: "ctcss", defaultValue: "None" },
+        { header: "RX CTCSS", source: "rxCtcss", defaultValue: "None" },
+        { header: "Comment", source: "comment" },
+      ];
+      $("radColMapTbody").innerHTML = starter.map((m) => createRadColMapRowHtml(m)).join("");
+      $("radProg").value = "VENDOR_CPS";
+      updateRadColMapPreview();
+    });
+    $("btnRadMapImportCsv")?.addEventListener("click", () => $("radMapCsvFile")?.click());
+    $("radMapCsvFile")?.addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = "";
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const firstLine = text.replace(/^\uFEFF/, "").split(/\r?\n/).find((l) => l.trim());
+        if (!firstLine) {
+          toast("CSV file is empty", "error");
+          return;
+        }
+        const headers = parseCsvHeaderLine(firstLine);
+        if (!headers.length) {
+          toast("No CSV headers found", "error");
+          return;
+        }
+        $("radColMapTbody").innerHTML = headers
+          .map((h) => createRadColMapRowHtml({ header: h, source: guessCirFieldForHeader(h) }))
+          .join("");
+        $("radProg").value = "VENDOR_CPS";
+        updateRadColMapPreview();
+        toast(`Imported ${headers.length} CPS column headers from ${file.name}`, "success");
+      } catch (err) {
+        toast(`CSV header import failed: ${err.message}`, "error");
+      }
+    });
+    $("radColMapTbody")?.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-rad-map-row]");
+      if (!btn) return;
+      const tr = btn.closest("tr.rad-map-row");
+      const tbody = $("radColMapTbody");
+      const act = btn.dataset.radMapRow;
+      if (act === "del") tr.remove();
+      else if (act === "up" && tr.previousElementSibling) tbody.insertBefore(tr, tr.previousElementSibling);
+      else if (act === "down" && tr.nextElementSibling) tbody.insertBefore(tr.nextElementSibling, tr);
+      updateRadColMapPreview();
+    });
+    $("radColMapTbody")?.addEventListener("input", updateRadColMapPreview);
+    $("radColMapTbody")?.addEventListener("change", updateRadColMapPreview);
+    $("radStart")?.addEventListener("input", updateRadColMapPreview);
+    $("radMaxName")?.addEventListener("input", updateRadColMapPreview);
+
     $("radioEditorForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       try {
@@ -3024,6 +3315,7 @@
             supportedModes: $("radModes").value.split(",").map((s) => s.trim()).filter(Boolean),
             allowDots: $("radAllowDots").checked,
             allowSpaces: $("radAllowSpaces").checked,
+            columnMappings: readRadColMapFromDom(),
           }),
         });
         state.radios = res.radios || [];
@@ -3277,6 +3569,9 @@
       state.radios = cfg.radios || [];
       state.templates = cfg.templates || [];
       state.cachedStates = cfg.cached_states || [];
+      if (Array.isArray(cfg.cir_export_fields) && cfg.cir_export_fields.length) {
+        state.cirExportFields = cfg.cir_export_fields;
+      }
       $("railRecipeBadge").textContent = String(cfg.recipes_count || 0);
       if (cfg.preferences) applySavedPrefs(cfg.preferences);
       renderTemplatesPanel();
