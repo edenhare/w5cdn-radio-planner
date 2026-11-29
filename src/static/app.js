@@ -435,10 +435,10 @@
     $("operatorCallBadge").textContent = `OP: ${state.prefs.callsign || "N0CALL"}`;
     const apiPill = $("apiStatusPill");
     if (state.prefs.has_api_key) {
-      apiPill.textContent = "REPEATERBOOK LIVE";
+      apiPill.textContent = "REPEATERBOOK API";
       apiPill.classList.add("live");
     } else {
-      apiPill.textContent = "OFFLINE CACHE";
+      apiPill.textContent = "REPEATERBOOK LIMITED";
       apiPill.classList.remove("live");
     }
   }

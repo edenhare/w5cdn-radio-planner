@@ -221,6 +221,11 @@ async function run() {
     await page.waitForSelector("#radioEditorBackdrop", { state: "hidden" });
 
     // 5. Switch theme via Preferences modal, test RepeaterBook API Key button & verify hand-edit config section
+    assert.equal(
+      (await page.locator("#apiStatusPill").textContent()).trim(),
+      "REPEATERBOOK LIMITED",
+      "Expected apiStatusPill to show REPEATERBOOK LIMITED before configuring API key",
+    );
     await page.click("#btnOpenPrefs");
     await page.waitForSelector("#prefsModalBackdrop:not(.hidden)");
     await page.click('[data-theme-pick="amber-crt"]');
@@ -233,6 +238,11 @@ async function run() {
     await page.waitForSelector("#btnReloadConfigs");
     await page.click('#prefsForm button[type="submit"]');
     await page.waitForSelector("#prefsModalBackdrop", { state: "hidden" });
+    assert.equal(
+      (await page.locator("#apiStatusPill").textContent()).trim(),
+      "REPEATERBOOK API",
+      "Expected apiStatusPill to show REPEATERBOOK API after configuring API key",
+    );
 
     // Verify clicking #rpVersionPill opens Preferences directly to the Backup & Updates tab
     await page.click("#rpVersionPill");
