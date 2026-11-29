@@ -233,6 +233,13 @@ async function run() {
     );
     await page.click("#btnOpenPrefs");
     await page.waitForSelector("#prefsModalBackdrop:not(.hidden)");
+    const prefScrollCheck = await page.evaluate(() => {
+      const body = document.querySelector("#prefsModalBackdrop .modal-body");
+      const style = window.getComputedStyle(body);
+      return { overflowY: style.overflowY, clientHeight: body.clientHeight };
+    });
+    assert.equal(prefScrollCheck.overflowY, "scroll", "Expected Preferences modal-body overflow-y: scroll");
+    assert.ok(prefScrollCheck.clientHeight > 0, "Expected Preferences modal-body bounded height");
     await page.click('[data-theme-pick="amber-crt"]');
     await page.click('[data-pref-tab="api"]');
     await page.waitForSelector("#btnTestRbKey");
