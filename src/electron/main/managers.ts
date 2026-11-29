@@ -6,6 +6,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { writeSharedSuitePreferences } from "w5cdn-suite-core";
 import { safeChildPath, sanitizeFilename, sanitizeSlug } from "../shared/sanitize";
 import {
   ApiTokens,
@@ -33,6 +34,7 @@ import {
   ensureConfigDirectories,
   getConfigDir,
   getPreferencesFile,
+  getSharedConfigFile,
   getTokensFile,
   getUserRadiosDir,
   getUserRecipesDir,
@@ -332,12 +334,32 @@ export class PreferencesManager {
         prefs = defaultUserPreferences();
       }
     }
-    // Fall back to shared W5CDN Suite config.txt for operator callsign if still N0CALL
+    // Fall back to shared W5CDN Suite config.txt for operator profile & shared defaults
+    const shared = readSharedSuiteConfig();
     if (prefs.callsign === "N0CALL") {
-      const shared = readSharedSuiteConfig();
       const opCall = (shared.OPERATOR_CALL || shared.CALLSIGN || "").trim().toUpperCase();
-      if (opCall) {
-        prefs = { ...prefs, callsign: opCall };
+      if (opCall) prefs = { ...prefs, callsign: opCall };
+    }
+    if (prefs.operatorName === "Radio Operator" && shared.OPERATOR_NAME) {
+      prefs = { ...prefs, operatorName: shared.OPERATOR_NAME };
+    }
+    if (!fs.existsSync(this.prefsFile)) {
+      if (shared.OPERATOR_QTH) prefs.operatorQth = shared.OPERATOR_QTH;
+      if (shared.HOME_GRID) prefs.homeGrid = shared.HOME_GRID;
+      if (shared.HOME_COUNTY) prefs.homeCounty = shared.HOME_COUNTY;
+      if (shared.HOME_STATE) prefs.homeState = shared.HOME_STATE;
+      if (shared.LOOKUP_CACHE_TTL_DAYS) prefs.lookupCacheTtlDays = Number(shared.LOOKUP_CACHE_TTL_DAYS) || 30;
+      if (shared.RP_DEFAULT_CORRIDOR_WIDTH_MILES) {
+        prefs.defaultCorridorWidthMiles = Number(shared.RP_DEFAULT_CORRIDOR_WIDTH_MILES) || 25;
+      }
+      if (shared.RP_DEFAULT_PROXIMITY_RADIUS_MILES) {
+        prefs.defaultProximityRadiusMiles = Number(shared.RP_DEFAULT_PROXIMITY_RADIUS_MILES) || 50;
+      }
+      if (shared.RP_DEFAULT_DMR_TALKGROUPS) {
+        prefs.defaultDmrTalkgroups = shared.RP_DEFAULT_DMR_TALKGROUPS;
+      }
+      if (shared.RP_DEFAULT_EXPORTS_DIR) {
+        prefs.defaultExportsDir = shared.RP_DEFAULT_EXPORTS_DIR;
       }
     }
     this.preferences = prefs;
@@ -353,6 +375,21 @@ export class PreferencesManager {
     );
     fs.writeFileSync(this.prefsFile, content, "utf-8");
     this.preferences = normalized;
+    if (!process.env.RADIOPLANNER_HOME || process.env.W5CDN_SUITE_DIR) {
+      writeSharedSuitePreferences(getSharedConfigFile(), {
+        operator_call: normalized.callsign !== "N0CALL" ? normalized.callsign : undefined,
+        operator_name: normalized.operatorName !== "Radio Operator" ? normalized.operatorName : undefined,
+        operator_qth: normalized.operatorQth,
+        home_grid: normalized.homeGrid,
+        home_county: normalized.homeCounty,
+        home_state: normalized.homeState,
+        lookup_cache_ttl_days: normalized.lookupCacheTtlDays,
+        rp_default_corridor_width_miles: normalized.defaultCorridorWidthMiles,
+        rp_default_proximity_radius_miles: normalized.defaultProximityRadiusMiles,
+        rp_default_dmr_talkgroups: normalized.defaultDmrTalkgroups,
+        rp_default_exports_dir: normalized.defaultExportsDir,
+      });
+    }
   }
 
   loadTokens(): ApiTokens {

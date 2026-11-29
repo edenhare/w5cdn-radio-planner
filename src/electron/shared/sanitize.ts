@@ -2,44 +2,31 @@
  * Sanitization, frequency-band classification, CSV safety, and path-safety helpers.
  */
 
-import path from "node:path";
+import {
+  csvSafeCell,
+  safeChildPath,
+  sanitizeFilename,
+  sanitizeSlug,
+  sanitizeText,
+  utcNowIso,
+} from "w5cdn-suite-core";
 import { RadioChannel, TargetRadioSpec } from "./types";
 
 const CONTROL_CHARS_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g;
-const DANGEROUS_CSV_PREFIX_RE = /^[=+\-@\t\r]/;
 
-export function utcNowIso(): string {
-  return new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
-}
+export {
+  csvSafeCell,
+  safeChildPath,
+  sanitizeFilename,
+  sanitizeSlug,
+  sanitizeText,
+  utcNowIso,
+};
 
 export function cleanSingleLine(value: unknown, maxLen = 256): string {
   if (value === null || value === undefined) return "";
   const cleaned = String(value).replace(CONTROL_CHARS_RE, "").replace(/[\r\n]+/g, " ").trim();
   return cleaned.length > maxLen ? cleaned.slice(0, maxLen) : cleaned;
-}
-
-export function sanitizeText(value: unknown, maxLen = 2000): string {
-  if (value === null || value === undefined) return "";
-  const cleaned = String(value).replace(CONTROL_CHARS_RE, "").trim();
-  return cleaned.length > maxLen ? cleaned.slice(0, maxLen) : cleaned;
-}
-
-export function sanitizeFilename(name: string, fallback = "export"): string {
-  const cleaned = (name || "")
-    .replace(/[\\/:*?"<>|\x00-\x1f]/g, "_")
-    .replace(/\s+/g, "_")
-    .replace(/_+/g, "_")
-    .replace(/^[._]+|[._]+$/g, "");
-  return cleaned || fallback;
-}
-
-export function sanitizeSlug(raw: string, fallback = "item"): string {
-  const slug = (raw || "")
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "");
-  return slug || fallback;
 }
 
 export function sanitizeHttpUrl(rawUrl: unknown): string | null {
@@ -55,30 +42,6 @@ export function sanitizeHttpUrl(rawUrl: unknown): string | null {
   } catch {
     return null;
   }
-}
-
-export function csvSafeCell(value: unknown): string {
-  const s = value === null || value === undefined ? "" : String(value);
-  if (s && DANGEROUS_CSV_PREFIX_RE.test(s)) {
-    return `'${s}`;
-  }
-  return s;
-}
-
-/**
- * Safely resolve a filename inside a base directory, rejecting any path traversal.
- */
-export function safeChildPath(baseDir: string, filename: string): string {
-  const raw = String(filename || "").trim();
-  if (!raw || raw.includes("\0") || raw.includes("/") || raw.includes("\\") || raw === "." || raw === ".." || raw.includes("..")) {
-    throw new Error(`Unsafe filename: ${filename}`);
-  }
-  const resolvedBase = path.resolve(baseDir);
-  const resolvedTarget = path.resolve(resolvedBase, raw);
-  if (resolvedTarget !== resolvedBase && !resolvedTarget.startsWith(resolvedBase + path.sep)) {
-    throw new Error(`Path escapes base directory: ${filename}`);
-  }
-  return resolvedTarget;
 }
 
 export function channelIsSimplex(ch: Pick<RadioChannel, "rxFreq" | "txFreq" | "offsetDir">): boolean {

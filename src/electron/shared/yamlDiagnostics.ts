@@ -604,6 +604,11 @@ export function defaultUserPreferences(): UserPreferences {
   return {
     callsign: "N0CALL",
     operatorName: "Radio Operator",
+    operatorQth: "TYLER, TX",
+    homeGrid: "EM22",
+    homeCounty: "Smith",
+    homeState: "TX",
+    lookupCacheTtlDays: 30,
     primaryDmrId: null,
     distanceUnit: "MILES",
     language: "ENGLISH",
@@ -618,6 +623,10 @@ export function defaultUserPreferences(): UserPreferences {
     channelNamingFormat: "CITY_FREQ",
     repeaterAccess: ["OPEN"],
     repeaterMaxAgeDays: 30,
+    defaultCorridorWidthMiles: 25,
+    defaultProximityRadiusMiles: 50,
+    defaultDmrTalkgroups: "Local 9=9:2,Parrot=9990:2,Statewide=3148:1,USA Nationwide=3100:1,TAC 310=310:1",
+    defaultExportsDir: "",
     webPort: 8000,
   };
 }
@@ -722,12 +731,36 @@ export function normalizeUserPreferences(raw: Record<string, unknown>): UserPref
   const maxAgeNum = asNumber(raw.repeaterMaxAgeDays);
   const repeaterMaxAgeDays = maxAgeNum !== null && maxAgeNum >= 1 ? Math.round(maxAgeNum) : 30;
 
+  const ttlNum = asNumber(raw.lookupCacheTtlDays);
+  const lookupCacheTtlDays = ttlNum !== null && ttlNum >= 1 && ttlNum <= 365 ? Math.round(ttlNum) : 30;
+
+  const corrNum = asNumber(raw.defaultCorridorWidthMiles);
+  const defaultCorridorWidthMiles = corrNum !== null && corrNum >= 5 && corrNum <= 250 ? Math.round(corrNum) : 25;
+
+  const proxNum = asNumber(raw.defaultProximityRadiusMiles);
+  const defaultProximityRadiusMiles = proxNum !== null && proxNum >= 5 && proxNum <= 300 ? Math.round(proxNum) : 50;
+
+  const defaultDmrTalkgroups =
+    asString(raw.defaultDmrTalkgroups ?? base.defaultDmrTalkgroups) || base.defaultDmrTalkgroups!;
+  const defaultExportsDir = asString(raw.defaultExportsDir ?? "");
+
+  const operatorQth = asString(raw.operatorQth ?? base.operatorQth);
+  const homeGrid = asString(raw.homeGrid ?? base.homeGrid).toUpperCase() || "EM22";
+  const homeCounty = asString(raw.homeCounty ?? base.homeCounty) || "Smith";
+  const homeStateRaw = asString(raw.homeState ?? base.homeState).toUpperCase();
+  const homeState = /^[A-Z]{2}$/.test(homeStateRaw) ? homeStateRaw : "TX";
+
   const portNum = asNumber(raw.webPort);
   const webPort = portNum !== null && portNum >= 1 && portNum <= 65535 ? Math.round(portNum) : 8000;
 
   return {
     callsign,
     operatorName,
+    operatorQth,
+    homeGrid,
+    homeCounty,
+    homeState,
+    lookupCacheTtlDays,
     primaryDmrId,
     distanceUnit,
     language,
@@ -742,6 +775,10 @@ export function normalizeUserPreferences(raw: Record<string, unknown>): UserPref
     channelNamingFormat,
     repeaterAccess,
     repeaterMaxAgeDays,
+    defaultCorridorWidthMiles,
+    defaultProximityRadiusMiles,
+    defaultDmrTalkgroups,
+    defaultExportsDir,
     webPort,
   };
 }

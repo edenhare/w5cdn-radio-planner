@@ -3,6 +3,8 @@
  * for W5CDN RadioPlanner (Electron + TypeScript).
  */
 
+import { resolveCockpitTheme as coreResolveCockpitTheme, resolveUiFont as coreResolveUiFont } from "w5cdn-suite-core";
+
 export const VALID_COCKPIT_THEMES = [
   "shack-dark",
   "night-red",
@@ -267,6 +269,11 @@ export interface RadioPlannerRecipe {
 export interface UserPreferences {
   callsign: string;
   operatorName: string;
+  operatorQth?: string;
+  homeGrid?: string;
+  homeCounty?: string;
+  homeState?: string;
+  lookupCacheTtlDays?: number;
   primaryDmrId: string | null;
   distanceUnit: string;
   language: string;
@@ -281,6 +288,10 @@ export interface UserPreferences {
   channelNamingFormat: string;
   repeaterAccess: string[];
   repeaterMaxAgeDays: number;
+  defaultCorridorWidthMiles?: number;
+  defaultProximityRadiusMiles?: number;
+  defaultDmrTalkgroups?: string;
+  defaultExportsDir?: string;
   webPort: number;
 }
 
@@ -441,19 +452,9 @@ export function sanitizePanelLayout(raw: unknown): PanelLayout {
 }
 
 export function resolveCockpitTheme(colorTheme: string): CockpitTheme {
-  const upper = (colorTheme || "").trim().toUpperCase();
-  if (upper in LEGACY_THEME_TO_COCKPIT) {
-    return LEGACY_THEME_TO_COCKPIT[upper];
-  }
-  const low = (colorTheme || "").trim().toLowerCase();
-  return (VALID_COCKPIT_THEMES as readonly string[]).includes(low) ? (low as CockpitTheme) : "shack-dark";
+  return coreResolveCockpitTheme(colorTheme);
 }
 
 export function resolveUiFont(fontFamily: string): string {
-  const low = (fontFamily || "").trim().toLowerCase();
-  if ((VALID_UI_FONTS as readonly string[]).includes(low)) {
-    return low;
-  }
-  const legacy: Record<string, string> = { sans: "system", system: "system", mono: "mono", serif: "serif" };
-  return legacy[low] ?? "system";
+  return coreResolveUiFont(fontFamily);
 }
