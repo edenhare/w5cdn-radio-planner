@@ -12,6 +12,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { parseConfigText } from "w5cdn-suite-core";
 
 export function getW5cdnSuiteRoot(): string {
   const override = process.env.W5CDN_SUITE_DIR?.trim();
@@ -143,21 +144,10 @@ export function resolveStaticDir(): string {
  */
 export function readSharedSuiteConfig(): Record<string, string> {
   const filePath = getSharedConfigFile();
-  const out: Record<string, string> = {};
-  if (!fs.existsSync(filePath)) return out;
+  if (!fs.existsSync(filePath)) return {};
   try {
-    const lines = fs.readFileSync(filePath, "utf-8").split(/\r?\n/);
-    for (const rawLine of lines) {
-      const line = rawLine.trim();
-      if (!line || line.startsWith("#")) continue;
-      const eq = line.indexOf("=");
-      if (eq <= 0) continue;
-      const key = line.slice(0, eq).trim();
-      const val = line.slice(eq + 1).trim();
-      if (key) out[key] = val;
-    }
+    return parseConfigText(fs.readFileSync(filePath, "utf-8"));
   } catch {
-    // Ignore unreadable shared config
+    return {};
   }
-  return out;
 }

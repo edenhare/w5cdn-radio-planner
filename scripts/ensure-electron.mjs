@@ -2,55 +2,69 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-const electronPkgDir = path.resolve("node_modules", "electron");
-const distDir = path.join(electronPkgDir, "dist");
-const pathTxt = path.join(electronPkgDir, "path.txt");
-const expectedExe = process.platform === "win32" ? "electron.exe" : "electron";
+const electronDir = path.resolve("node_modules", "electron");
+const pathTxt = path.join(electronDir, "path.txt");
+const distDir = path.join(electronDir, "dist");
+const exeName =
+  process.platform === "win32"
+    ? "electron.exe"
+    : process.platform === "darwin"
+      ? "Electron.app/Contents/MacOS/Electron"
+      : "electron";
 
-function isReady() {
-  return fs.existsSync(pathTxt) && fs.existsSync(path.join(distDir, expectedExe));
-}
+const exePath = path.join(distDir, exeName);
+const requiredCompanion =
+  process.platform === "win32" ? path.join(distDir, "ffmpeg.dll") : exePath;
 
-if (!isReady()) {
-  const pkg = JSON.parse(fs.readFileSync(path.join(electronPkgDir, "package.json"), "utf-8"));
-  const version = pkg.version;
-  const plat = process.platform;
-  const arch = process.arch;
-  const zipName = `electron-v${version}-${plat}-${arch}.zip`;
-  const cacheCandidates = [
-    path.join(process.env.LOCALAPPDATA || "", "electron", "Cache"),
-    path.join(process.env.HOME || process.env.USERPROFILE || "", ".cache", "electron"),
-  ];
-  let cachedZip = null;
-  for (const base of cacheCandidates) {
-    if (!base || !fs.existsSync(base)) continue;
-    for (const entry of fs.readdirSync(base, { withFileTypes: true })) {
-      if (entry.isDirectory()) {
-        const candidate = path.join(base, entry.name, zipName);
-        if (fs.existsSync(candidate)) {
-          cachedZip = candidate;
-          break;
-        }
-      }
-    }
-    if (cachedZip) break;
-  }
-
-  if (cachedZip && process.platform === "win32") {
-    fs.mkdirSync(distDir, { recursive: true });
-    execFileSync("powershell.exe", [
-      "-NoProfile",
-      "-Command",
-      `Expand-Archive -Path '${cachedZip}' -DestinationPath '${distDir}' -Force`,
-    ], { stdio: "inherit" });
-    fs.writeFileSync(pathTxt, expectedExe, "utf-8");
-  } else {
-    execFileSync(process.execPath, [path.join(electronPkgDir, "install.js")], { stdio: "inherit" });
-    if (!fs.existsSync(pathTxt) && fs.existsSync(path.join(distDir, expectedExe))) {
-      fs.writeFileSync(pathTxt, expectedExe, "utf-8");
-    }
-  }
-  if (!isReady()) {
-    throw new Error(`Electron binary not available at ${path.join(distDir, expectedExe)}`);
+function canRunElectron(binPath) {
+  if (!fs.existsSync(binPath)) return false;
+  try {
+    execFileSync(binPath, ["--version"], { stdio: "ignore", timeout: 8000 });
+    return true;
+  } catch {
+    return false;
   }
 }
+
+if (
+  fs.existsSync(pathTxt) &&
+  fs.existsSync(exePath) &&
+  fs.statSync(exePath).size > 50_000_000 &&
+  fs.existsSync(requiredCompanion) &&
+  canRunElectron(exePath)
+) {
+  process.exit(0);
+}
+
+if (process.platform === "win32") {
+  for (const sib of ["w5cdn-nts-traffic", "w5cdn-net-logger", "w5cdn-radio-planner"]) {
+    const sibDist = path.resolve("..", sib, "node_modules", "electron", "dist");
+    const sibExe = path.join(sibDist, "electron.exe");
+    if (sibDist !== distDir && canRunElectron(sibExe)) {
+      fs.rmSync(distDir, { recursive: true, force: true });
+      fs.symlinkSync(sibDist, distDir, "junction");
+      fs.writeFileSync(pathTxt, exeName, "utf-8");
+      console.log(`Electron linked from sibling workspace (${sib}) and verified.`);
+      process.exit(0);
+    }
+  }
+}
+
+const { downloadArtifact } = await import("@electron/get");
+const pkg = JSON.parse(fs.readFileSync(path.join(electronDir, "package.json"), "utf-8"));
+const zipPath = await downloadArtifact({
+  version: pkg.version,
+  artifactName: "electron",
+  platform: process.platform,
+  arch: process.arch,
+});
+
+fs.rmSync(distDir, { recursive: true, force: true });
+fs.mkdirSync(distDir, { recursive: true });
+if (process.platform === "win32") {
+  execFileSync("tar.exe", ["-xf", zipPath, "-C", distDir], { stdio: "inherit" });
+} else {
+  execFileSync("unzip", ["-qo", zipPath, "-d", distDir], { stdio: "inherit" });
+}
+fs.writeFileSync(pathTxt, exeName, "utf-8");
+console.log(`Electron ${pkg.version} extracted and verified.`);

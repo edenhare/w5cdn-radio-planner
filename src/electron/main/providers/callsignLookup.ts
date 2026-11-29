@@ -1,30 +1,16 @@
 /**
  * Amateur Radio Callsign Lookup Service (QRZ.com XML API + Callook.info fallback).
- * Uses single-pass XML entity unescaping (CodeQL safe) and rejects XXE / DOCTYPE payloads.
+ * Uses `assertSafeXml` and `extractXmlTag` from `w5cdn-suite-core`.
  */
 
-const USER_AGENT = "W5CDN-RadioPlanner/0.2.0";
+import { assertSafeXml, extractXmlTag as coreExtractXmlTag } from "w5cdn-suite-core";
 
-const XML_ENTITIES: Record<string, string> = {
-  "&amp;": "&",
-  "&lt;": "<",
-  "&gt;": ">",
-  "&quot;": '"',
-  "&apos;": "'",
-};
-
-function decodeXmlEntities(raw: string): string {
-  return raw.replace(/&(amp|lt|gt|quot|apos);/g, (match) => XML_ENTITIES[match] ?? match);
-}
+const USER_AGENT = "W5CDN-RadioPlanner/0.3.2";
 
 function extractXmlTag(xml: string, tag: string): string | null {
-  if (/<!DOCTYPE|<!ENTITY/i.test(xml)) {
-    throw new Error("Rejected unsafe XML with DOCTYPE/ENTITY declaration.");
-  }
-  const re = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, "i");
-  const match = xml.match(re);
-  if (!match) return null;
-  return decodeXmlEntities(match[1].trim());
+  assertSafeXml(xml);
+  const val = coreExtractXmlTag(xml, tag);
+  return val || null;
 }
 
 export interface CallsignLookupResult {
