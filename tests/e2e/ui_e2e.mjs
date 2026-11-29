@@ -190,7 +190,18 @@ async function run() {
     await page.click("#btnToggleRadios");
     await page.waitForSelector("#radioEditorBackdrop:not(.hidden)");
     assert.ok(await page.locator("#btnImportRadioYaml").isVisible(), "Import YAML button missing");
-    assert.ok((await page.locator('#radiosList [data-radio-action="export"]').count()) >= 8, "Radio YAML export buttons missing");
+    const radioCardCount = await page.locator("#radiosList .mgr-card").count();
+    assert.ok(radioCardCount >= 8, `Expected >=8 radio cards, got ${radioCardCount}`);
+    assert.equal(
+      await page.locator('#radiosList [data-radio-action="export"]').count(),
+      radioCardCount,
+      "Every radio card should have a YAML export button",
+    );
+    assert.equal(
+      await page.locator('#radiosList [data-radio-action="delete"]').count(),
+      radioCardCount,
+      "Every radio card should have a Delete button",
+    );
 
     // Create a custom radio with CPS column mappings inside the two-pane Radios & Specs window
     await page.click("#btnNewRadio");

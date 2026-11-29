@@ -1969,8 +1969,8 @@
             <button type="button" class="btn btn-primary btn-xs" data-radio-action="edit">Edit Spec</button>
             <div class="plan-actions">
               <button type="button" class="btn btn-xs" data-radio-action="export" title="Export YAML copy for hand-editing">YAML</button>
-              ${state.activePlan ? `<button type="button" class="btn btn-xs" data-radio-action="target">Target</button>` : ""}
-              ${r.is_user ? `<button type="button" class="btn btn-danger btn-xs" data-radio-action="delete">Delete</button>` : ""}
+              ${state.activePlan ? `<button type="button" class="btn btn-xs" data-radio-action="target" title="Set this radio as the active codeplug target radio">Target</button>` : ""}
+              <button type="button" class="btn btn-danger btn-xs" data-radio-action="delete" title="Delete this radio profile">Delete</button>
             </div>
           </div>
         </div>`
@@ -3280,7 +3280,7 @@
         $("targetRadioSelect").value = spec.id;
         updateCodeplugTarget(true);
       } else if (action === "delete") {
-        if (!window.confirm(`Delete custom radio '${spec.brand} ${spec.model}'?`)) return;
+        if (!window.confirm(`Delete radio '${spec.brand} ${spec.model}'?`)) return;
         try {
           const res = await api(`/api/radios/${encodeURIComponent(spec.id)}`, { method: "DELETE" });
           state.radios = res.radios || [];

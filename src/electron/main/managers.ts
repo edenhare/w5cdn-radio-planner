@@ -46,6 +46,7 @@ export class RadioManager {
   readonly userDir: string;
   private radios = new Map<string, TargetRadioSpec>();
   private userIds = new Set<string>();
+  private deletedIds = new Set<string>();
 
   constructor(baseDir = getConfigDir()) {
     this.builtinDir = path.join(resolveResourcesDir(), "radios");
@@ -53,9 +54,37 @@ export class RadioManager {
     this.reload();
   }
 
+  private get deletedRegistryFile(): string {
+    return path.join(this.userDir, ".deleted.json");
+  }
+
+  private loadDeletedIds(): void {
+    this.deletedIds.clear();
+    if (!fs.existsSync(this.deletedRegistryFile)) return;
+    try {
+      const raw = JSON.parse(fs.readFileSync(this.deletedRegistryFile, "utf-8"));
+      if (Array.isArray(raw)) {
+        for (const item of raw) {
+          if (typeof item === "string" && item.trim()) {
+            this.deletedIds.add(item.trim());
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed deleted registry
+    }
+  }
+
+  private saveDeletedIds(): void {
+    fs.mkdirSync(this.userDir, { recursive: true });
+    const sorted = Array.from(this.deletedIds).sort();
+    fs.writeFileSync(this.deletedRegistryFile, `${JSON.stringify(sorted, null, 2)}\n`, "utf-8");
+  }
+
   reload(): void {
     this.radios.clear();
     this.userIds.clear();
+    this.loadDeletedIds();
     this.loadDirectory(this.builtinDir, false);
     this.loadDirectory(this.userDir, true);
   }
@@ -71,6 +100,9 @@ export class RadioManager {
       try {
         const raw = loadYamlFile(fullPath);
         const spec = validateRadioSpec(raw, fullPath);
+        if (!isUser && this.deletedIds.has(spec.id)) {
+          continue;
+        }
         this.radios.set(spec.id, spec);
         if (isUser) this.userIds.add(spec.id);
       } catch {
@@ -130,20 +162,30 @@ export class RadioManager {
       `W5CDN RadioPlanner — User Radio Profile (${spec.brand} ${spec.model})`,
     );
     fs.writeFileSync(dest, content, "utf-8");
+    if (this.deletedIds.has(spec.id)) {
+      this.deletedIds.delete(spec.id);
+      this.saveDeletedIds();
+    }
     this.radios.set(spec.id, spec);
     this.userIds.add(spec.id);
     return dest;
   }
 
-  deleteUserRadio(id: string): boolean {
-    if (!this.userIds.has(id)) return false;
+  deleteRadio(id: string): boolean {
+    if (!this.radios.has(id)) return false;
     const filename = `${sanitizeSlug(id, "custom_radio")}.yaml`;
     const target = safeChildPath(this.userDir, filename);
     if (fs.existsSync(target)) {
       fs.unlinkSync(target);
     }
+    this.deletedIds.add(id);
+    this.saveDeletedIds();
     this.reload();
     return true;
+  }
+
+  deleteUserRadio(id: string): boolean {
+    return this.deleteRadio(id);
   }
 }
 

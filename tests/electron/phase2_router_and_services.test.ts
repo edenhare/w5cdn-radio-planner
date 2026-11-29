@@ -232,6 +232,13 @@ describe("Phase 2: ApiRouter Full Parity, Hand-Edit YAML & Backup/Restore", () =
     expect(impRadio.data.imported).toBe(true);
     expect(workspace.radioMgr.hasRadio("custom_ft60r")).toBe(true);
 
+    // Built-in radios can also be deleted and re-imported
+    const delBuiltin = await apiJson("DELETE", "/api/radios/baofeng_uv21r");
+    expect(delBuiltin.status).toBe(200);
+    expect(workspace.radioMgr.hasRadio("baofeng_uv21r")).toBe(false);
+    workspace.radioMgr.reload();
+    expect(workspace.radioMgr.hasRadio("baofeng_uv21r")).toBe(false);
+
     // Invalid hand-edited radio YAML is rejected with clear 400 diagnostic
     const badRadio = await apiJson("POST", "/api/radios/import", {
       filename: "bad_radio.yaml",
