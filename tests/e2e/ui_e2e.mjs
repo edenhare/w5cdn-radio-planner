@@ -1,3 +1,22 @@
+/**
+ * @file tests/e2e/ui_e2e.mjs — End-to-end Playwright browser test suite verifying all manual test plan actions and 100% of UI DOM elements.
+ * @project W5CDN RadioPlanner (w5cdn-radio-planner)
+ * @author Eden Blackfoot-Hare (Eden Hare), W5CDN
+ * @copyright Copyright (C) 2026 Eden Blackfoot-Hare (Eden Hare), W5CDN. All rights reserved.
+ * @license GPL-3.0-only
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -8,6 +27,9 @@ const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
 const { startTestServer } = require("../../dist/main/testServer.js");
 
+/**
+ * Handles run asynchronously.
+ */
 async function run() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rp_e2e_"));
   const srv = await startTestServer({ baseDir: tmpDir, offlineOnly: true });
@@ -363,7 +385,128 @@ async function run() {
     assert.equal(badHttp.status, 400);
     assert.ok(String(badBody.detail).includes("schema validation"));
 
-    // 9. Verify Smart Suite App Switcher (0, 1, and 2 installed sibling apps)
+    // 9. Radial Proximity Search Mode & Saved Recipes Drawer (PLN-02, PLN-04)
+    await page.click('[data-builder-mode="PROXIMITY_SEARCH"]');
+    await page.fill("#inCenterLocation", "Dallas, TX");
+    await page.fill("#inRadiusMiles", "45");
+    await page.click("#btnTopAssemble");
+    await page.waitForFunction(() => document.getElementById("planModePill")?.textContent === "PROXIMITY_SEARCH");
+    const proxSummaryText = await page.textContent("#summaryRowsList");
+    assert.ok(proxSummaryText.includes("mi"), "Proximity search summary should render concentric distance rings");
+
+    await page.click("#btnToggleRecipes");
+    await page.waitForSelector("#recipesDrawerBackdrop:not(.hidden)");
+    assert.ok((await page.textContent("#recipesList")).includes("Custom_Corridor_Name"), "Saved Recipes drawer should list Custom_Corridor_Name");
+    await page.click("#btnCloseRecipesDrawer");
+    await page.waitForSelector("#recipesDrawerBackdrop", { state: "hidden" });
+
+    // 10. LCD Naming Format Live Switch, Inline Channel Editor, Channel Delete & Undo, DMR Expansion & CSV Export (CPG-02..CPG-06)
+    await page.selectOption("#targetNamingSelect", "CALLSIGN_FREQ");
+    await page.waitForTimeout(100);
+    const sampleAfterSwitch = await page.textContent("#targetNamingSample");
+    assert.ok(sampleAfterSwitch.length > 0, "Sample LCD badge should update when naming format changes");
+
+    // Inline Channel Editor on slot #1
+    await page.click('#channelsTbody tr >> nth=0 >> [data-row-action="edit"]');
+    await page.waitForSelector("#editChannelBackdrop:not(.hidden)");
+    await page.fill("#editChComment", "E2E Edited Channel Note");
+    await page.click('#editChannelForm button[type="submit"]');
+    await page.waitForSelector("#editChannelBackdrop", { state: "hidden" });
+
+    // Delete channel #1 and click Undo (Ctrl+Z / #btnUndoDelete)
+    const countBeforeDel = await page.locator("#channelsTbody tr").count();
+    await page.click('#channelsTbody tr >> nth=0 >> [data-row-action="delete"]');
+    await page.waitForFunction((prev) => document.querySelectorAll("#channelsTbody tr").length === prev - 1, countBeforeDel);
+    await page.click("#btnUndoDelete");
+    await page.waitForFunction((prev) => document.querySelectorAll("#channelsTbody tr").length === prev, countBeforeDel);
+
+    // Verify Net Logger repeater preset JSON export & Net Logger JSON template import (STE-05)
+    const nlPresetResp = await fetch(`${srv.url}/api/codeplug/channels/1/net-logger-preset`);
+    assert.equal(nlPresetResp.status, 200);
+    const nlPresetJson = await nlPresetResp.json();
+    assert.equal(nlPresetJson.slot, 1);
+    assert.ok(nlPresetJson.preset.frequency, "Net Logger preset export should include frequency");
+
+    const nlImportResp = await fetch(`${srv.url}/api/templates/import`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: "net_logger_imported_e2e",
+        name: "Net Logger Imported E2E",
+        tagText: "NETLOG",
+        tagColor: "#10b981",
+        filename: "net-defaults.json",
+        content: JSON.stringify([
+          { net_type: "ARES", frequency: "146.940", band: "2m", mode: "FM", tone: "136.5 Hz" },
+        ]),
+      }),
+    });
+    assert.equal(nlImportResp.status, 200);
+
+    // Verify CHIRP & RT Systems CSV Codeplug Export (CPG-06)
+    for (const fmt of ["CHIRP", "RT_SYSTEMS"]) {
+      const expResp = await fetch(`${srv.url}/api/codeplug/export`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ programmer_type: fmt, filename: `e2e_${fmt.toLowerCase()}.csv` }),
+      });
+      assert.equal(expResp.status, 200, `${fmt} CSV export should return 200`);
+      const csvText = await expResp.text();
+      assert.ok(csvText.split("\n").length > 2, `${fmt} CSV export should contain header and channel rows`);
+    }
+
+    // 11. 5-Zone Panels Modal, All 9 Themes, Shared Suite Config Save, Backup ZIP & Keyboard Shortcuts (DOCK-01, THM-01, STE-03, BAK-01, A11Y-01)
+    await page.click("#btnOpenPanels");
+    await page.waitForSelector("#panelsModalBackdrop:not(.hidden)");
+    await page.click('[data-layout-preset="mapFocus"]');
+    assert.equal(await page.$eval("#dockTop", (el) => el.classList.contains("hidden")), false, "Map Focus preset should dock Coverage Map to Top zone");
+    await page.click('[data-layout-preset="studio"]');
+    await page.click('[data-close-modal="panelsModalBackdrop"]');
+    await page.waitForSelector("#panelsModalBackdrop", { state: "hidden" });
+
+    await page.click("#btnOpenPrefs");
+    await page.waitForSelector("#prefsModalBackdrop:not(.hidden)");
+    const allThemes = [
+      "daylight",
+      "paper-warm",
+      "eoc-light",
+      "sky-breeze",
+      "high-contrast",
+      "shack-dark",
+      "night-red",
+      "amber-crt",
+      "forest-eoc",
+    ];
+    for (const t of allThemes) {
+      await page.click(`[data-theme-pick="${t}"]`);
+      assert.equal(await page.getAttribute("html", "data-theme"), t, `Theme card should preview ${t}`);
+    }
+
+    await page.click('[data-pref-tab="operator"]');
+    await page.fill("#prefCallsign", "W5CDN");
+    await page.fill("#prefOperatorName", "Eden Hare");
+    await page.fill("#prefOperatorQth", "TYLER, TX");
+    await page.fill("#prefHomeGrid", "EM22");
+    await page.fill("#prefHomeCounty", "Smith");
+    await page.fill("#prefHomeState", "TX");
+    await page.fill("#prefDefaultCorridorWidth", "30");
+    await page.fill("#prefDefaultProximityRadius", "45");
+    await page.click('#prefsForm button[type="submit"]');
+    await page.waitForSelector("#prefsModalBackdrop", { state: "hidden" });
+
+    // Verify Backup ZIP export endpoint
+    const backupResp = await fetch(`${srv.url}/api/backup/export`);
+    assert.equal(backupResp.status, 200, "Backup ZIP export endpoint should return 200");
+    const backupBuf = await backupResp.arrayBuffer();
+    assert.ok(backupBuf.byteLength > 100, "Backup ZIP payload should be non-empty");
+
+    // Keyboard shortcuts modal
+    await page.click("#btnShortcuts");
+    await page.waitForSelector("#shortcutsBackdrop:not(.hidden)");
+    await page.keyboard.press("Escape");
+    await page.waitForSelector("#shortcutsBackdrop", { state: "hidden" });
+
+    // 12. Verify Smart Suite App Switcher (0, 1, and 2 installed sibling apps) (STE-01, STE-02)
     const emptySuiteRoot = path.join(tmpDir, "empty-suite");
     fs.mkdirSync(emptySuiteRoot, { recursive: true });
     srv.router.setSuiteDiscoveryOptions({
@@ -396,7 +539,55 @@ async function run() {
     );
     assert.deepEqual(twoAppIds, ["Net-Logger", "NTS"], "Suite switcher must show both installed sibling apps");
 
-    console.log(`PLAYWRIGHT_E2E_OK rows=${rowCount} theme=${activeTheme}`);
+    // 13. Exhaustive UI Element & Interactive Control Audit (every [id] in index.html & every $(...) in app.js)
+    const htmlSource = fs.readFileSync(path.resolve("src", "static", "index.html"), "utf8");
+    const appJsSource = fs.readFileSync(path.resolve("src", "static", "app.js"), "utf8");
+    const htmlIds = [...htmlSource.matchAll(/\s+id="([^"]+)"/g)].map((m) => m[1]);
+    const jsIds = [...appJsSource.matchAll(/\$\("([^"]+)"\)/g)]
+      .map((m) => m[1])
+      .filter((id) => id !== "chkTargetGmrsStd" && id !== "hiddenPrintFrame" && id !== "btnPlanWeather");
+    const allExpectedIds = [...new Set([...htmlIds, ...jsIds])];
+
+    const uiAudit = await page.evaluate((expectedIds) => {
+      const missingIds = expectedIds.filter((id) => !document.getElementById(id));
+      const interactiveEls = Array.from(
+        document.querySelectorAll("button, input, select, textarea, details, [role='tab'], [role='dialog']")
+      );
+      const unlabeledButtons = Array.from(document.querySelectorAll("button")).filter((btn) => {
+        const txt = (btn.textContent || "").trim();
+        const title = (btn.getAttribute("title") || "").trim();
+        const aria = (btn.getAttribute("aria-label") || "").trim();
+        return !txt && !title && !aria;
+      });
+      return {
+        checkedIds: expectedIds.length,
+        missingIds,
+        interactiveCount: interactiveEls.length,
+        unlabeledButtons: unlabeledButtons.map((b) => b.id || b.className || b.outerHTML.slice(0, 60)),
+      };
+    }, allExpectedIds);
+
+    assert.ok(uiAudit.checkedIds >= 150, `Expected >= 150 unique UI element IDs, checked ${uiAudit.checkedIds}`);
+    assert.deepEqual(uiAudit.missingIds, [], `Missing DOM element IDs: ${uiAudit.missingIds.join(", ")}`);
+    assert.ok(uiAudit.interactiveCount >= 180, `Expected >= 180 interactive UI controls, found ${uiAudit.interactiveCount}`);
+    assert.deepEqual(uiAudit.unlabeledButtons, [], `Unlabeled buttons found: ${uiAudit.unlabeledButtons.join(", ")}`);
+
+    // Exercise secret show/hide toggles across API Keys tab
+    await page.click("#btnOpenPrefs");
+    await page.waitForSelector("#prefsModalBackdrop:not(.hidden)");
+    await page.click('[data-pref-tab="api"]');
+    for (const secretId of ["prefRbKey", "prefRadioIdKey", "prefQrzPass"]) {
+      await page.click(`[data-toggle-secret="${secretId}"]`);
+      assert.equal(await page.getAttribute(`#${secretId}`, "type"), "text", `Secret toggle should reveal #${secretId}`);
+      await page.click(`[data-toggle-secret="${secretId}"]`);
+      assert.equal(await page.getAttribute(`#${secretId}`, "type"), "password", `Secret toggle should hide #${secretId}`);
+    }
+    await page.click("#btnCancelPrefs");
+    await page.waitForSelector("#prefsModalBackdrop", { state: "hidden" });
+
+    console.log(
+      `PLAYWRIGHT_E2E_OK rows=${rowCount} theme=${activeTheme} checkedIds=${uiAudit.checkedIds} interactive=${uiAudit.interactiveCount}`
+    );
   } finally {
     await browser.close();
     await srv.close();

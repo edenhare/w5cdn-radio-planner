@@ -1,4 +1,23 @@
 /**
+ * @file src/electron/main/providers/repeaterbook.ts — Module src/electron/main/providers/repeaterbook.ts for the W5CDN Amateur Radio Desktop Suite.
+ * @project W5CDN RadioPlanner (w5cdn-radio-planner)
+ * @author Eden Blackfoot-Hare (Eden Hare), W5CDN
+ * @copyright Copyright (C) 2026 Eden Blackfoot-Hare (Eden Hare), W5CDN. All rights reserved.
+ * @license GPL-3.0-only
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+/**
  * RepeaterBook Local Cache + Live REST Provider + Offline Amateur/GMRS Fallback.
  */
 
@@ -7,6 +26,9 @@ import path from "node:path";
 import { RadioChannel, createRadioChannel } from "../../shared/types";
 import { getCacheDir, resolveResourcesDir } from "../paths";
 
+/**
+ * Data contract and TypeScript shape for state geo data.
+ */
 interface StateGeoData {
   US_STATE_ABBR: Record<string, string>;
   FIPS_STATE_ABBR: Record<string, string>;
@@ -14,6 +36,9 @@ interface StateGeoData {
   US_STATE_REGIONS: Record<string, [number, number, number, number]>;
 }
 
+/**
+ * Data contract and TypeScript shape for raw repeater record.
+ */
 interface RawRepeaterRecord {
   [key: string]: unknown;
 }
@@ -23,6 +48,9 @@ let offlineRepeatersCache: RawRepeaterRecord[] | null = null;
 let gmrsRepeatersCache: RawRepeaterRecord[] | null = null;
 let wxStationsCache: RawRepeaterRecord[] | null = null;
 
+/**
+ * Loads state geo.
+ */
 function loadStateGeo(): StateGeoData {
   if (stateGeoCache) return stateGeoCache;
   const filePath = path.join(resolveResourcesDir(), "state_geo.json");
@@ -30,6 +58,9 @@ function loadStateGeo(): StateGeoData {
   return stateGeoCache;
 }
 
+/**
+ * Gets offline repeaters.
+ */
 export function getOfflineRepeaters(): RawRepeaterRecord[] {
   if (offlineRepeatersCache) return offlineRepeatersCache;
   try {
@@ -41,6 +72,9 @@ export function getOfflineRepeaters(): RawRepeaterRecord[] {
   return offlineRepeatersCache;
 }
 
+/**
+ * Gets GMRS repeaters.
+ */
 export function getGmrsRepeaters(): RawRepeaterRecord[] {
   if (gmrsRepeatersCache) return gmrsRepeatersCache;
   try {
@@ -52,6 +86,9 @@ export function getGmrsRepeaters(): RawRepeaterRecord[] {
   return gmrsRepeatersCache;
 }
 
+/**
+ * Gets offline WX stations.
+ */
 export function getOfflineWxStations(): RadioChannel[] {
   if (!wxStationsCache) {
     try {
@@ -99,6 +136,10 @@ export function getOfflineWxStations(): RadioChannel[] {
   });
 }
 
+/**
+ * Resolves state code.
+ * @param stateInput — state input input parameter.
+ */
 export function resolveStateCode(stateInput: string): string | null {
   const geo = loadStateGeo();
   const s = (stateInput || "").trim().toUpperCase();
@@ -112,6 +153,10 @@ export function resolveStateCode(stateInput: string): string | null {
   return null;
 }
 
+/**
+ * Handles extract state from text.
+ * @param text — text input parameter.
+ */
 export function extractStateFromText(text: string): string | null {
   if (!text) return null;
   const geo = loadStateGeo();
@@ -132,6 +177,12 @@ export function extractStateFromText(text: string): string | null {
   return null;
 }
 
+/**
+ * Handles identify states for point and radius.
+ * @param lat — lat input parameter.
+ * @param lon — lon input parameter.
+ * @param radiusMiles — radius miles input parameter.
+ */
 export function identifyStatesForPointAndRadius(lat: number, lon: number, radiusMiles: number): string[] {
   const geo = loadStateGeo();
   const degLat = radiusMiles / 69.0;
@@ -197,6 +248,12 @@ export function identifyStatesForProximity(
   return Array.from(found).sort();
 }
 
+/**
+ * Handles normalize repeater record.
+ * @param raw — raw input parameter.
+ * @param index — index input parameter.
+ * @param allowedUseSet — allowed use set input parameter.
+ */
 function normalizeRepeaterRecord(raw: RawRepeaterRecord, index: number, allowedUseSet: Set<string>): RadioChannel | null {
   const useVal = String(raw.Use ?? raw.use ?? "OPEN").trim().toUpperCase();
   if (allowedUseSet.size > 0 && !allowedUseSet.has(useVal)) {
@@ -289,6 +346,9 @@ function normalizeRepeaterRecord(raw: RawRepeaterRecord, index: number, allowedU
   });
 }
 
+/**
+ * Data contract and TypeScript shape for cached state file info.
+ */
 export interface CachedStateFileInfo {
   state: string;
   filename: string;
@@ -297,6 +357,9 @@ export interface CachedStateFileInfo {
   count: number;
 }
 
+/**
+ * Encapsulates repeater book provider state, persistence, and domain operations.
+ */
 export class RepeaterBookProvider {
   private cacheDir: string;
   apiKey: string | null;
@@ -317,6 +380,9 @@ export class RepeaterBookProvider {
     this.offlineOnly = opts?.offlineOnly ?? false;
   }
 
+  /**
+   * Handles has API key.
+   */
   hasApiKey(): boolean {
     return Boolean(this.apiKey && this.apiKey.trim().length > 0);
   }
@@ -390,6 +456,9 @@ export class RepeaterBookProvider {
     }
   }
 
+  /**
+   * Lists cached state files.
+   */
   listCachedStateFiles(): CachedStateFileInfo[] {
     if (!fs.existsSync(this.cacheDir)) return [];
     const results: CachedStateFileInfo[] = [];
@@ -423,6 +492,10 @@ export class RepeaterBookProvider {
     return results.sort((a, b) => a.state.localeCompare(b.state));
   }
 
+  /**
+   * Finds fresh cache file.
+   * @param stateAbbr — state abbr input parameter.
+   */
   private findFreshCacheFile(stateAbbr: string): string | null {
     if (!fs.existsSync(this.cacheDir)) return null;
     const prefix = `rb_${stateAbbr.toUpperCase()}_`;
@@ -446,6 +519,10 @@ export class RepeaterBookProvider {
     return null;
   }
 
+  /**
+   * Handles download state repeaters asynchronously.
+   * @param stateAbbr — state abbr input parameter.
+   */
   private async downloadStateRepeaters(stateAbbr: string): Promise<RawRepeaterRecord[] | null> {
     if (this.offlineOnly) return null;
     const geo = loadStateGeo();

@@ -1,4 +1,23 @@
 /**
+ * @file src/electron/main/managers.ts — Module src/electron/main/managers.ts for the W5CDN Amateur Radio Desktop Suite.
+ * @project W5CDN RadioPlanner (w5cdn-radio-planner)
+ * @author Eden Blackfoot-Hare (Eden Hare), W5CDN
+ * @copyright Copyright (C) 2026 Eden Blackfoot-Hare (Eden Hare), W5CDN. All rights reserved.
+ * @license GPL-3.0-only
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+/**
  * Configuration Managers: RadioManager, TemplateManager, PreferencesManager, and RecipeManager.
  * All user-editable files are clean YAML stored under %APPDATA%\W5CDN\RadioPlanner (or RADIOPLANNER_HOME),
  * supporting hand-edit export (.yaml) and strict validated YAML import.
@@ -43,6 +62,9 @@ import {
   resolveResourcesDir,
 } from "./paths";
 
+/**
+ * Encapsulates radio manager state, persistence, and domain operations.
+ */
 export class RadioManager {
   readonly builtinDir: string;
   readonly userDir: string;
@@ -60,6 +82,9 @@ export class RadioManager {
     return path.join(this.userDir, ".deleted.json");
   }
 
+  /**
+   * Loads deleted ids.
+   */
   private loadDeletedIds(): void {
     this.deletedIds.clear();
     if (!fs.existsSync(this.deletedRegistryFile)) return;
@@ -77,12 +102,18 @@ export class RadioManager {
     }
   }
 
+  /**
+   * Saves deleted ids.
+   */
   private saveDeletedIds(): void {
     fs.mkdirSync(this.userDir, { recursive: true });
     const sorted = Array.from(this.deletedIds).sort();
     fs.writeFileSync(this.deletedRegistryFile, `${JSON.stringify(sorted, null, 2)}\n`, "utf-8");
   }
 
+  /**
+   * Handles reload.
+   */
   reload(): void {
     this.radios.clear();
     this.userIds.clear();
@@ -91,6 +122,11 @@ export class RadioManager {
     this.loadDirectory(this.userDir, true);
   }
 
+  /**
+   * Loads directory.
+   * @param dir — dir input parameter.
+   * @param isUser — is user input parameter.
+   */
   private loadDirectory(dir: string, isUser: boolean): void {
     if (!fs.existsSync(dir)) return;
     const files = fs
@@ -113,20 +149,35 @@ export class RadioManager {
     }
   }
 
+  /**
+   * Lists radios.
+   */
   listRadios(): TargetRadioSpec[] {
     return Array.from(this.radios.values()).sort((a, b) =>
       `${a.brand} ${a.model}`.localeCompare(`${b.brand} ${b.model}`),
     );
   }
 
+  /**
+   * Handles has radio.
+   * @param id — ID input parameter.
+   */
   hasRadio(id: string): boolean {
     return this.radios.has(id);
   }
 
+  /**
+   * Handles is user radio.
+   * @param id — ID input parameter.
+   */
   isUserRadio(id: string): boolean {
     return this.userIds.has(id);
   }
 
+  /**
+   * Gets radio.
+   * @param id — ID input parameter.
+   */
   getRadio(id: string): TargetRadioSpec {
     const spec = this.radios.get(id);
     if (!spec) {
@@ -148,6 +199,11 @@ export class RadioManager {
     };
   }
 
+  /**
+   * Imports radio YAML.
+   * @param yamlText — YAML text input parameter.
+   * @param sourceLabel — source label input parameter.
+   */
   importRadioYaml(yamlText: string, sourceLabel = "imported_radio.yaml"): TargetRadioSpec {
     const raw = parseYamlText(yamlText, sourceLabel);
     const spec = validateRadioSpec(raw, sourceLabel);
@@ -155,6 +211,10 @@ export class RadioManager {
     return spec;
   }
 
+  /**
+   * Saves user radio.
+   * @param spec — spec input parameter.
+   */
   saveUserRadio(spec: TargetRadioSpec): string {
     fs.mkdirSync(this.userDir, { recursive: true });
     const filename = `${sanitizeSlug(spec.id, "custom_radio")}.yaml`;
@@ -173,6 +233,10 @@ export class RadioManager {
     return dest;
   }
 
+  /**
+   * Deletes radio.
+   * @param id — ID input parameter.
+   */
   deleteRadio(id: string): boolean {
     if (!this.radios.has(id)) return false;
     const filename = `${sanitizeSlug(id, "custom_radio")}.yaml`;
@@ -186,11 +250,18 @@ export class RadioManager {
     return true;
   }
 
+  /**
+   * Deletes user radio.
+   * @param id — ID input parameter.
+   */
   deleteUserRadio(id: string): boolean {
     return this.deleteRadio(id);
   }
 }
 
+/**
+ * Encapsulates template manager state, persistence, and domain operations.
+ */
 export class TemplateManager {
   readonly appDir: string;
   readonly userDir: string;
@@ -203,6 +274,9 @@ export class TemplateManager {
     this.reload();
   }
 
+  /**
+   * Handles reload.
+   */
   reload(): void {
     this.templates.clear();
     this.userIds.clear();
@@ -210,6 +284,11 @@ export class TemplateManager {
     this.loadDirectory(this.userDir, true);
   }
 
+  /**
+   * Loads directory.
+   * @param dir — dir input parameter.
+   * @param isUser — is user input parameter.
+   */
   private loadDirectory(dir: string, isUser: boolean): void {
     if (!fs.existsSync(dir)) return;
     const files = fs
@@ -229,18 +308,33 @@ export class TemplateManager {
     }
   }
 
+  /**
+   * Lists templates.
+   */
   listTemplates(): PresetTemplateFile[] {
     return Array.from(this.templates.values()).sort((a, b) => a.name.localeCompare(b.name));
   }
 
+  /**
+   * Handles has template.
+   * @param id — ID input parameter.
+   */
   hasTemplate(id: string): boolean {
     return this.templates.has(id);
   }
 
+  /**
+   * Handles is user template.
+   * @param id — ID input parameter.
+   */
   isUserTemplate(id: string): boolean {
     return this.userIds.has(id);
   }
 
+  /**
+   * Gets template.
+   * @param id — ID input parameter.
+   */
   getTemplate(id: string): PresetTemplateFile {
     const tpl = this.templates.get(id);
     if (!tpl) {
@@ -249,6 +343,10 @@ export class TemplateManager {
     return tpl;
   }
 
+  /**
+   * Gets template channels.
+   * @param id — ID input parameter.
+   */
   getTemplateChannels(id: string): RadioChannel[] {
     const tpl = this.templates.get(id);
     if (!tpl) return [];
@@ -275,6 +373,10 @@ export class TemplateManager {
     };
   }
 
+  /**
+   * Saves template.
+   * @param tpl — tpl input parameter.
+   */
   saveTemplate(tpl: PresetTemplateFile): string {
     fs.mkdirSync(this.userDir, { recursive: true });
     const filename = `${sanitizeSlug(tpl.id, "custom_template")}.yaml`;
@@ -297,6 +399,10 @@ export class TemplateManager {
     return dest;
   }
 
+  /**
+   * Deletes template.
+   * @param id — ID input parameter.
+   */
   deleteTemplate(id: string): boolean {
     if (!this.userIds.has(id)) return false;
     const filename = `${sanitizeSlug(id, "custom_template")}.yaml`;
@@ -309,6 +415,9 @@ export class TemplateManager {
   }
 }
 
+/**
+ * Encapsulates preferences manager state, persistence, and domain operations.
+ */
 export class PreferencesManager {
   readonly baseDir: string;
   readonly prefsFile: string;
@@ -324,6 +433,9 @@ export class PreferencesManager {
     this.tokens = this.loadTokens();
   }
 
+  /**
+   * Loads preferences.
+   */
   loadPreferences(): UserPreferences {
     let prefs = defaultUserPreferences();
     if (fs.existsSync(this.prefsFile)) {
@@ -366,6 +478,10 @@ export class PreferencesManager {
     return prefs;
   }
 
+  /**
+   * Saves preferences.
+   * @param next — next input parameter.
+   */
   savePreferences(next: UserPreferences): void {
     fs.mkdirSync(path.dirname(this.prefsFile), { recursive: true });
     const normalized = normalizeUserPreferences(next as unknown as Record<string, unknown>);
@@ -392,6 +508,9 @@ export class PreferencesManager {
     }
   }
 
+  /**
+   * Loads tokens.
+   */
   loadTokens(): ApiTokens {
     let tokens = defaultApiTokens();
     if (fs.existsSync(this.tokensFile)) {
@@ -415,6 +534,10 @@ export class PreferencesManager {
     return tokens;
   }
 
+  /**
+   * Saves tokens.
+   * @param next — next input parameter.
+   */
   saveTokens(next: ApiTokens): void {
     fs.mkdirSync(path.dirname(this.tokensFile), { recursive: true });
     const normalized = normalizeApiTokens(next as unknown as Record<string, unknown>);
@@ -431,6 +554,9 @@ export class PreferencesManager {
   }
 }
 
+/**
+ * Encapsulates recipe manager state, persistence, and domain operations.
+ */
 export class RecipeManager {
   readonly recipesDir: string;
 
@@ -504,6 +630,10 @@ export class RecipeManager {
     return { filename: saved.filename, recipe };
   }
 
+  /**
+   * Deletes recipe.
+   * @param filename — filename input parameter.
+   */
   deleteRecipe(filename: string): boolean {
     const target = safeChildPath(this.recipesDir, filename);
     if (!fs.existsSync(target)) return false;

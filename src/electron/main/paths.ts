@@ -1,4 +1,23 @@
 /**
+ * @file src/electron/main/paths.ts — Module src/electron/main/paths.ts for the W5CDN Amateur Radio Desktop Suite.
+ * @project W5CDN RadioPlanner (w5cdn-radio-planner)
+ * @author Eden Blackfoot-Hare (Eden Hare), W5CDN
+ * @copyright Copyright (C) 2026 Eden Blackfoot-Hare (Eden Hare), W5CDN. All rights reserved.
+ * @license GPL-3.0-only
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+/**
  * Unified W5CDN Desktop Suite & RadioPlanner Path Resolver.
  *
  * Mirrors the W5CDN Suite layout shared across Net-Logger, NTS, and RadioPlanner:
@@ -14,6 +33,9 @@ import os from "node:os";
 import path from "node:path";
 import { parseConfigText } from "w5cdn-suite-core";
 
+/**
+ * Gets w5cdn suite root.
+ */
 export function getW5cdnSuiteRoot(): string {
   const override = process.env.W5CDN_SUITE_DIR?.trim();
   if (override) {
@@ -27,14 +49,23 @@ export function getW5cdnSuiteRoot(): string {
   return path.join(xdgConfig, "W5CDN");
 }
 
+/**
+ * Gets shared suite dir.
+ */
 export function getSharedSuiteDir(): string {
   return path.join(getW5cdnSuiteRoot(), "shared");
 }
 
+/**
+ * Gets shared config file.
+ */
 export function getSharedConfigFile(): string {
   return path.join(getSharedSuiteDir(), "config.txt");
 }
 
+/**
+ * Gets config dir.
+ */
 export function getConfigDir(): string {
   const override = process.env.RADIOPLANNER_HOME?.trim();
   if (override) {
@@ -52,38 +83,73 @@ export function getConfigDir(): string {
   return unified;
 }
 
+/**
+ * Gets preferences file.
+ * @param baseDir — base dir input parameter.
+ */
 export function getPreferencesFile(baseDir = getConfigDir()): string {
   return path.join(baseDir, "preferences.yaml");
 }
 
+/**
+ * Gets tokens file.
+ * @param baseDir — base dir input parameter.
+ */
 export function getTokensFile(baseDir = getConfigDir()): string {
   return path.join(baseDir, "tokens");
 }
 
+/**
+ * Gets user radios dir.
+ * @param baseDir — base dir input parameter.
+ */
 export function getUserRadiosDir(baseDir = getConfigDir()): string {
   return path.join(baseDir, "radios");
 }
 
+/**
+ * Gets user templates dir.
+ * @param baseDir — base dir input parameter.
+ */
 export function getUserTemplatesDir(baseDir = getConfigDir()): string {
   return path.join(baseDir, "templates");
 }
 
+/**
+ * Gets user recipes dir.
+ * @param baseDir — base dir input parameter.
+ */
 export function getUserRecipesDir(baseDir = getConfigDir()): string {
   return path.join(baseDir, "recipes");
 }
 
+/**
+ * Gets cache dir.
+ * @param baseDir — base dir input parameter.
+ */
 export function getCacheDir(baseDir = getConfigDir()): string {
   return path.join(baseDir, "cache");
 }
 
+/**
+ * Gets session file.
+ * @param baseDir — base dir input parameter.
+ */
 export function getSessionFile(baseDir = getConfigDir()): string {
   return path.join(baseDir, "session.json");
 }
 
+/**
+ * Gets exports dir.
+ */
 export function getExportsDir(): string {
   return path.join(process.cwd(), "exports");
 }
 
+/**
+ * Ensures config directories.
+ * @param baseDir — base dir input parameter.
+ */
 export function ensureConfigDirectories(baseDir = getConfigDir()): string {
   const dirs = [
     baseDir,

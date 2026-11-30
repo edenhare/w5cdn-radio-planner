@@ -1,4 +1,23 @@
 /**
+ * @file src/electron/main/workspace.ts — Module src/electron/main/workspace.ts for the W5CDN Amateur Radio Desktop Suite.
+ * @project W5CDN RadioPlanner (w5cdn-radio-planner)
+ * @author Eden Blackfoot-Hare (Eden Hare), W5CDN
+ * @copyright Copyright (C) 2026 Eden Blackfoot-Hare (Eden Hare), W5CDN. All rights reserved.
+ * @license GPL-3.0-only
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+/**
  * Active Workspace State Manager for W5CDN RadioPlanner.
  * Holds active plan session, bounded 20-step undo stack, session.json persistence, and all managers/providers.
  */
@@ -24,11 +43,17 @@ import { RepeaterBookProvider } from "./providers/repeaterbook";
 
 export const MAX_UNDO_HISTORY = 20;
 
+/**
+ * Data contract and TypeScript shape for codeplug state.
+ */
 export interface CodeplugState {
   name: string;
   channels: RadioChannel[];
 }
 
+/**
+ * Data contract and TypeScript shape for undo snapshot.
+ */
 export interface UndoSnapshot {
   channels: RadioChannel[];
   raw_channels: RadioChannel[];
@@ -37,10 +62,17 @@ export interface UndoSnapshot {
   label: string;
 }
 
+/**
+ * Handles channel delete key.
+ * @param ch — ch input parameter.
+ */
 export function channelDeleteKey(ch: Pick<RadioChannel, "rxFreq" | "callsign" | "city">): string {
   return `${ch.rxFreq.toFixed(4)}|${ch.callsign ?? ""}|${ch.city ?? ""}`;
 }
 
+/**
+ * Encapsulates active plan session state state, persistence, and domain operations.
+ */
 export class ActivePlanSessionState {
   recipe: RadioPlannerRecipe | null = null;
   codeplug: CodeplugState | null = null;
@@ -53,6 +85,10 @@ export class ActivePlanSessionState {
   notices: Array<{ level: string; message: string }> = [];
   undo_stack: UndoSnapshot[] = [];
 
+  /**
+   * Pushs undo.
+   * @param label — label input parameter.
+   */
   pushUndo(label = "Channel change"): void {
     if (!this.codeplug) return;
     this.undo_stack.push({
@@ -67,10 +103,16 @@ export class ActivePlanSessionState {
     }
   }
 
+  /**
+   * Handles pop undo.
+   */
   popUndo(): UndoSnapshot | null {
     return this.undo_stack.pop() ?? null;
   }
 
+  /**
+   * Handles to persisted dict.
+   */
   toPersistedDict(): Record<string, unknown> {
     if (!this.recipe || !this.codeplug || !this.radio_spec) {
       return { active: false };
@@ -92,6 +134,10 @@ export class ActivePlanSessionState {
     };
   }
 
+  /**
+   * Handles from persisted dict.
+   * @param data — data input parameter.
+   */
   static fromPersistedDict(data: unknown): ActivePlanSessionState {
     const sess = new ActivePlanSessionState();
     if (!data || typeof data !== "object" || !(data as Record<string, unknown>).active) {
@@ -137,12 +183,18 @@ export class ActivePlanSessionState {
   }
 }
 
+/**
+ * Data contract and TypeScript shape for workspace options.
+ */
 export interface WorkspaceOptions {
   baseDir?: string;
   loadPersistedSession?: boolean;
   offlineOnly?: boolean;
 }
 
+/**
+ * Encapsulates web workspace state, persistence, and domain operations.
+ */
 export class WebWorkspace {
   readonly baseDir: string;
   readonly offlineOnly: boolean;
@@ -189,10 +241,16 @@ export class WebWorkspace {
     }
   }
 
+  /**
+   * Handles session file path.
+   */
   sessionFilePath(): string {
     return getSessionFile(this.baseDir);
   }
 
+  /**
+   * Saves session.
+   */
   saveSession(): boolean {
     const filePath = this.sessionFilePath();
     try {
@@ -204,6 +262,9 @@ export class WebWorkspace {
     }
   }
 
+  /**
+   * Loads session.
+   */
   loadSession(): boolean {
     const filePath = this.sessionFilePath();
     if (!fs.existsSync(filePath)) return false;
@@ -378,6 +439,9 @@ export class WebWorkspace {
     return true;
   }
 
+  /**
+   * Handles reload all.
+   */
   reloadAll(): void {
     ensureConfigDirectories(this.baseDir);
     this.prefsMgr = new PreferencesManager(this.baseDir);

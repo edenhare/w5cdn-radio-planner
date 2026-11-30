@@ -1,4 +1,23 @@
 /**
+ * @file src/electron/shared/yamlDiagnostics.ts — Module src/electron/shared/yamlDiagnostics.ts for the W5CDN Amateur Radio Desktop Suite.
+ * @project W5CDN RadioPlanner (w5cdn-radio-planner)
+ * @author Eden Blackfoot-Hare (Eden Hare), W5CDN
+ * @copyright Copyright (C) 2026 Eden Blackfoot-Hare (Eden Hare), W5CDN. All rights reserved.
+ * @license GPL-3.0-only
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+/**
  * Strict YAML loader, clean YAML serializer, and human-friendly schema validators
  * for hand-edited Radio Profiles, Channel Templates, Recipes, Preferences, and Tokens.
  */
@@ -25,6 +44,9 @@ import {
 
 const VALID_CIR_FIELD_KEYS = new Set<string>(CIR_EXPORT_FIELDS.map((f) => f.key));
 
+/**
+ * Encapsulates YAML diagnostic error state, persistence, and domain operations.
+ */
 export class YamlDiagnosticError extends Error {
   filePath?: string;
   line?: number;
@@ -52,6 +74,9 @@ export class YamlDiagnosticError extends Error {
     this.issues = opts.issues ?? [];
   }
 
+  /**
+   * Formats report.
+   */
   formatReport(): string {
     const lines: string[] = [];
     if (this.filePath) lines.push(`File: ${this.filePath}`);
@@ -75,6 +100,9 @@ export class YamlDiagnosticError extends Error {
     return lines.join("\n");
   }
 
+  /**
+   * Handles to payload.
+   */
   toPayload(): Record<string, unknown> {
     return {
       error: this.message,
@@ -89,6 +117,12 @@ export class YamlDiagnosticError extends Error {
   }
 }
 
+/**
+ * Builds line snippet.
+ * @param text — text input parameter.
+ * @param lineNumber — line number input parameter.
+ * @param radius — radius input parameter.
+ */
 export function buildLineSnippet(text: string, lineNumber: number, radius = 2): string {
   const rows = text.replace(/\r\n/g, "\n").split("\n");
   const start = Math.max(0, lineNumber - 1 - radius);
@@ -101,6 +135,11 @@ export function buildLineSnippet(text: string, lineNumber: number, radius = 2): 
   return out.join("\n");
 }
 
+/**
+ * Parses YAML text.
+ * @param text — text input parameter.
+ * @param filePath — file path input parameter.
+ */
 export function parseYamlText(text: string, filePath?: string): Record<string, unknown> {
   if (!text || !text.trim()) {
     throw new YamlDiagnosticError({
@@ -142,6 +181,10 @@ export function parseYamlText(text: string, filePath?: string): Record<string, u
   return parsed as Record<string, unknown>;
 }
 
+/**
+ * Loads YAML file.
+ * @param filePath — file path input parameter.
+ */
 export function loadYamlFile(filePath: string): Record<string, unknown> {
   if (!fs.existsSync(filePath)) {
     throw new YamlDiagnosticError({
@@ -153,6 +196,11 @@ export function loadYamlFile(filePath: string): Record<string, unknown> {
   return parseYamlText(text, filePath);
 }
 
+/**
+ * Handles dump YAML text.
+ * @param data — data input parameter.
+ * @param headerComment — header comment input parameter.
+ */
 export function dumpYamlText(data: unknown, headerComment?: string): string {
   const body = YAML.stringify(data, {
     indent: 2,
@@ -169,11 +217,20 @@ export function dumpYamlText(data: unknown, headerComment?: string): string {
   return body;
 }
 
+/**
+ * Handles as string.
+ * @param v — v input parameter.
+ * @param fallback — fallback input parameter.
+ */
 function asString(v: unknown, fallback = ""): string {
   if (v === null || v === undefined) return fallback;
   return String(v).trim();
 }
 
+/**
+ * Handles as number.
+ * @param v — v input parameter.
+ */
 function asNumber(v: unknown): number | null {
   if (typeof v === "number" && Number.isFinite(v)) return v;
   if (typeof v === "string" && v.trim() !== "") {
@@ -183,6 +240,10 @@ function asNumber(v: unknown): number | null {
   return null;
 }
 
+/**
+ * Handles as string array.
+ * @param v — v input parameter.
+ */
 function asStringArray(v: unknown): string[] {
   if (Array.isArray(v)) {
     return v.map((item) => String(item).trim()).filter(Boolean);
@@ -353,6 +414,10 @@ export function validateRadioSpec(raw: Record<string, unknown>, sourceLabel?: st
   return validated;
 }
 
+/**
+ * Parses legacy raw CSV.
+ * @param rawCsv — raw CSV input parameter.
+ */
 function parseLegacyRawCsv(rawCsv: string): TemplateChannelItem[] {
   const lines = rawCsv.trim().split(/\r?\n/).filter((l) => l.trim());
   if (lines.length < 2) return [];
@@ -600,6 +665,9 @@ export function validateRecipe(raw: Record<string, unknown>, sourceLabel?: strin
   };
 }
 
+/**
+ * Handles default user preferences.
+ */
 export function defaultUserPreferences(): UserPreferences {
   return {
     callsign: "N0CALL",
@@ -631,6 +699,10 @@ export function defaultUserPreferences(): UserPreferences {
   };
 }
 
+/**
+ * Handles normalize user preferences.
+ * @param raw — raw input parameter.
+ */
 export function normalizeUserPreferences(raw: Record<string, unknown>): UserPreferences {
   const base = defaultUserPreferences();
 
@@ -783,6 +855,9 @@ export function normalizeUserPreferences(raw: Record<string, unknown>): UserPref
   };
 }
 
+/**
+ * Handles default API tokens.
+ */
 export function defaultApiTokens(): ApiTokens {
   return {
     repeaterBookApiKey: null,
@@ -793,6 +868,10 @@ export function defaultApiTokens(): ApiTokens {
   };
 }
 
+/**
+ * Handles normalize API tokens.
+ * @param raw — raw input parameter.
+ */
 export function normalizeApiTokens(raw: Record<string, unknown>): ApiTokens {
   const norm = (v: unknown): string | null => {
     const s = asString(v);

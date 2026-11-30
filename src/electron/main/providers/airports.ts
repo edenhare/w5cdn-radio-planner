@@ -1,4 +1,23 @@
 /**
+ * @file src/electron/main/providers/airports.ts — Module src/electron/main/providers/airports.ts for the W5CDN Amateur Radio Desktop Suite.
+ * @project W5CDN RadioPlanner (w5cdn-radio-planner)
+ * @author Eden Blackfoot-Hare (Eden Hare), W5CDN
+ * @copyright Copyright (C) 2026 Eden Blackfoot-Hare (Eden Hare), W5CDN. All rights reserved.
+ * @license GPL-3.0-only
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+/**
  * Aviation Airfields & Frequencies Provider (offline bundled dataset).
  */
 
@@ -8,10 +27,19 @@ import { AirfieldRecord, AviationFrequency, RadioChannel, createRadioChannel } f
 import { resolveResourcesDir } from "../paths";
 import { haversineMiles } from "./geocoding";
 
+/**
+ * Handles escape reg exp.
+ * @param s — s input parameter.
+ */
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+/**
+ * Formats aviation comment.
+ * @param af — af input parameter.
+ * @param freq — freq input parameter.
+ */
 export function formatAviationComment(af: Pick<AirfieldRecord, "ident" | "name" | "municipality">, freq: Pick<AviationFrequency, "type" | "description">): string {
   const ident = (af.ident || "").trim();
   const airportName = (af.name || "").trim();
@@ -55,6 +83,9 @@ export function formatAviationComment(af: Pick<AirfieldRecord, "ident" | "name" 
 
 let offlineAirfieldsCache: AirfieldRecord[] | null = null;
 
+/**
+ * Gets offline airfields.
+ */
 export function getOfflineAirfields(): AirfieldRecord[] {
   if (offlineAirfieldsCache) return offlineAirfieldsCache;
   try {
@@ -66,6 +97,9 @@ export function getOfflineAirfields(): AirfieldRecord[] {
   return offlineAirfieldsCache;
 }
 
+/**
+ * Encapsulates airports provider state, persistence, and domain operations.
+ */
 export class AirportsProvider {
   private airfields: AirfieldRecord[];
 
@@ -85,6 +119,10 @@ export class AirportsProvider {
     return matches;
   }
 
+  /**
+   * Handles convert to channels.
+   * @param airfields — airfields input parameter.
+   */
   convertToChannels(airfields: AirfieldRecord[]): RadioChannel[] {
     const channels: RadioChannel[] = [];
     let num = 1;

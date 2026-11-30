@@ -1,4 +1,23 @@
 /**
+ * @file src/electron/main/main.ts — Electron main-process entry point, custom app:// protocol handler, single-instance lock, and window lifecycle.
+ * @project W5CDN RadioPlanner (w5cdn-radio-planner)
+ * @author Eden Blackfoot-Hare (Eden Hare), W5CDN
+ * @copyright Copyright (C) 2026 Eden Blackfoot-Hare (Eden Hare), W5CDN. All rights reserved.
+ * @license GPL-3.0-only
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+/**
  * Electron Main Process Entrypoint for W5CDN RadioPlanner.
  *
  * - Serves the SPA offline via privileged custom protocol `app://local/`
@@ -52,6 +71,11 @@ let mainWindow: BrowserWindow | null = null;
 let workspace: WebWorkspace | null = null;
 let router: ApiRouter | null = null;
 
+/**
+ * Registers protocol handler.
+ * @param apiRouter — API router input parameter.
+ * @param staticDir — static dir input parameter.
+ */
 function registerProtocolHandler(apiRouter: ApiRouter, staticDir: string): void {
   const resolvedStatic = path.resolve(staticDir);
 
@@ -110,6 +134,10 @@ function registerProtocolHandler(apiRouter: ApiRouter, staticDir: string): void 
   });
 }
 
+/**
+ * Registers IPC handlers.
+ * @param apiRouter — API router input parameter.
+ */
 function registerIpcHandlers(apiRouter: ApiRouter): void {
   ipcMain.handle("desktop:saveTextFile", async (_event, filename: string, content: string) => {
     const safeName = sanitizeFilename(filename || "export.txt", "export.txt");
@@ -152,6 +180,10 @@ function registerIpcHandlers(apiRouter: ApiRouter): void {
   }));
 }
 
+/**
+ * Handles attach context menu.
+ * @param win — win input parameter.
+ */
 function attachContextMenu(win: BrowserWindow): void {
   win.webContents.on("context-menu", (_event, params) => {
     const template: Electron.MenuItemConstructorOptions[] = [];
@@ -186,6 +218,10 @@ function attachContextMenu(win: BrowserWindow): void {
   });
 }
 
+/**
+ * Creates main window.
+ * @param isSmokeTest — is smoke test input parameter.
+ */
 function createMainWindow(isSmokeTest: boolean): BrowserWindow {
   const staticDir = resolveStaticDir();
   const iconCandidate = path.join(staticDir, process.platform === "win32" ? "icon.ico" : "icon.png");
@@ -262,6 +298,10 @@ function createMainWindow(isSmokeTest: boolean): BrowserWindow {
   return win;
 }
 
+/**
+ * Handles run smoke check asynchronously.
+ * @param win — win input parameter.
+ */
 async function runSmokeCheck(win: BrowserWindow): Promise<void> {
   const consoleErrors: string[] = [];
   win.webContents.on("console-message", (event) => {

@@ -1,3 +1,22 @@
+/**
+ * @file src/static/app.js — Cockpit UI renderer controller managing the 5-zone dockable workspace, modals, tables, and live telemetry.
+ * @project W5CDN RadioPlanner (w5cdn-radio-planner)
+ * @author Eden Blackfoot-Hare (Eden Hare), W5CDN
+ * @copyright Copyright (C) 2026 Eden Blackfoot-Hare (Eden Hare), W5CDN. All rights reserved.
+ * @license GPL-3.0-only
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
 (() => {
   "use strict";
 
@@ -81,6 +100,10 @@
     Other: "#94a3b8",
   };
 
+  /**
+   * Gets band color.
+   * @param band — band input parameter.
+   */
   function getBandColor(band) {
     if (BAND_PALETTE[band]) return BAND_PALETTE[band];
     const low = String(band || "").trim().toLowerCase();
@@ -130,6 +153,10 @@
 
   const $ = (id) => document.getElementById(id);
 
+  /**
+   * Sanitizes panel layout.
+   * @param raw — raw input parameter.
+   */
   function sanitizePanelLayout(raw) {
     const src = raw && typeof raw === "object" ? raw : {};
     const out = {};
@@ -230,6 +257,10 @@
     return body;
   }
 
+  /**
+   * Escapes special HTML characters (`&`, `<`, `>`, `"`) for safe DOM interpolation.
+   * @param str — str input parameter.
+   */
   function escHtml(str) {
     return String(str ?? "")
       .replace(/&/g, "&amp;")
@@ -239,6 +270,11 @@
       .replace(/'/g, "&#39;");
   }
 
+  /**
+   * Handles toast.
+   * @param message — message input parameter.
+   * @param type — type input parameter.
+   */
   function toast(message, type = "info") {
     const stack = $("toastStack");
     if (!stack) return;
@@ -253,6 +289,9 @@
     }, 3000);
   }
 
+  /**
+   * Updates clocks.
+   */
   function updateClocks() {
     const now = new Date();
     const pad = (n) => String(n).padStart(2, "0");
@@ -262,6 +301,12 @@
     $("clockLocal").textContent = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
   }
 
+  /**
+   * Handles download text file asynchronously.
+   * @param filename — filename input parameter.
+   * @param content — content input parameter.
+   * @param mime — mime input parameter.
+   */
   async function downloadTextFile(filename, content, mime = "text/plain;charset=utf-8") {
     if (window.desktopApi && typeof window.desktopApi.saveTextFile === "function") {
       try {
@@ -293,6 +338,10 @@
     }
   }
 
+  /**
+   * Syncs panels modal controls.
+   * @param layout — layout input parameter.
+   */
   function syncPanelsModalControls(layout) {
     const clean = sanitizePanelLayout(layout);
     document.querySelectorAll("[data-panel-vis]").forEach((chk) => {
@@ -305,6 +354,10 @@
     });
   }
 
+  /**
+   * Applys panel layout.
+   * @param layout — layout input parameter.
+   */
   function applyPanelLayout(layout) {
     const clean = sanitizePanelLayout(layout);
 
@@ -348,6 +401,11 @@
     if (clean.map.visible) invalidateMapSoon();
   }
 
+  /**
+   * Saves panel layout asynchronously.
+   * @param nextLayout — next layout input parameter.
+   * @param quiet — quiet input parameter.
+   */
   async function savePanelLayout(nextLayout, quiet = true) {
     const clean = sanitizePanelLayout(nextLayout);
     state.prefs.panel_layout = clean;
@@ -375,6 +433,11 @@
     }
   }
 
+  /**
+   * Toggles panel.
+   * @param panelKey — panel key input parameter.
+   * @param forceVisible — force visible input parameter.
+   */
   function togglePanel(panelKey, forceVisible = null) {
     const next = sanitizePanelLayout(state.prefs.panel_layout);
     if (!next[panelKey]) return;
@@ -383,6 +446,12 @@
     savePanelLayout(next, true);
   }
 
+  /**
+   * Handles move panel.
+   * @param panelKey — panel key input parameter.
+   * @param position — position input parameter.
+   * @param ensureVisible — ensure visible input parameter.
+   */
   function movePanel(panelKey, position, ensureVisible = false) {
     if (!VALID_DOCK_POSITIONS.includes(position)) return;
     const next = sanitizePanelLayout(state.prefs.panel_layout);
@@ -395,12 +464,20 @@
     savePanelLayout(next, true);
   }
 
+  /**
+   * Applys layout preset.
+   * @param presetName — preset name input parameter.
+   */
   function applyLayoutPreset(presetName) {
     const preset = LAYOUT_PRESETS[presetName];
     if (!preset) return;
     savePanelLayout(preset, false);
   }
 
+  /**
+   * Applys visual prefs.
+   * @param p — p input parameter.
+   */
   function applyVisualPrefs(p) {
     const root = document.documentElement;
     root.setAttribute("data-theme", p.theme || "shack-dark");
@@ -411,6 +488,10 @@
     if (p.panel_layout) applyPanelLayout(p.panel_layout);
   }
 
+  /**
+   * Applys saved prefs.
+   * @param prefs — prefs input parameter.
+   */
   function applySavedPrefs(prefs) {
     const nextLayout = sanitizePanelLayout(prefs.panel_layout || state.prefs.panel_layout);
     state.prefs = { ...state.prefs, ...prefs, panel_layout: nextLayout };
@@ -476,6 +557,11 @@
     return ["TEMPLATE:calling_channels", "ROUTE_PLAN", "TEMPLATE:noaa_wx_channels"];
   }
 
+  /**
+   * Sets builder mode.
+   * @param mode — mode input parameter.
+   * @param keepSequence — keep sequence input parameter.
+   */
   function setBuilderMode(mode, keepSequence = false) {
     const upper = String(mode || "ROUTE_CORRIDOR").toUpperCase();
     state.builderMode = ["ROUTE_CORRIDOR", "PROXIMITY_SEARCH", "AVIATION_PLANNER"].includes(upper)
@@ -514,6 +600,9 @@
     renderSequenceList();
   }
 
+  /**
+   * Renders waypoints list.
+   */
   function renderWaypointsList() {
     const list = $("waypointsList");
     list.innerHTML = state.waypoints
@@ -528,11 +617,17 @@
       .join("");
   }
 
+  /**
+   * Syncs waypoints from DOM.
+   */
   function syncWaypointsFromDom() {
     const inputs = Array.from($("waypointsList").querySelectorAll("[data-wp-input]"));
     state.waypoints = inputs.map((el) => el.value);
   }
 
+  /**
+   * Renders sequence list.
+   */
   function renderSequenceList() {
     const list = $("sequenceList");
     const primMeta = PRIMARY_SEQ_META[state.builderMode];
@@ -561,11 +656,17 @@
       .join("");
   }
 
+  /**
+   * Syncs sequence from DOM.
+   */
   function syncSequenceFromDom() {
     const rows = Array.from($("sequenceList").querySelectorAll("[data-seq-key]"));
     state.sequenceOrder = rows.map((el) => el.dataset.seqKey);
   }
 
+  /**
+   * Renders template picker.
+   */
   function renderTemplatePicker() {
     const sel = $("addTemplateSelect");
     if (!sel) return;
@@ -574,6 +675,11 @@
       .join("");
   }
 
+  /**
+   * Binds drag sort.
+   * @param containerEl — container el input parameter.
+   * @param onOrderChanged — on order changed input parameter.
+   */
   function bindDragSort(containerEl, onOrderChanged) {
     containerEl.addEventListener("dragstart", (e) => {
       const row = e.target.closest(".drag-row");
@@ -599,6 +705,9 @@
     });
   }
 
+  /**
+   * Detects current location asynchronously.
+   */
   async function detectCurrentLocation() {
     const btn = $("btnUseCurrentLocation");
     const orig = btn.textContent;
@@ -644,6 +753,9 @@
     }
   }
 
+  /**
+   * Handles assemble plan asynchronously.
+   */
   async function assemblePlan() {
     syncWaypointsFromDom();
     syncSequenceFromDom();
@@ -830,6 +942,10 @@
     $("footerStatus").textContent = `${spec.brand} ${spec.model} • ${codeplug.total_channels}/${spec.maxChannels} ch${statesStr}`;
   }
 
+  /**
+   * Renders summary panel.
+   * @param summary — summary input parameter.
+   */
   function renderSummaryPanel(summary) {
     $("summaryTitle").textContent = summary.title || "Plan Summary";
     $("summaryMetricBadge").textContent = summary.metric_badge || "Active";
@@ -868,6 +984,10 @@
       : "";
   }
 
+  /**
+   * Handles channel type tag.
+   * @param ch — ch input parameter.
+   */
   function channelTypeTag(ch) {
     if (ch.specialType === "CALLING" || /\bCALL\b/i.test(String(ch.name || ""))) return "CALL";
     if (ch.specialType === "WX" || ch.band === "WX") return "WX";
@@ -875,6 +995,9 @@
     return ch.band || "Other";
   }
 
+  /**
+   * Renders band KPI strip.
+   */
   function renderBandKpiStrip() {
     const strip = $("bandKpiStrip");
     if (!state.activePlan) {
@@ -896,6 +1019,9 @@
     renderChannelTypeFilterButtons();
   }
 
+  /**
+   * Renders channel type filter buttons.
+   */
   function renderChannelTypeFilterButtons() {
     const container = $("channelTypeFilters");
     if (!container) return;
@@ -942,6 +1068,9 @@
       .join("");
   }
 
+  /**
+   * Gets filtered channels.
+   */
   function getFilteredChannels() {
     if (!state.activePlan) return [];
     const q = state.searchQuery.trim().toLowerCase();
@@ -961,12 +1090,18 @@
     });
   }
 
+  /**
+   * Updates selected count UI.
+   */
   function updateSelectedCountUi() {
     const count = state.checkedSlots.size;
     $("selectedCount").textContent = String(count);
     $("btnDeleteSelected").disabled = count === 0;
   }
 
+  /**
+   * Renders channels table.
+   */
   function renderChannelsTable() {
     const tbody = $("channelsTbody");
     const rows = getFilteredChannels();
@@ -1040,6 +1175,10 @@
     updateSelectedCountUi();
   }
 
+  /**
+   * Updates codeplug target asynchronously.
+   * @param radioChanged — radio changed input parameter.
+   */
   async function updateCodeplugTarget(radioChanged = false) {
     if (!state.activePlan) return;
     const radioId = $("targetRadioSelect").value;
@@ -1069,6 +1208,10 @@
     }
   }
 
+  /**
+   * Deletes slots asynchronously.
+   * @param slots — slots input parameter.
+   */
   async function deleteSlots(slots) {
     if (!slots.length) return;
     try {
@@ -1085,6 +1228,9 @@
     }
   }
 
+  /**
+   * Handles undo last channel change asynchronously.
+   */
   async function undoLastChannelChange() {
     if (!state.activePlan || !state.activePlan.can_undo) return;
     try {
@@ -1097,6 +1243,9 @@
     }
   }
 
+  /**
+   * Handles expand DMR talkgroups asynchronously.
+   */
   async function expandDmrTalkgroups() {
     if (!state.activePlan) return;
     try {
@@ -1108,6 +1257,9 @@
     }
   }
 
+  /**
+   * Exports active CSV asynchronously.
+   */
   async function exportActiveCsv() {
     if (!state.activePlan) return;
     const programmer = $("exportProgrammerSelect").value;
@@ -1142,6 +1294,9 @@
     el.style.color = len > maxLen ? "var(--accent-rose-text)" : "var(--text-muted)";
   }
 
+  /**
+   * Syncs edit channel controls.
+   */
   function syncEditChannelControls() {
     const dir = $("editChOffsetDir").value;
     const offInput = $("editChOffset");
@@ -1169,6 +1324,10 @@
     }
   }
 
+  /**
+   * Opens edit channel modal.
+   * @param slot — slot input parameter.
+   */
   function openEditChannelModal(slot) {
     if (!state.activePlan) return;
     const ch = (state.activePlan.codeplug.channels || []).find((c) => c.number === slot);
@@ -1217,6 +1376,11 @@
     return cleaned || "-";
   }
 
+  /**
+   * Handles populate print card.
+   * @param report — report input parameter.
+   * @param view — view input parameter.
+   */
   function populatePrintCard(report, view = "full") {
     if (!report) return;
     if (view === "pocket") {
@@ -1310,6 +1474,11 @@
     `;
   }
 
+  /**
+   * Sets report view.
+   * @param view — view input parameter.
+   * @param preserveCurrentDraft — preserve current draft input parameter.
+   */
   function setReportView(view, preserveCurrentDraft = true) {
     const nextView = view === "pocket" ? "pocket" : "full";
     if (preserveCurrentDraft && state.activeReport) {
@@ -1336,6 +1505,9 @@
     populatePrintCard(state.activeReport, nextView);
   }
 
+  /**
+   * Opens plan report modal asynchronously.
+   */
   async function openPlanReportModal() {
     if (!state.activePlan) return;
     try {
@@ -1401,12 +1573,20 @@
     }
   }
 
+  /**
+   * Clears map layers.
+   */
   function clearMapLayers() {
     if (state.leafletOverlayGroup) state.leafletOverlayGroup.clearLayers();
     if (state.leafletChannelGroup) state.leafletChannelGroup.clearLayers();
     state.markerBySlot.clear();
   }
 
+  /**
+   * Renders map data.
+   * @param mapData — map data input parameter.
+   * @param subtitle — subtitle input parameter.
+   */
   function renderMapData(mapData, subtitle) {
     $("mapSubtitle").textContent = subtitle || "Active";
     ensureLeafletMap();
@@ -1523,6 +1703,10 @@
     invalidateMapSoon();
   }
 
+  /**
+   * Handles locate slot on map.
+   * @param slot — slot input parameter.
+   */
   function locateSlotOnMap(slot) {
     const marker = state.markerBySlot.get(slot);
     if (!marker || !state.leafletMap) {
@@ -1552,6 +1736,9 @@
     }
   }
 
+  /**
+   * Loads recipes asynchronously.
+   */
   async function loadRecipes() {
     try {
       const data = await api("/api/recipes");
@@ -1562,6 +1749,9 @@
     }
   }
 
+  /**
+   * Renders recipes list.
+   */
   function renderRecipesList() {
     const q = $("recipesSearch").value.trim().toLowerCase();
     const filtered = state.recipes.filter((r) => {
@@ -1606,6 +1796,11 @@
       .join("");
   }
 
+  /**
+   * Applys recipe to builder.
+   * @param filename — filename input parameter.
+   * @param rec — rec input parameter.
+   */
   function applyRecipeToBuilder(filename, rec) {
     state.loadedRecipeFile = filename;
     const mode = rec.mode === "PRESET_TEMPLATES" ? "ROUTE_CORRIDOR" : rec.mode;
@@ -1679,6 +1874,10 @@
       : `<div class="table-empty">No matching templates.</div>`;
   }
 
+  /**
+   * Creates tpl sheet row HTML.
+   * @param ch — ch input parameter.
+   */
   function createTplSheetRowHtml(ch = {}) {
     const offDir = ch.offsetDir || "off";
     const toneMode = ch.toneMode || "None";
@@ -1724,6 +1923,10 @@
       </tr>`;
   }
 
+  /**
+   * Handles populate template editor.
+   * @param tpl — tpl input parameter.
+   */
   function populateTemplateEditor(tpl = null) {
     state.editingTemplateId = tpl ? tpl.id : null;
     $("tplEditorTitle").textContent = tpl ? `Edit Template — ${tpl.name}` : "New Blank Preset Template";
@@ -1741,6 +1944,10 @@
     renderTemplatesPanel();
   }
 
+  /**
+   * Opens template editor modal.
+   * @param tpl — tpl input parameter.
+   */
   function openTemplateEditorModal(tpl = null) {
     populateTemplateEditor(tpl);
     $("templateEditorBackdrop").classList.remove("hidden");
@@ -1750,6 +1957,10 @@
     }
   }
 
+  /**
+   * Toggles templates window.
+   * @param forceOpen — force open input parameter.
+   */
   function toggleTemplatesWindow(forceOpen = null) {
     const backdrop = $("templateEditorBackdrop");
     if (!backdrop) return;
@@ -1780,6 +1991,10 @@
       .join(", ");
   }
 
+  /**
+   * Parses value map str.
+   * @param raw — raw input parameter.
+   */
   function parseValueMapStr(raw) {
     const out = {};
     for (const part of String(raw || "").split(",")) {
@@ -1792,6 +2007,10 @@
     return Object.keys(out).length > 0 ? out : undefined;
   }
 
+  /**
+   * Handles guess CIR field for header.
+   * @param header — header input parameter.
+   */
   function guessCirFieldForHeader(header) {
     const h = String(header || "").trim().toLowerCase();
     if (!h) return "static";
@@ -1826,6 +2045,10 @@
     return "static";
   }
 
+  /**
+   * Parses CSV header line.
+   * @param line — line input parameter.
+   */
   function parseCsvHeaderLine(line) {
     const out = [];
     let cur = "";
@@ -1850,6 +2073,10 @@
     return out.filter(Boolean);
   }
 
+  /**
+   * Creates rad col map row HTML.
+   * @param m — m input parameter.
+   */
   function createRadColMapRowHtml(m = {}) {
     const fields = state.cirExportFields?.length ? state.cirExportFields : DEFAULT_CIR_EXPORT_FIELDS;
     const src = m.source || "static";
@@ -1873,6 +2100,9 @@
       </tr>`;
   }
 
+  /**
+   * Reads rad col map from DOM.
+   */
   function readRadColMapFromDom() {
     const tbody = $("radColMapTbody");
     if (!tbody) return [];
@@ -1891,6 +2121,9 @@
     return out;
   }
 
+  /**
+   * Updates rad col map preview.
+   */
   function updateRadColMapPreview() {
     const previewEl = $("radColMapPreview");
     if (!previewEl) return;
@@ -1956,6 +2189,9 @@
     previewEl.textContent = `Preview (sample channel):\n${headerRow}\n${dataRow}`;
   }
 
+  /**
+   * Renders radios panel.
+   */
   function renderRadiosPanel() {
     $("railRadioBadge").textContent = String(state.radios.length);
     if ($("radioWindowCountPill")) {
@@ -1990,6 +2226,10 @@
       : `<div class="table-empty">No matching radio hardware models.</div>`;
   }
 
+  /**
+   * Handles populate radio editor.
+   * @param spec — spec input parameter.
+   */
   function populateRadioEditor(spec = null) {
     state.editingRadioId = spec ? spec.id : null;
     $("radioEditorTitle").textContent = spec ? `Edit Radio — ${spec.brand} ${spec.model}` : "Add Custom Radio Model";
@@ -2014,6 +2254,10 @@
     renderRadiosPanel();
   }
 
+  /**
+   * Opens radio editor modal.
+   * @param spec — spec input parameter.
+   */
   function openRadioEditorModal(spec = null) {
     populateRadioEditor(spec);
     $("radioEditorBackdrop").classList.remove("hidden");
@@ -2023,6 +2267,10 @@
     }
   }
 
+  /**
+   * Toggles radios window.
+   * @param forceOpen — force open input parameter.
+   */
   function toggleRadiosWindow(forceOpen = null) {
     const backdrop = $("radioEditorBackdrop");
     if (!backdrop) return;
@@ -2057,6 +2305,12 @@
     $("prefTabSystem").classList.toggle("hidden", tabName !== "system");
   }
 
+  /**
+   * Updates slider tip.
+   * @param sliderEl — slider el input parameter.
+   * @param tipEl — tip el input parameter.
+   * @param valEl — val el input parameter.
+   */
   function updateSliderTip(sliderEl, tipEl, valEl) {
     const val = Number(sliderEl.value);
     const min = Number(sliderEl.min);
@@ -2067,6 +2321,9 @@
     valEl.textContent = `${val}px`;
   }
 
+  /**
+   * Handles preview draft visuals.
+   */
   function previewDraftVisuals() {
     applyVisualPrefs({
       theme: state.draftTheme,
@@ -2077,6 +2334,10 @@
     });
   }
 
+  /**
+   * Opens preferences modal.
+   * @param tab — tab input parameter.
+   */
   function openPreferencesModal(tab = "appearance") {
     state.draftTheme = state.prefs.theme || "shack-dark";
     document.querySelectorAll("[data-theme-pick]").forEach((card) => {
@@ -2155,6 +2416,9 @@
     $("prefsModalBackdrop").classList.remove("hidden");
   }
 
+  /**
+   * Cancels preferences modal.
+   */
   function cancelPreferencesModal() {
     applyVisualPrefs(state.prefs);
     $("prefsModalBackdrop").classList.add("hidden");
@@ -2177,6 +2441,10 @@
     }
   }
 
+  /**
+   * Handles copy channel net logger preset asynchronously.
+   * @param slot — slot input parameter.
+   */
   async function copyChannelNetLoggerPreset(slot) {
     try {
       const data = await api(`/api/codeplug/channels/${slot}/net-logger-preset`);
@@ -2193,6 +2461,9 @@
     }
   }
 
+  /**
+   * Fetchs NWS plan alerts asynchronously.
+   */
   async function fetchNwsPlanAlerts() {
     const listEl = $("nwsAlertsList");
     $("nwsMetaLine").textContent = "Querying api.weather.gov...";
@@ -2234,11 +2505,17 @@
     }
   }
 
+  /**
+   * Opens NWS weather modal.
+   */
   function openNwsWeatherModal() {
     $("nwsAlertsBackdrop").classList.remove("hidden");
     fetchNwsPlanAlerts();
   }
 
+  /**
+   * Tests repeater book key asynchronously.
+   */
   async function testRepeaterBookKey() {
     const banner = $("rbTestBanner");
     if (!banner) return;
@@ -2260,6 +2537,9 @@
     }
   }
 
+  /**
+   * Tests QRZ credentials asynchronously.
+   */
   async function testQrzCredentials() {
     const banner = $("qrzTestBanner");
     banner.className = "qrz-test-banner";
@@ -2281,6 +2561,9 @@
     }
   }
 
+  /**
+   * Handles download config backup asynchronously.
+   */
   async function downloadConfigBackup() {
     const includeTokens = $("chkBackupIncludeTokens").checked;
     try {
@@ -2304,6 +2587,10 @@
     }
   }
 
+  /**
+   * Restores config backup asynchronously.
+   * @param file — file input parameter.
+   */
   async function restoreConfigBackup(file) {
     if (!file) return;
     if (!window.confirm(`Restore RadioPlanner configuration from "${file.name}"? A pre-restore snapshot will be saved automatically.`)) {
@@ -2336,6 +2623,10 @@
     }
   }
 
+  /**
+   * Renders update state.
+   * @param info — info input parameter.
+   */
   function renderUpdateState(info) {
     state.updateInfo = info;
     const curVer = info?.current_version || state.appVersion || "0.2.1";
@@ -2406,6 +2697,9 @@
     }
   }
 
+  /**
+   * Opens updates in preferences.
+   */
   function openUpdatesInPreferences() {
     openPreferencesModal("system");
     if (state.updateInfo) {
@@ -2429,6 +2723,10 @@
     }
   }
 
+  /**
+   * Checks app updates asynchronously.
+   * @param quiet — quiet input parameter.
+   */
   async function checkAppUpdates(quiet = false) {
     const btn = $("btnCheckUpdate");
     if (btn && !quiet) {
@@ -2453,6 +2751,9 @@
     }
   }
 
+  /**
+   * Applys app update asynchronously.
+   */
   async function applyAppUpdate() {
     const info = state.updateInfo;
     const mode = info?.install_mode || state.installMode || "source";
@@ -2512,10 +2813,16 @@
     "recipesDrawerBackdrop",
   ];
 
+  /**
+   * Handles any overlay open.
+   */
   function anyOverlayOpen() {
     return ALL_OVERLAY_IDS.some((id) => !$(id).classList.contains("hidden"));
   }
 
+  /**
+   * Closes all overlays.
+   */
   function closeAllOverlays() {
     if (!$("prefsModalBackdrop").classList.contains("hidden")) {
       cancelPreferencesModal();
@@ -2526,12 +2833,20 @@
     $("btnToggleRadios")?.classList.remove("active");
   }
 
+  /**
+   * Handles is typing element.
+   * @param el — el input parameter.
+   */
   function isTypingElement(el) {
     if (!el) return false;
     const tag = el.tagName;
     return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable;
   }
 
+  /**
+   * Handles move row selection.
+   * @param delta — delta input parameter.
+   */
   function moveRowSelection(delta) {
     const rows = getFilteredChannels();
     if (!rows.length) return;
@@ -3711,6 +4026,9 @@
     });
   }
 
+  /**
+   * Refreshs suite app switcher asynchronously.
+   */
   async function refreshSuiteAppSwitcher() {
     const switcher = $("suiteAppSwitcher");
     if (!switcher) return;
