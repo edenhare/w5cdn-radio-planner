@@ -29,8 +29,14 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, shell } from "electron";
-import { loadSuiteWindowState, saveSuiteWindowState } from "w5cdn-suite-core";
+import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, session, shell } from "electron";
+import {
+  SUITE_DESKTOP_CSP,
+  appendSuiteDiagnosticLog,
+  isTrustedDesktopIpcSender,
+  loadSuiteWindowState,
+  saveSuiteWindowState,
+} from "w5cdn-suite-core";
 import { sanitizeFilename, sanitizeHttpUrl } from "../shared/sanitize";
 import { getConfigDir, resolveStaticDir } from "./paths";
 import { ApiRouter } from "./router";
@@ -78,6 +84,7 @@ let router: ApiRouter | null = null;
  */
 function registerProtocolHandler(apiRouter: ApiRouter, staticDir: string): void {
   const resolvedStatic = path.resolve(staticDir);
+  const staticAssetCache = new Map<string, { body: Buffer; contentType: string }>();
 
   protocol.handle("app", async (request) => {
     const reqUrl = new URL(request.url);
@@ -101,7 +108,11 @@ function registerProtocolHandler(apiRouter: ApiRouter, staticDir: string): void 
       const responseBody = Buffer.isBuffer(res.body) ? new Uint8Array(res.body) : res.body;
       return new Response(responseBody, {
         status: res.status,
-        headers: res.headers,
+        headers: {
+          ...res.headers,
+          "X-Content-Type-Options": "nosniff",
+          "Content-Security-Policy": SUITE_DESKTOP_CSP,
+        },
       });
     }
 
@@ -118,17 +129,34 @@ function registerProtocolHandler(apiRouter: ApiRouter, staticDir: string): void 
       return new Response("Forbidden", { status: 403 });
     }
 
+    if (app.isPackaged && staticAssetCache.has(target)) {
+      const cached = staticAssetCache.get(target)!;
+      return new Response(new Uint8Array(cached.body), {
+        status: 200,
+        headers: {
+          "Content-Type": cached.contentType,
+          "X-Content-Type-Options": "nosniff",
+          "Content-Security-Policy": SUITE_DESKTOP_CSP,
+        },
+      });
+    }
+
     if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
       return new Response("Not Found", { status: 404 });
     }
 
     const ext = path.extname(target).toLowerCase();
+    const contentType = MIME_TYPES[ext] || "application/octet-stream";
     const content = fs.readFileSync(target);
+    if (app.isPackaged) {
+      staticAssetCache.set(target, { body: content, contentType });
+    }
     return new Response(new Uint8Array(content), {
       status: 200,
       headers: {
-        "Content-Type": MIME_TYPES[ext] || "application/octet-stream",
+        "Content-Type": contentType,
         "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": SUITE_DESKTOP_CSP,
       },
     });
   });
@@ -139,7 +167,15 @@ function registerProtocolHandler(apiRouter: ApiRouter, staticDir: string): void 
  * @param apiRouter — API router input parameter.
  */
 function registerIpcHandlers(apiRouter: ApiRouter): void {
-  ipcMain.handle("desktop:saveTextFile", async (_event, filename: string, content: string) => {
+  const assertTrustedSender = (event: Electron.IpcMainInvokeEvent) => {
+    const senderUrl = event?.senderFrame?.url || event?.sender?.getURL?.() || "";
+    if (senderUrl && !isTrustedDesktopIpcSender(senderUrl)) {
+      throw new Error("Untrusted IPC sender origin");
+    }
+  };
+
+  ipcMain.handle("desktop:saveTextFile", async (event, filename: string, content: string) => {
+    assertTrustedSender(event);
     const safeName = sanitizeFilename(filename || "export.txt", "export.txt");
     const ext = path.extname(safeName).toLowerCase();
     const filters =
@@ -399,6 +435,28 @@ if (!hasSingleInstanceLock) {
 
   app.whenReady().then(async () => {
     const isSmokeTest = process.env.RADIOPLANNER_SMOKE_TEST === "1";
+
+    process.on("uncaughtException", (err) => {
+      appendSuiteDiagnosticLog({
+        baseDir: resolvedConfigDir,
+        level: "ERROR",
+        event: "UNCAUGHT_EXCEPTION",
+        detail: err,
+      });
+    });
+    process.on("unhandledRejection", (reason) => {
+      appendSuiteDiagnosticLog({
+        baseDir: resolvedConfigDir,
+        level: "ERROR",
+        event: "UNHANDLED_REJECTION",
+        detail: reason,
+      });
+    });
+
+    session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => {
+      callback(false);
+    });
+
     workspace = new WebWorkspace({
       baseDir: resolvedConfigDir,
       loadPersistedSession: !isSmokeTest,
@@ -414,6 +472,14 @@ if (!hasSingleInstanceLock) {
     registerIpcHandlers(router);
 
     mainWindow = createMainWindow(isSmokeTest);
+    mainWindow.webContents.on("render-process-gone", (_event, details) => {
+      appendSuiteDiagnosticLog({
+        baseDir: resolvedConfigDir,
+        level: "ERROR",
+        event: "RENDER_PROCESS_GONE",
+        detail: details,
+      });
+    });
     mainWindow.on("closed", () => {
       mainWindow = null;
     });
@@ -428,6 +494,12 @@ if (!hasSingleInstanceLock) {
     }
   });
 }
+
+app.on("before-quit", () => {
+  if (workspace && process.env.RADIOPLANNER_SMOKE_TEST !== "1") {
+    workspace.saveSession();
+  }
+});
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") {
