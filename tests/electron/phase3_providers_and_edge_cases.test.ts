@@ -22,6 +22,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  exportChirpCsv,
+  exportCodeplugCsv,
+  exportCustomCpsCsv,
+  exportGenericCsv,
+  exportRtSystemsCsv,
+} from "../../src/electron/main/exporters";
+import { NameCondenser } from "../../src/electron/main/condenser";
 import { CallsignLookupService } from "../../src/electron/main/providers/callsignLookup";
 import { GeocodingProvider } from "../../src/electron/main/providers/geocoding";
 import { NwsAlertsService } from "../../src/electron/main/providers/nws";
@@ -36,6 +44,7 @@ import {
   validateDownloadUrl,
   verifySha256,
 } from "../../src/electron/main/updater";
+import { startTestServer } from "../../src/electron/main/testServer";
 import { WebWorkspace } from "../../src/electron/main/workspace";
 
 describe("Phase 3: Online Providers (Mocked Fetch), Session Persistence & Router Edge Cases", () => {
@@ -298,9 +307,198 @@ describe("Phase 3: Online Providers (Mocked Fetch), Session Persistence & Router
       // Expand DMR, geolocate reverse, nws alerts, update check, client unload
       expect((await call("POST", "/api/codeplug/expand-dmr")).status).toBe(200);
       expect((await call("GET", "/api/geolocate", undefined, { lat: "32.35", lon: "-95.30" })).status).toBe(200);
+      expect((await call("GET", "/api/geolocate")).status).toBe(200);
       expect((await call("GET", "/api/nws/plan-alerts", undefined, { states: "TX" })).status).toBe(200);
+      expect((await call("GET", "/api/nws/plan-alerts")).status).toBe(200);
       expect((await call("GET", "/api/update/check")).status).toBe(200);
       expect((await call("POST", "/api/client/unload")).status).toBe(200);
+      expect((await call("GET", "/api/suite/apps")).status).toBe(200);
+      expect((await call("POST", "/api/suite/launch", { app_id: "NotInstalled" })).status).toBe(400);
+      expect((await call("POST", "/api/workspace/reload")).status).toBe(200);
+
+      // Preferences PUT with tokens, clear flags, panel layout, and lookups
+      const putPrefs = await call("PUT", "/api/preferences", {
+        callsign: "W5CDN",
+        operatorName: "Eden Hare",
+        operatorQth: "Tyler, TX",
+        homeGrid: "EM22",
+        homeCounty: "Smith",
+        homeState: "TX",
+        lookupCacheTtlDays: 45,
+        defaultCorridorWidthMiles: 30,
+        defaultProximityRadiusMiles: 40,
+        defaultDmrTalkgroups: "3100,3148",
+        defaultExportsDir: tmpDir,
+        primaryDmrId: "3148001",
+        defaultRadioId: "baofeng_5rm",
+        channelNamingFormat: "CALL_FIRST",
+        distanceUnit: "MILES",
+        repeaterMaxAgeDays: 30,
+        webPort: 8765,
+        colorTheme: "amber-crt",
+        fontFamily: "system",
+        monoFont: "jetbrains",
+        uiFontSize: 14,
+        lcdFontSize: 16,
+        panelLayout: { map: { zone: "top", order: 1 } },
+        repeaterBookApiKey: "rb-token",
+        radioIdUsername: "W5CDN",
+        radioIdApiKey: "rid-token",
+        qrzUsername: "W5CDN",
+        qrzPassword: "secret",
+      });
+      expect(putPrefs.status).toBe(200);
+
+      const clearPrefs = await call("PUT", "/api/preferences", {
+        clearRepeaterBookApiKey: true,
+        clearRadioIdApiKey: true,
+        clearQrzPassword: true,
+      });
+      expect(clearPrefs.status).toBe(200);
+      expect((await call("GET", "/api/preferences")).status).toBe(200);
+      expect((await call("GET", "/api/lookup/W5CDN")).status).toBe(200);
+      expect((await call("POST", "/api/preferences/test-qrz", {})).status).toBe(200);
+      expect((await call("POST", "/api/preferences/test-repeaterbook", {})).status).toBe(200);
+
+      // Proximity & Aviation plan generation, channel edit, delete, undo, Net Logger preset, report, and CSV exports
+      expect(
+        (
+          await call("POST", "/api/plan/generate", {
+            mode: "PROXIMITY_SEARCH",
+            center_location: "Tyler, TX",
+            radius_miles: 35,
+            radio_id: "baofeng_5rm",
+          })
+        ).status
+      ).toBe(200);
+
+      expect(
+        (
+          await call("POST", "/api/plan/generate", {
+            mode: "AVIATION_PLANNER",
+            center_location: "Tyler, TX",
+            radius_miles: 45,
+            radio_id: "baofeng_5rm",
+          })
+        ).status
+      ).toBe(200);
+
+      expect((await call("GET", "/api/codeplug/channels/1/net-logger-preset")).status).toBe(200);
+      expect(
+        (
+          await call("PATCH", "/api/codeplug/channels/1", {
+            name: "TYR TWR",
+            rx_freq: 120.1,
+            offset_dir: "off",
+            offset: 0,
+            mode: "AM",
+            power: "High",
+            tone_mode: "None",
+            comment: "Tower",
+          })
+        ).status
+      ).toBe(200);
+      expect((await call("POST", "/api/codeplug/delete-channels", { slots: [1] })).status).toBe(200);
+      expect((await call("POST", "/api/codeplug/undo-delete")).status).toBe(200);
+      expect((await call("GET", "/api/codeplug/report")).status).toBe(200);
+
+      for (const fmt of ["CHIRP", "RT_SYSTEMS", "GENERIC_CSV", "VENDOR_CPS"]) {
+        const expRes = await router.handle({
+          method: "POST",
+          pathname: "/api/codeplug/export",
+          query: new URLSearchParams(),
+          bodyText: JSON.stringify({ programmer_type: fmt, filename: `test_${fmt}.csv` }),
+        });
+        expect(expRes.status).toBe(200);
+      }
+
+      // Recipes save, get, export, delete & Net Logger template import
+      const saveRec = await call("POST", "/api/recipes/save", { name: "Tyler Aviation Plan", description: "E2E recipe" });
+      expect(saveRec.status).toBe(200);
+      const recFile = String(saveRec.data.filename);
+      expect((await call("GET", `/api/recipes/${encodeURIComponent(recFile)}`)).status).toBe(200);
+      expect(
+        (
+          await router.handle({
+            method: "GET",
+            pathname: `/api/recipes/${encodeURIComponent(recFile)}/export`,
+            query: new URLSearchParams(),
+          })
+        ).status
+      ).toBe(200);
+      expect((await call("DELETE", `/api/recipes/${encodeURIComponent(recFile)}`)).status).toBe(200);
+
+      expect(
+        (
+          await call("POST", "/api/templates/import-net-logger", {
+            id: "nl_presets",
+            name: "Net Logger Presets",
+            json_text: JSON.stringify([{ net_type: "Skywarn", frequency: "146.940", mode: "FM", tone: "136.5" }]),
+          })
+        ).status
+      ).toBe(200);
+      expect(
+        (
+          await router.handle({
+            method: "GET",
+            pathname: "/api/templates/nl_presets/export",
+            query: new URLSearchParams(),
+          })
+        ).status
+      ).toBe(200);
+
+      // Custom radio with full CIR columnMappings + export
+      const saveCustomRadio = await call("POST", "/api/radios", {
+        id: "custom_cir_rig",
+        brand: "Custom",
+        model: "CIR-100",
+        maxChannels: 200,
+        maxNameLength: 12,
+        programmerType: "VENDOR_CPS",
+        supportedBands: ["2m", "70cm", "WX"],
+        supportedModes: ["FM", "DMR"],
+        columnMappings: [
+          { header: "Ch", source: "number" },
+          { header: "Name", source: "name" },
+          { header: "RX", source: "rxFreq", decimals: 4 },
+          { header: "TX", source: "txFreq", decimals: 4 },
+          { header: "Off", source: "offset", decimals: 3 },
+          { header: "Dir", source: "offsetDir" },
+          { header: "Mode", source: "mode", valueMap: { FM: "FM-Wide" } },
+          { header: "Type", source: "channelType" },
+          { header: "Pwr", source: "power" },
+          { header: "TMode", source: "toneMode" },
+          { header: "TXTone", source: "txTone" },
+          { header: "RXTone", source: "rxTone" },
+          { header: "StaticCol", source: "static", defaultValue: "YES" },
+        ],
+      });
+      expect(saveCustomRadio.status).toBe(200);
+      expect(
+        (
+          await router.handle({
+            method: "GET",
+            pathname: "/api/radios/custom_cir_rig/export",
+            query: new URLSearchParams(),
+          })
+        ).status
+      ).toBe(200);
+
+      // Backup ZIP export and restore roundtrip
+      const bakExp = await router.handle({
+        method: "GET",
+        pathname: "/api/backup/export",
+        query: new URLSearchParams({ include_tokens: "true" }),
+      });
+      expect(bakExp.status).toBe(200);
+      const bakRestore = await router.handle({
+        method: "POST",
+        pathname: "/api/backup/restore",
+        query: new URLSearchParams(),
+        bodyBuffer: Buffer.isBuffer(bakExp.body) ? bakExp.body : Buffer.from(String(bakExp.body)),
+      });
+      expect(bakRestore.status).toBe(200);
+
       expect((await call("GET", "/api/does-not-exist")).status).toBe(404);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -405,6 +603,205 @@ describe("Phase 3: Online Providers (Mocked Fetch), Session Persistence & Router
         else process.env.RADIOPLANNER_INSTALL_MODE = prevMode;
       }
     } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("exercises all CIR exporters (CHIRP, RT Systems, Generic CSV, Custom CPS with all CIR source fields) and name condenser formats", () => {
+    const sampleSpec = {
+      id: "cir_all_fields",
+      brand: "TestBrand",
+      model: "AllFields",
+      description: "Full CIR exporter coverage spec",
+      startChannel: 1,
+      maxChannels: 128,
+      maxNameLength: 10,
+      programmerType: "VENDOR_CPS",
+      allowDots: true,
+      allowSpaces: true,
+      allowedSpecialChars: " -_./#",
+      supportedBands: ["2m", "70cm", "WX"],
+      supportedModes: ["FM", "DMR"],
+      columns: [],
+      columnMappings: [
+        { header: "Num", source: "number" as const },
+        { header: "Name", source: "name" as const },
+        { header: "RX", source: "rxFreq" as const, decimals: 5 },
+        { header: "TX", source: "txFreq" as const, decimals: 5 },
+        { header: "Off", source: "offset" as const, decimals: 3 },
+        { header: "Dir", source: "offsetDir" as const },
+        { header: "Mode", source: "mode" as const, valueMap: { fm: "FM_NARROW" } },
+        { header: "Type", source: "channelType" as const },
+        { header: "Power", source: "power" as const },
+        { header: "TMode", source: "toneMode" as const },
+        { header: "CTCSS", source: "ctcss" as const, defaultValue: "88.5" },
+        { header: "RXCTCSS", source: "rxCtcss" as const },
+        { header: "DCS", source: "dcs" as const },
+        { header: "RXDCS", source: "rxDcs" as const },
+        { header: "Pol", source: "dcsPolarity" as const },
+        { header: "TXTone", source: "txTone" as const },
+        { header: "RXTone", source: "rxTone" as const },
+        { header: "BW", source: "bandwidth" as const },
+        { header: "Call", source: "callsign" as const },
+        { header: "City", source: "city" as const },
+        { header: "State", source: "state" as const },
+        { header: "Lat", source: "lat" as const, decimals: 4 },
+        { header: "Lon", source: "lon" as const, decimals: 4 },
+        { header: "CC", source: "colorCode" as const },
+        { header: "TS", source: "timeSlot" as const },
+        { header: "DMRID", source: "dmrId" as const },
+        { header: "Contact", source: "contact" as const },
+        { header: "Comment", source: "comment" as const },
+        { header: "Static", source: "static" as const, defaultValue: "CONST" },
+      ],
+    };
+
+    const channels = [
+      {
+        number: 1,
+        name: "Tyler 146.94",
+        rxFreq: 146.94,
+        txFreq: 146.34,
+        offset: 0.6,
+        offsetDir: "-" as const,
+        mode: "FM",
+        power: "High" as const,
+        toneMode: "TSQL" as const,
+        ctcss: "136.5",
+        rxCtcss: "136.5",
+        dcs: "None",
+        rxDcs: "None",
+        dcsPolarity: "NN",
+        bandwidth: "25KHz",
+        callsign: "W5ETX",
+        city: "Tyler",
+        state: "TX",
+        lat: 32.3513,
+        lon: -95.3011,
+        colorCode: null,
+        timeSlot: null,
+        dmrId: null,
+        contact: null,
+        specialType: "REPEATERS",
+        comment: "Skywarn Primary",
+      },
+      {
+        number: 2,
+        name: "DMR Local",
+        rxFreq: 444.5,
+        txFreq: 449.5,
+        offset: 5.0,
+        offsetDir: "+" as const,
+        mode: "DMR",
+        power: "Mid" as const,
+        toneMode: "DCS" as const,
+        ctcss: "None",
+        rxCtcss: "None",
+        dcs: "023",
+        rxDcs: "023",
+        dcsPolarity: "RN",
+        bandwidth: "12.5KHz",
+        callsign: "W5CDN",
+        city: "Dallas",
+        state: "TX",
+        lat: null,
+        lon: null,
+        colorCode: 1,
+        timeSlot: 2,
+        dmrId: "3148",
+        contact: "Texas Statewide",
+        specialType: "REPEATERS",
+        comment: "DMR TG 3148",
+      },
+    ];
+
+    expect(exportChirpCsv(channels, sampleSpec)).toContain("146.940000");
+    expect(exportRtSystemsCsv(channels, sampleSpec)).toContain("146.94000");
+    expect(exportGenericCsv(channels, sampleSpec)).toContain("Tyler");
+    expect(exportCustomCpsCsv(channels, sampleSpec)).toContain("FM_NARROW");
+    expect(exportCodeplugCsv(channels, sampleSpec, "GENERIC")).toContain("Channel Number");
+    expect(exportCodeplugCsv(channels, sampleSpec, "VENDOR_CPS")).toContain("CONST");
+
+    for (const fmt of ["STANDARD", "CITY_FREQ", "CALLSIGN_FREQ", "CALLSIGN", "CITY"]) {
+      const condensed = NameCondenser.condenseChannel(channels[0], sampleSpec, fmt);
+      expect(condensed.length).toBeGreaterThan(0);
+      expect(condensed.length).toBeLessThanOrEqual(sampleSpec.maxNameLength);
+    }
+    const avChannel = {
+      ...channels[0],
+      name: "KTYR TWR",
+      callsign: "KTYR",
+      city: "Tyler",
+      specialType: "AVIATION",
+    };
+    for (const fmt of ["CITY_TYPE", "IDENT_FREQ", "TYPE_FREQ", "IDENT_ONLY", "STANDARD"]) {
+      const condensed = NameCondenser.condenseChannel(avChannel, sampleSpec, fmt);
+      expect(condensed.length).toBeGreaterThan(0);
+    }
+
+    // Condense long abbreviation words, title case, lowercase, no-space fallback, and hardware special character filtering
+    const tightSpec = {
+      ...sampleSpec,
+      maxNameLength: 8,
+      allowDots: false,
+      allowSpaces: false,
+      allowedSpecialChars: "-_",
+    };
+    expect(NameCondenser.condense("NORTHWEST COUNTY EMERGENCY REPEATER", tightSpec)).toBe("NWCNTYEM");
+    expect(NameCondenser.condense("Northwest County Sheriff", tightSpec)).toBe("NwCntySo");
+    expect(NameCondenser.condense("northwest fire department", tightSpec)).toBe("nwfddept");
+    expect(NameCondenser.condense("Tyler 146.940", tightSpec)).toBe("Tyler694");
+    expect(NameCondenser.applyHardwareCharRules("A@B$C%D", tightSpec)).toBe("A-B-C-D");
+    expect(NameCondenser.applyHardwareCharRules("@@@", { ...tightSpec, allowedSpecialChars: "" })).toBe("CH");
+  });
+
+  it("serves static assets, CSV/YAML/ZIP downloads, favicon fallback, and 404s via startTestServer", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rp_test_srv_"));
+    const srv = await startTestServer({ baseDir: tmpDir, offlineOnly: true });
+    try {
+      const htmlRes = await fetch(`${srv.url}/`);
+      expect(htmlRes.status).toBe(200);
+      expect(htmlRes.headers.get("content-type")).toContain("text/html");
+
+      const jsRes = await fetch(`${srv.url}/static/app.js`);
+      expect(jsRes.status).toBe(200);
+      expect(jsRes.headers.get("content-type")).toContain("application/javascript");
+
+      const favRes = await fetch(`${srv.url}/favicon.ico`);
+      expect(favRes.status).toBe(200);
+
+      const missingStatic = await fetch(`${srv.url}/does_not_exist.png`);
+      expect(missingStatic.status).toBe(404);
+
+      const genRes = await fetch(`${srv.url}/api/plan/generate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "PROXIMITY_SEARCH",
+          center_location: "Tyler, TX",
+          radius_miles: 25,
+          radio_id: "baofeng_5rm",
+        }),
+      });
+      expect(genRes.status).toBe(200);
+
+      const csvRes = await fetch(`${srv.url}/api/codeplug/export`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ programmer_type: "CHIRP", filename: "srv.csv" }),
+      });
+      expect(csvRes.status).toBe(200);
+      expect(csvRes.headers.get("content-type")).toContain("text/csv");
+
+      const yamlRes = await fetch(`${srv.url}/api/radios/baofeng_5rm/export`);
+      expect(yamlRes.status).toBe(200);
+      expect(yamlRes.headers.get("content-type")).toContain("application/x-yaml");
+
+      const zipRes = await fetch(`${srv.url}/api/backup/export`);
+      expect(zipRes.status).toBe(200);
+      expect(zipRes.headers.get("content-type")).toContain("application/zip");
+    } finally {
+      await srv.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
