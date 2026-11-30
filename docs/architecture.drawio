@@ -1,0 +1,66 @@
+<mxfile host="app.diagrams.net" modified="2026-11-30T02:00:00.000Z" agent="W5CDN-Architecture-Generator" version="24.7.0" type="device">
+  <diagram id="w5cdn-radio-planner-arch" name="W5CDN RadioPlanner Architecture">
+    <mxGraphModel dx="1422" dy="900" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1280" pageHeight="820" background="#060a12" math="0" shadow="0">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="title_banner" value="W5CDN RadioPlanner (v0.4.0) — System Architecture &amp; Suite Data Flows — In-Process app://local/ Router • Route Corridor, Proximity &amp; Aviation Codeplug Studio • Hand-Editable YAML Engine" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#0f172a;strokeColor=#38bdf8;fontColor=#f8fafc;fontSize=15;fontStyle=1;align=left;spacingLeft=16;" vertex="1" parent="1"><mxGeometry x="20" y="15" width="1240" height="46" as="geometry"/></mxCell>
+        <mxCell id="c_rp_ui" value="Sandboxed Chromium Renderer (src/static/index.html, styles.css, app.js + Vendored Offline Leaflet)" style="swimlane;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#311042;strokeColor=#a855f7;fontColor=#e2e8f0;startSize=30;fontSize=12;fontStyle=1;swimlaneFillColor=#11081c;" vertex="1" parent="1"><mxGeometry x="20" y="78" width="1240" height="175" as="geometry"/></mxCell>
+        <mxCell id="c_rp_main" value="Electron Main Process, ApiRouter &amp; Spatial/Codeplug Engines (src/electron/main/* + w5cdn-suite-core v0.6.0)" style="swimlane;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#1e293b;strokeColor=#38bdf8;fontColor=#e2e8f0;startSize=30;fontSize=12;fontStyle=1;swimlaneFillColor=#0b1120;" vertex="1" parent="1"><mxGeometry x="20" y="285" width="1240" height="280" as="geometry"/></mxCell>
+        <mxCell id="c_rp_disk" value="Hand-Editable YAML Workspace &amp; Shared W5CDN Suite Storage (%APPDATA%/W5CDN/)" style="swimlane;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#3b2306;strokeColor=#f59e0b;fontColor=#e2e8f0;startSize=30;fontSize=12;fontStyle=1;swimlaneFillColor=#120e07;" vertex="1" parent="1"><mxGeometry x="20" y="600" width="760" height="200" as="geometry"/></mxCell>
+        <mxCell id="c_rp_ext" value="Sibling W5CDN Apps &amp; External Repeater / Weather / Callsign Providers" style="swimlane;whiteSpace=wrap;html=1;rounded=1;arcSize=6;fillColor=#064e3b;strokeColor=#10b981;fontColor=#e2e8f0;startSize=30;fontSize=12;fontStyle=1;swimlaneFillColor=#071418;" vertex="1" parent="1"><mxGeometry x="800" y="600" width="460" height="200" as="geometry"/></mxCell>
+        <mxCell id="rp_builder" value="Plan Builder &amp; Recipes Drawer
+Route Corridor • Proximity Rings • Aviation
+Sequence Organizer • Saved YAML Recipes" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#24123b;strokeColor=#a855f7;fontColor=#f8fafc;fontSize=11;fontStyle=1;" vertex="1" parent="1"><mxGeometry x="40" y="122" width="290" height="108" as="geometry"/></mxCell>
+        <mxCell id="rp_table" value="Codeplug Studio &amp; LCD Condenser
+Live Radio Target Switch • LCD Previews
+Inline Edit • 20-Step Undo • DMR Expansion" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#24123b;strokeColor=#a855f7;fontColor=#f8fafc;fontSize=11;fontStyle=1;" vertex="1" parent="1"><mxGeometry x="350" y="122" width="290" height="108" as="geometry"/></mxCell>
+        <mxCell id="rp_map" value="Offline Leaflet Map &amp; YAML Modals
+Corridor Polyline • Concentric Rings • WX
+Radio &amp; Template YAML Editors + Diagnostics" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#24123b;strokeColor=#a855f7;fontColor=#f8fafc;fontSize=11;fontStyle=1;" vertex="1" parent="1"><mxGeometry x="660" y="122" width="290" height="108" as="geometry"/></mxCell>
+        <mxCell id="rp_top" value="App Switcher &amp; 4-Tab Preferences
+#suiteAppSwitcher (Net Logger / NTS)
+9 Themes • Scrollable Prefs • Pocket Card" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#24123b;strokeColor=#a855f7;fontColor=#f8fafc;fontSize=11;fontStyle=1;" vertex="1" parent="1"><mxGeometry x="970" y="122" width="270" height="108" as="geometry"/></mxCell>
+        <mxCell id="rp_proto" value="app://local/ Protocol &amp; ApiRouter
+In-Process /api/* Dispatch • Single-Instance Lock
+Debounced Window Bounds • Native Save Dialog" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#172554;strokeColor=#38bdf8;fontColor=#f8fafc;fontSize=11;fontStyle=1;" vertex="1" parent="1"><mxGeometry x="40" y="332" width="380" height="95" as="geometry"/></mxCell>
+        <mxCell id="rp_engines" value="Spatial &amp; Codeplug Assembly Engines
+RouteCorridorEngine • ProximityEngine • AviationEngine
+SequenceOrganizer • NameCondenser • CsvExporter" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#172554;strokeColor=#38bdf8;fontColor=#f8fafc;fontSize=11;fontStyle=1;" vertex="1" parent="1"><mxGeometry x="445" y="332" width="390" height="95" as="geometry"/></mxCell>
+        <mxCell id="rp_core" value="w5cdn-suite-core Engine (v0.6.0)
+suiteLauncher • suitePreferences • windowState
+lookup (Shared Cache) • updater (SHA-256)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#0f2922;strokeColor=#10b981;fontColor=#f8fafc;fontSize=11;fontStyle=1;" vertex="1" parent="1"><mxGeometry x="860" y="332" width="380" height="95" as="geometry"/></mxCell>
+        <mxCell id="rp_mgrs" value="WebWorkspace, YAML Managers &amp; Providers (yamlDiagnostics.ts)
+RadioManager • TemplateManager • RecipeManager • PreferencesManager (Line/Col YAML Diagnostics)
+RepeaterBookProvider (30-Day State Cache) • AirportsProvider • GeocodingProvider • NwsAlertsService" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#1e293b;strokeColor=#38bdf8;fontColor=#f8fafc;fontSize=11;fontStyle=1;" vertex="1" parent="1"><mxGeometry x="40" y="450" width="1200" height="92" as="geometry"/></mxCell>
+        <mxCell id="rp_yaml" value="W5CDN/RadioPlanner/*.yaml
+preferences.yaml • radios/*.yaml
+templates/*.yaml • recipes/*.yaml" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#271a07;strokeColor=#f59e0b;fontColor=#f8fafc;fontSize=11;fontStyle=1;" vertex="1" parent="1"><mxGeometry x="40" y="642" width="235" height="72" as="geometry"/></mxCell>
+        <mxCell id="rp_cache" value="W5CDN/RadioPlanner/cache &amp; session
+RepeaterBook State JSON Cache
+session.json + window-state.json" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#271a07;strokeColor=#f59e0b;fontColor=#f8fafc;fontSize=11;fontStyle=1;" vertex="1" parent="1"><mxGeometry x="290" y="642" width="235" height="72" as="geometry"/></mxCell>
+        <mxCell id="rp_shared" value="W5CDN/shared/config.txt &amp; caches
+Shared Station Profile + operators-cache.json
++ installed-apps.json" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#271a07;strokeColor=#f59e0b;fontColor=#f8fafc;fontSize=11;fontStyle=1;" vertex="1" parent="1"><mxGeometry x="540" y="642" width="225" height="72" as="geometry"/></mxCell>
+        <mxCell id="rp_exports" value="Codeplug CSV Exports, YAML Shares &amp; Backup Archives (.zip)
+CHIRP 21-Column CSV • RT Systems CSV • Custom CIR Mapping CSV • Pocket Card (.txt) • Full Config Backup (.zip)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#271a07;strokeColor=#f59e0b;fontColor=#f8fafc;fontSize=11;fontStyle=1;" vertex="1" parent="1"><mxGeometry x="40" y="728" width="725" height="54" as="geometry"/></mxCell>
+        <mxCell id="rp_peers" value="W5CDN Net Logger &amp; NTS Traffic Manager
+Launched via #suiteAppSwitcher
+Exports Repeater Preset JSON to Net Logger" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#0f2922;strokeColor=#10b981;fontColor=#f8fafc;fontSize=11;fontStyle=1;" vertex="1" parent="1"><mxGeometry x="820" y="642" width="420" height="72" as="geometry"/></mxCell>
+        <mxCell id="rp_ext" value="RepeaterBook, RadioID, QRZ/Callook, NWS &amp; GitHub
+State Repeaters • DMR IDs • Callsign Lookup • Area Weather • Self-Updater" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#0f2922;strokeColor=#10b981;fontColor=#f8fafc;fontSize=11;fontStyle=1;" vertex="1" parent="1"><mxGeometry x="820" y="728" width="420" height="54" as="geometry"/></mxCell>
+        <mxCell id="edge_0" value="POST /api/plan/generate" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#a855f7;strokeWidth=2;fontColor=#e2e8f0;fontSize=10;labelBackgroundColor=#0f172a;startArrow=block;startFill=1;" edge="1" parent="1" source="rp_builder" target="rp_proto"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="edge_1" value="Condense &amp; Edit" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#a855f7;strokeWidth=2;fontColor=#e2e8f0;fontSize=10;labelBackgroundColor=#0f172a;startArrow=block;startFill=1;" edge="1" parent="1" source="rp_table" target="rp_engines"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="edge_2" value="Map &amp; Summary" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#a855f7;strokeWidth=2;fontColor=#e2e8f0;fontSize=10;labelBackgroundColor=#0f172a;startArrow=block;startFill=1;" edge="1" parent="1" source="rp_map" target="rp_engines"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="edge_3" value="Suite Switcher &amp; Prefs" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#a855f7;strokeWidth=2;fontColor=#e2e8f0;fontSize=10;labelBackgroundColor=#0f172a;startArrow=block;startFill=1;" edge="1" parent="1" source="rp_top" target="rp_core"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="edge_4" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#38bdf8;strokeWidth=2;fontColor=#e2e8f0;fontSize=10;labelBackgroundColor=#0f172a;startArrow=block;startFill=1;" edge="1" parent="1" source="rp_proto" target="rp_engines"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="edge_5" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#38bdf8;strokeWidth=2;fontColor=#e2e8f0;fontSize=10;labelBackgroundColor=#0f172a;startArrow=block;startFill=1;" edge="1" parent="1" source="rp_engines" target="rp_core"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="edge_6" value="YAML Specs &amp; Providers" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#38bdf8;strokeWidth=2;fontColor=#e2e8f0;fontSize=10;labelBackgroundColor=#0f172a;startArrow=block;startFill=1;" edge="1" parent="1" source="rp_engines" target="rp_mgrs"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="edge_7" value="Read/Write YAML" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#f59e0b;strokeWidth=2;fontColor=#e2e8f0;fontSize=10;labelBackgroundColor=#0f172a;startArrow=block;startFill=1;" edge="1" parent="1" source="rp_mgrs" target="rp_yaml"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="edge_8" value="Offline State Cache" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#f59e0b;strokeWidth=2;fontColor=#e2e8f0;fontSize=10;labelBackgroundColor=#0f172a;startArrow=block;startFill=1;" edge="1" parent="1" source="rp_mgrs" target="rp_cache"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="edge_9" value="Shared Config &amp; Cache" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#f59e0b;strokeWidth=2;fontColor=#e2e8f0;fontSize=10;labelBackgroundColor=#0f172a;startArrow=block;startFill=1;" edge="1" parent="1" source="rp_mgrs" target="rp_shared"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="edge_10" value="Preset Interop &amp; HTTPS" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#10b981;strokeWidth=2;fontColor=#e2e8f0;fontSize=10;labelBackgroundColor=#0f172a;startArrow=block;startFill=1;" edge="1" parent="1" source="rp_mgrs" target="rp_peers"><mxGeometry relative="1" as="geometry"/></mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
