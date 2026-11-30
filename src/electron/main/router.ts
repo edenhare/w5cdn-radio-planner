@@ -978,6 +978,9 @@ export class ApiRouter {
           this.workspace.lookupService = new CallsignLookupService(
             nextTokens.qrzUsername,
             nextTokens.qrzPassword,
+            path.basename(path.dirname(this.workspace.baseDir)).toLowerCase() === "w5cdn"
+              ? path.resolve(this.workspace.baseDir, "..", "shared")
+              : path.join(this.workspace.baseDir, "shared"),
           );
         }
 
@@ -991,7 +994,8 @@ export class ApiRouter {
       if (method === "GET" && p.startsWith("/api/lookup/")) {
         const callsign = decodeURIComponent(p.slice("/api/lookup/".length));
         const cleaned = cleanSingleLine(callsign, 24).toUpperCase();
-        const res = await this.workspace.lookupService.lookup(cleaned);
+        const ttlDays = this.workspace.prefsMgr.preferences.lookupCacheTtlDays || 30;
+        const res = await this.workspace.lookupService.lookup(cleaned, ttlDays);
         if (!res) {
           return jsonResponse({ found: false, callsign: cleaned, error: "Callsign not found or offline." });
         }

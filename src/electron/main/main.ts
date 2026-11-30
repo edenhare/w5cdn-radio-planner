@@ -11,6 +11,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, shell } from "electron";
+import { loadSuiteWindowState, saveSuiteWindowState } from "w5cdn-suite-core";
 import { sanitizeFilename, sanitizeHttpUrl } from "../shared/sanitize";
 import { getConfigDir, resolveStaticDir } from "./paths";
 import { ApiRouter } from "./router";
@@ -188,10 +189,12 @@ function attachContextMenu(win: BrowserWindow): void {
 function createMainWindow(isSmokeTest: boolean): BrowserWindow {
   const staticDir = resolveStaticDir();
   const iconCandidate = path.join(staticDir, process.platform === "win32" ? "icon.ico" : "icon.png");
+  const savedState = loadSuiteWindowState(resolvedConfigDir, { width: 1460, height: 940 });
 
   const win = new BrowserWindow({
-    width: 1460,
-    height: 940,
+    width: savedState.width,
+    height: savedState.height,
+    ...(savedState.x !== undefined && savedState.y !== undefined ? { x: savedState.x, y: savedState.y } : {}),
     minWidth: 1024,
     minHeight: 700,
     title: "W5CDN RadioPlanner",
@@ -205,6 +208,26 @@ function createMainWindow(isSmokeTest: boolean): BrowserWindow {
       spellcheck: true,
     },
   });
+
+  if (savedState.isMaximized && !isSmokeTest) {
+    win.maximize();
+  }
+
+  const persistWindowBounds = () => {
+    if (isSmokeTest || win.isDestroyed()) return;
+    const isMax = win.isMaximized();
+    const bounds = isMax ? win.getNormalBounds() : win.getBounds();
+    saveSuiteWindowState(resolvedConfigDir, {
+      width: bounds.width,
+      height: bounds.height,
+      x: bounds.x,
+      y: bounds.y,
+      isMaximized: isMax,
+    });
+  };
+  win.on("resize", persistWindowBounds);
+  win.on("move", persistWindowBounds);
+  win.on("close", persistWindowBounds);
 
   win.setMenuBarVisibility(false);
   attachContextMenu(win);
@@ -313,36 +336,50 @@ async function runSmokeCheck(win: BrowserWindow): Promise<void> {
   app.exit(0);
 }
 
-app.whenReady().then(async () => {
-  const isSmokeTest = process.env.RADIOPLANNER_SMOKE_TEST === "1";
-  workspace = new WebWorkspace({
-    baseDir: resolvedConfigDir,
-    loadPersistedSession: !isSmokeTest,
-    offlineOnly: isSmokeTest,
-  });
-  router = new ApiRouter(workspace);
-  router.onUpdateRestartRequested = () => {
-    app.quit();
-  };
-  const staticDir = resolveStaticDir();
+const isSmokeMode = process.env.RADIOPLANNER_SMOKE_TEST === "1";
+const hasSingleInstanceLock = isSmokeMode ? true : app.requestSingleInstanceLock();
 
-  registerProtocolHandler(router, staticDir);
-  registerIpcHandlers(router);
-
-  mainWindow = createMainWindow(isSmokeTest);
-  mainWindow.on("closed", () => {
-    mainWindow = null;
-  });
-
-  if (isSmokeTest) {
-    try {
-      await runSmokeCheck(mainWindow);
-    } catch (err) {
-      console.error("ELECTRON_RADIOPLANNER_SMOKE_FAILED", err instanceof Error ? err.message : String(err));
-      app.exit(1);
+if (!hasSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
     }
-  }
-});
+  });
+
+  app.whenReady().then(async () => {
+    const isSmokeTest = process.env.RADIOPLANNER_SMOKE_TEST === "1";
+    workspace = new WebWorkspace({
+      baseDir: resolvedConfigDir,
+      loadPersistedSession: !isSmokeTest,
+      offlineOnly: isSmokeTest,
+    });
+    router = new ApiRouter(workspace);
+    router.onUpdateRestartRequested = () => {
+      app.quit();
+    };
+    const staticDir = resolveStaticDir();
+
+    registerProtocolHandler(router, staticDir);
+    registerIpcHandlers(router);
+
+    mainWindow = createMainWindow(isSmokeTest);
+    mainWindow.on("closed", () => {
+      mainWindow = null;
+    });
+
+    if (isSmokeTest) {
+      try {
+        await runSmokeCheck(mainWindow);
+      } catch (err) {
+        console.error("ELECTRON_RADIOPLANNER_SMOKE_FAILED", err instanceof Error ? err.message : String(err));
+        app.exit(1);
+      }
+    }
+  });
+}
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") {

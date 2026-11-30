@@ -3,7 +3,12 @@
  * Uses `assertSafeXml` and `extractXmlTag` from `w5cdn-suite-core`.
  */
 
-import { assertSafeXml, extractXmlTag as coreExtractXmlTag } from "w5cdn-suite-core";
+import {
+  assertSafeXml,
+  extractXmlTag as coreExtractXmlTag,
+  readSharedOperatorCache,
+  writeSharedOperatorCache,
+} from "w5cdn-suite-core";
 
 const USER_AGENT = "W5CDN-RadioPlanner/0.3.2";
 
@@ -28,11 +33,13 @@ export interface CallsignLookupResult {
 export class CallsignLookupService {
   private qrzUsername: string | null;
   private qrzPassword: string | null;
+  private sharedCacheDir: string | null;
   private sessionKey: string | null = null;
 
-  constructor(qrzUsername?: string | null, qrzPassword?: string | null) {
+  constructor(qrzUsername?: string | null, qrzPassword?: string | null, sharedCacheDir?: string | null) {
     this.qrzUsername = qrzUsername?.trim() || null;
     this.qrzPassword = qrzPassword?.trim() || null;
+    this.sharedCacheDir = sharedCacheDir?.trim() || null;
   }
 
   private async authenticateQrz(): Promise<{ key: string | null; error?: string }> {
@@ -158,14 +165,56 @@ export class CallsignLookupService {
     }
   }
 
-  async lookup(callsign: string): Promise<CallsignLookupResult | null> {
+  async lookup(callsign: string, ttlDays = 30): Promise<CallsignLookupResult | null> {
     const clean = (callsign || "").trim().toUpperCase().replace(/[^A-Z0-9/]/g, "");
     if (!clean) return null;
 
-    if (this.qrzUsername && this.qrzPassword) {
-      const qrz = await this.lookupQrz(clean);
-      if (qrz) return qrz;
+    if (this.sharedCacheDir) {
+      const cached = readSharedOperatorCache(this.sharedCacheDir, clean, ttlDays);
+      if (cached) {
+        return {
+          callsign: cached.callsign,
+          name: cached.name,
+          city: cached.city,
+          state: cached.state,
+          grid: cached.grid,
+          lat: null,
+          lon: null,
+          licenseClass: cached.license_class,
+          source: cached.source || "shared-cache",
+        };
+      }
     }
-    return this.lookupCallook(clean);
+
+    let result: CallsignLookupResult | null = null;
+    if (this.qrzUsername && this.qrzPassword) {
+      result = await this.lookupQrz(clean);
+    }
+    if (!result) {
+      result = await this.lookupCallook(clean);
+    }
+    if (result && this.sharedCacheDir) {
+      const csz = [result.city, result.state].filter(Boolean).join(", ");
+      writeSharedOperatorCache(this.sharedCacheDir, {
+        found: true,
+        callsign: result.callsign,
+        name: result.name,
+        address: "",
+        city: result.city,
+        state: result.state,
+        zip: "",
+        city_state_zip: csz,
+        qth: csz,
+        county: "",
+        grid: result.grid,
+        lat: result.lat,
+        lon: result.lon,
+        country: "United States",
+        license_class: result.licenseClass,
+        email: "",
+        source: result.source.toLowerCase().includes("qrz") ? "qrz" : "callook",
+      });
+    }
+    return result;
   }
 }

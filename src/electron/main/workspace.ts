@@ -177,6 +177,9 @@ export class WebWorkspace {
     this.lookupService = new CallsignLookupService(
       this.prefsMgr.tokens.qrzUsername,
       this.prefsMgr.tokens.qrzPassword,
+      path.basename(path.dirname(this.baseDir)).toLowerCase() === "w5cdn"
+        ? path.resolve(this.baseDir, "..", "shared")
+        : path.join(this.baseDir, "shared"),
     );
     this.nwsService = new NwsAlertsService(this.offlineOnly);
     this.session = new ActivePlanSessionState();
@@ -386,6 +389,9 @@ export class WebWorkspace {
     this.lookupService = new CallsignLookupService(
       this.prefsMgr.tokens.qrzUsername,
       this.prefsMgr.tokens.qrzPassword,
+      path.basename(path.dirname(this.baseDir)).toLowerCase() === "w5cdn"
+        ? path.resolve(this.baseDir, "..", "shared")
+        : path.join(this.baseDir, "shared"),
     );
     this.reconcileSessionRadioSpec();
   }
