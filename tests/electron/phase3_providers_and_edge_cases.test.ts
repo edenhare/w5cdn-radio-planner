@@ -21,7 +21,10 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import JSZip from "jszip";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { restoreConfigBackupZipBytes } from "../../src/electron/main/backup";
+import { NameCondenser } from "../../src/electron/main/condenser";
 import {
   exportChirpCsv,
   exportCodeplugCsv,
@@ -29,7 +32,6 @@ import {
   exportGenericCsv,
   exportRtSystemsCsv,
 } from "../../src/electron/main/exporters";
-import { NameCondenser } from "../../src/electron/main/condenser";
 import { CallsignLookupService } from "../../src/electron/main/providers/callsignLookup";
 import { GeocodingProvider } from "../../src/electron/main/providers/geocoding";
 import { NwsAlertsService } from "../../src/electron/main/providers/nws";
@@ -46,6 +48,13 @@ import {
 } from "../../src/electron/main/updater";
 import { startTestServer } from "../../src/electron/main/testServer";
 import { WebWorkspace } from "../../src/electron/main/workspace";
+import {
+  channelBand,
+  channelIsSimplex,
+  cleanFreqDisplay,
+  sanitizeChannelsForRadio,
+  sanitizeHttpUrl,
+} from "../../src/electron/shared/sanitize";
 
 describe("Phase 3: Online Providers (Mocked Fetch), Session Persistence & Router Edge Cases", () => {
   afterEach(() => {
@@ -210,7 +219,11 @@ describe("Phase 3: Online Providers (Mocked Fetch), Session Persistence & Router
       expect(cachedFiles.length).toBe(1);
       expect(cachedFiles[0].state).toBe("TX");
 
-      // Test RepeaterBook API key verification (empty key, valid key, 401 rejected key)
+      // Test RepeaterBook API key verification (empty key, valid key, 401 rejected key) and second hit from fresh disk cache
+      const cachedHit = await rb.getRepeatersForStates(["TX"], { allowedUse: ["OPEN"], includeGmrs: true });
+      expect(cachedHit.sources).toContain("cache:TX");
+      expect(cachedHit.channels.length).toBeGreaterThan(1);
+
       expect((await rb.testApiKey("")).ok).toBe(false);
       fetchMock.mockResolvedValueOnce(
         new Response(JSON.stringify({ results: [{ Frequency: "146.9400", Callsign: "W3DEL" }] }), { status: 200 }),
@@ -499,6 +512,21 @@ describe("Phase 3: Online Providers (Mocked Fetch), Session Persistence & Router
       });
       expect(bakRestore.status).toBe(200);
 
+      // Backup restore negative guards (empty buffer, invalid zip, zip-slip traversal, no restorable files, invalid YAML)
+      await expect(restoreConfigBackupZipBytes(ws1, Buffer.alloc(0))).rejects.toThrow("Empty backup");
+      await expect(restoreConfigBackupZipBytes(ws1, Buffer.from("not-a-zip"))).rejects.toThrow("not a valid ZIP");
+
+      const traversalZip = await new JSZip().file("../evil.yaml", "a: 1\n").generateAsync({ type: "nodebuffer" });
+      await expect(restoreConfigBackupZipBytes(ws1, traversalZip)).rejects.toThrow("unsafe path");
+
+      const noFilesZip = await new JSZip().file("manifest.json", "{}").generateAsync({ type: "nodebuffer" });
+      await expect(restoreConfigBackupZipBytes(ws1, noFilesZip)).rejects.toThrow("no restorable");
+
+      const badYamlZip = await new JSZip()
+        .file("preferences.yaml", ":\n  - [unclosed")
+        .generateAsync({ type: "nodebuffer" });
+      await expect(restoreConfigBackupZipBytes(ws1, badYamlZip)).rejects.toThrow("Invalid YAML");
+
       expect((await call("GET", "/api/does-not-exist")).status).toBe(404);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -607,7 +635,7 @@ describe("Phase 3: Online Providers (Mocked Fetch), Session Persistence & Router
     }
   });
 
-  it("exercises all CIR exporters (CHIRP, RT Systems, Generic CSV, Custom CPS with all CIR source fields) and name condenser formats", () => {
+  it("exercises all CIR exporters (CHIRP, RT Systems, Generic CSV, Custom CPS with all CIR source fields), condenser formats, and sanitize helpers", () => {
     const sampleSpec = {
       id: "cir_all_fields",
       brand: "TestBrand",
@@ -739,7 +767,6 @@ describe("Phase 3: Online Providers (Mocked Fetch), Session Persistence & Router
       expect(condensed.length).toBeGreaterThan(0);
     }
 
-    // Condense long abbreviation words, title case, lowercase, no-space fallback, and hardware special character filtering
     const tightSpec = {
       ...sampleSpec,
       maxNameLength: 8,
@@ -753,6 +780,40 @@ describe("Phase 3: Online Providers (Mocked Fetch), Session Persistence & Router
     expect(NameCondenser.condense("Tyler 146.940", tightSpec)).toBe("Tyler694");
     expect(NameCondenser.applyHardwareCharRules("A@B$C%D", tightSpec)).toBe("A-B-C-D");
     expect(NameCondenser.applyHardwareCharRules("@@@", { ...tightSpec, allowedSpecialChars: "" })).toBe("CH");
+
+    expect(sanitizeHttpUrl("https://w5cdn.org/plan")).toBe("https://w5cdn.org/plan");
+    expect(sanitizeHttpUrl("javascript:alert(1)")).toBeNull();
+    expect(sanitizeHttpUrl("")).toBeNull();
+    expect(sanitizeHttpUrl(null)).toBeNull();
+    expect(cleanFreqDisplay(146.94)).toBe("146.94000");
+    expect(cleanFreqDisplay(Number.NaN)).toBe("0.00000");
+    expect(channelIsSimplex({ rxFreq: 146.52, txFreq: 146.52, offsetDir: "off" })).toBe(true);
+    for (const [f, b] of [
+      [162.55, "WX"],
+      [121.5, "Airband"],
+      [29.6, "10m"],
+      [52.525, "6m"],
+      [146.52, "2m"],
+      [223.5, "1.25m"],
+      [446.0, "70cm"],
+      [462.675, "GMRS"],
+      [902.0, "Other"],
+    ] as const) {
+      expect(channelBand(f)).toBe(b);
+    }
+
+    expect(sanitizeChannelsForRadio(channels, null).channels).toHaveLength(2);
+    const filtered = sanitizeChannelsForRadio(
+      [
+        ...channels,
+        { ...channels[0], name: "6m Call", rxFreq: 52.525, txFreq: 52.525 },
+        { ...channels[0], name: "Air Call", rxFreq: 146.52, mode: "P25" },
+      ],
+      { ...sampleSpec, maxChannels: 1, supportedBands: ["2m"], supportedModes: ["FM"] }
+    );
+    expect(filtered.channels).toHaveLength(1);
+    expect(filtered.droppedCount).toBe(3);
+    expect(filtered.truncatedCount).toBe(0);
   });
 
   it("serves static assets, CSV/YAML/ZIP downloads, favicon fallback, and 404s via startTestServer", async () => {
