@@ -47,3 +47,7 @@ npm run package:dir    # Unpacked Electron build (local smoke test)
 npm run package:win    # Windows NSIS installer
 npm run package:linux  # Linux AppImage
 ```
+
+## Manual UI & Release QA
+
+- Follow [docs/MANUAL_UI_TEST_PLAN.md](docs/MANUAL_UI_TEST_PLAN.md) before cutting releases, and keep it updated whenever UI features, YAML schemas, or cross-app workflows change.
