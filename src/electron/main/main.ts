@@ -213,6 +213,7 @@ function createMainWindow(isSmokeTest: boolean): BrowserWindow {
     win.maximize();
   }
 
+  let boundsSaveTimer: NodeJS.Timeout | null = null;
   const persistWindowBounds = () => {
     if (isSmokeTest || win.isDestroyed()) return;
     const isMax = win.isMaximized();
@@ -225,9 +226,16 @@ function createMainWindow(isSmokeTest: boolean): BrowserWindow {
       isMaximized: isMax,
     });
   };
-  win.on("resize", persistWindowBounds);
-  win.on("move", persistWindowBounds);
-  win.on("close", persistWindowBounds);
+  const schedulePersistWindowBounds = () => {
+    if (boundsSaveTimer) clearTimeout(boundsSaveTimer);
+    boundsSaveTimer = setTimeout(persistWindowBounds, 300);
+  };
+  win.on("resize", schedulePersistWindowBounds);
+  win.on("move", schedulePersistWindowBounds);
+  win.on("close", () => {
+    if (boundsSaveTimer) clearTimeout(boundsSaveTimer);
+    persistWindowBounds();
+  });
 
   win.setMenuBarVisibility(false);
   attachContextMenu(win);

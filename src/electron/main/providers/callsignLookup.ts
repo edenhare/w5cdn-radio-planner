@@ -3,6 +3,8 @@
  * Uses `assertSafeXml` and `extractXmlTag` from `w5cdn-suite-core`.
  */
 
+import fs from "node:fs";
+import path from "node:path";
 import {
   assertSafeXml,
   extractXmlTag as coreExtractXmlTag,
@@ -10,7 +12,22 @@ import {
   writeSharedOperatorCache,
 } from "w5cdn-suite-core";
 
-const USER_AGENT = "W5CDN-RadioPlanner/0.3.2";
+function resolveUserAgent(): string {
+  for (const rel of ["../../../package.json", "../../../../package.json", "package.json"]) {
+    try {
+      const p = path.resolve(__dirname, rel);
+      if (fs.existsSync(p)) {
+        const pkg = JSON.parse(fs.readFileSync(p, "utf-8")) as { version?: string };
+        if (pkg?.version) return `W5CDN-RadioPlanner/${pkg.version}`;
+      }
+    } catch {
+      // continue
+    }
+  }
+  return "W5CDN-RadioPlanner/0.4.0";
+}
+
+const USER_AGENT = resolveUserAgent();
 
 function extractXmlTag(xml: string, tag: string): string | null {
   assertSafeXml(xml);
@@ -213,7 +230,7 @@ export class CallsignLookupService {
         license_class: result.licenseClass,
         email: "",
         source: result.source.toLowerCase().includes("qrz") ? "qrz" : "callook",
-      });
+      }, { ttlDays });
     }
     return result;
   }
