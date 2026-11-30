@@ -1,4 +1,23 @@
 /**
+ * @file src/electron/main/exporters.ts — Module src/electron/main/exporters.ts for the W5CDN Amateur Radio Desktop Suite.
+ * @project W5CDN RadioPlanner (w5cdn-radio-planner)
+ * @author Eden Blackfoot-Hare (Eden Hare), W5CDN
+ * @copyright Copyright (C) 2026 Eden Blackfoot-Hare (Eden Hare), W5CDN. All rights reserved.
+ * @license GPL-3.0-only
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+/**
  * Codeplug CSV Exporters: CHIRP (21-column standard), RT Systems, and Generic CSV.
  */
 
@@ -70,6 +89,10 @@ export const DEFAULT_GENERIC_COLUMNS = [
   "Comment",
 ] as const;
 
+/**
+ * Handles CSV escape field.
+ * @param val — val input parameter.
+ */
 function csvEscapeField(val: string | number | null | undefined): string {
   const s = val === null || val === undefined ? "" : String(val);
   if (s.includes(",") || s.includes('"') || s.includes("\n") || s.includes("\r")) {
@@ -78,10 +101,19 @@ function csvEscapeField(val: string | number | null | undefined): string {
   return s;
 }
 
+/**
+ * Handles to CSV line.
+ * @param fields — fields input parameter.
+ */
 function toCsvLine(fields: Array<string | number | null | undefined>): string {
   return fields.map(csvEscapeField).join(",");
 }
 
+/**
+ * Handles prepare channels for export.
+ * @param channels — channels input parameter.
+ * @param spec — spec input parameter.
+ */
 export function prepareChannelsForExport(channels: RadioChannel[], spec: TargetRadioSpec): RadioChannel[] {
   const startChannel = Math.max(0, spec.startChannel ?? 1);
   const maxChannels = Math.max(1, spec.maxChannels || 999);
@@ -93,6 +125,11 @@ export function prepareChannelsForExport(channels: RadioChannel[], spec: TargetR
   }));
 }
 
+/**
+ * Exports chirp CSV.
+ * @param channels — channels input parameter.
+ * @param spec — spec input parameter.
+ */
 export function exportChirpCsv(channels: RadioChannel[], spec: TargetRadioSpec): string {
   const prepared = prepareChannelsForExport(channels, spec);
   const lines: string[] = [toCsvLine([...CHIRP_COLUMNS])];
@@ -183,6 +220,11 @@ export function exportChirpCsv(channels: RadioChannel[], spec: TargetRadioSpec):
   return `${lines.join("\n")}\n`;
 }
 
+/**
+ * Exports rt systems CSV.
+ * @param channels — channels input parameter.
+ * @param spec — spec input parameter.
+ */
 export function exportRtSystemsCsv(channels: RadioChannel[], spec: TargetRadioSpec): string {
   const prepared = prepareChannelsForExport(channels, spec);
   const columns = spec.columns && spec.columns.length > 0 ? spec.columns : [...DEFAULT_RT_SYSTEMS_COLUMNS];
@@ -252,6 +294,11 @@ export function exportRtSystemsCsv(channels: RadioChannel[], spec: TargetRadioSp
   return `${lines.join("\n")}\n`;
 }
 
+/**
+ * Exports generic CSV.
+ * @param channels — channels input parameter.
+ * @param spec — spec input parameter.
+ */
 export function exportGenericCsv(channels: RadioChannel[], spec: TargetRadioSpec): string {
   const prepared = prepareChannelsForExport(channels, spec);
   const columns = spec.columns && spec.columns.length > 0 ? spec.columns : [...DEFAULT_GENERIC_COLUMNS];
@@ -286,6 +333,11 @@ export function exportGenericCsv(channels: RadioChannel[], spec: TargetRadioSpec
   return `${lines.join("\n")}\n`;
 }
 
+/**
+ * Resolves CIR field value.
+ * @param ch — ch input parameter.
+ * @param mapping — mapping input parameter.
+ */
 function resolveCirFieldValue(ch: RadioChannel, mapping: CustomColumnMapping): string {
   const dec =
     typeof mapping.decimals === "number" && Number.isInteger(mapping.decimals) && mapping.decimals >= 0 && mapping.decimals <= 8
@@ -428,6 +480,11 @@ function resolveCirFieldValue(ch: RadioChannel, mapping: CustomColumnMapping): s
   return csvSafeCell(raw);
 }
 
+/**
+ * Exports custom CPS CSV.
+ * @param channels — channels input parameter.
+ * @param spec — spec input parameter.
+ */
 export function exportCustomCpsCsv(channels: RadioChannel[], spec: TargetRadioSpec): string {
   const mappings = spec.columnMappings && spec.columnMappings.length > 0 ? spec.columnMappings : null;
   if (!mappings) {
@@ -441,6 +498,12 @@ export function exportCustomCpsCsv(channels: RadioChannel[], spec: TargetRadioSp
   return `${lines.join("\n")}\n`;
 }
 
+/**
+ * Exports codeplug CSV.
+ * @param channels — channels input parameter.
+ * @param spec — spec input parameter.
+ * @param formatType — format type input parameter.
+ */
 export function exportCodeplugCsv(channels: RadioChannel[], spec: TargetRadioSpec, formatType = "RT_SYSTEMS"): string {
   const fmt = (formatType || spec.programmerType || "RT_SYSTEMS").trim().toUpperCase();
   if (fmt === "CHIRP") {

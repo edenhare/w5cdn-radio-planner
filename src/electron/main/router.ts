@@ -1,4 +1,23 @@
 /**
+ * @file src/electron/main/router.ts — In-process REST-like API router dispatching /api/* requests to Net Logger domain services.
+ * @project W5CDN RadioPlanner (w5cdn-radio-planner)
+ * @author Eden Blackfoot-Hare (Eden Hare), W5CDN
+ * @copyright Copyright (C) 2026 Eden Blackfoot-Hare (Eden Hare), W5CDN. All rights reserved.
+ * @license GPL-3.0-only
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+/**
  * In-Process API Router for W5CDN RadioPlanner.
  * Implements 100% parity with all 33 original REST endpoints PLUS hand-editable YAML export/import
  * endpoints with strict line/column & field-level schema validation.
@@ -70,6 +89,9 @@ import {
 } from "./updater";
 import { CodeplugState, WebWorkspace, channelDeleteKey } from "./workspace";
 
+/**
+ * Data contract and TypeScript shape for router request.
+ */
 export interface RouterRequest {
   method: string;
   pathname: string;
@@ -78,6 +100,9 @@ export interface RouterRequest {
   bodyBuffer?: Buffer;
 }
 
+/**
+ * Data contract and TypeScript shape for router response.
+ */
 export interface RouterResponse {
   status: number;
   headers: Record<string, string>;
@@ -86,6 +111,9 @@ export interface RouterResponse {
 
 const APP_TITLE = "W5CDN RadioPlanner";
 
+/**
+ * Reads app version.
+ */
 function readAppVersion(): string {
   try {
     const pkgCandidates = [
@@ -105,6 +133,11 @@ function readAppVersion(): string {
   return "0.2.0";
 }
 
+/**
+ * Handles JSON response.
+ * @param data — data input parameter.
+ * @param status — status input parameter.
+ */
 function jsonResponse(data: unknown, status = 200): RouterResponse {
   return {
     status,
@@ -113,6 +146,12 @@ function jsonResponse(data: unknown, status = 200): RouterResponse {
   };
 }
 
+/**
+ * Handles text download response.
+ * @param content — content input parameter.
+ * @param contentType — content type input parameter.
+ * @param filename — filename input parameter.
+ */
 function textDownloadResponse(content: string, contentType: string, filename: string): RouterResponse {
   const safeName = sanitizeFilename(filename, "export.txt");
   return {
@@ -125,6 +164,10 @@ function textDownloadResponse(content: string, contentType: string, filename: st
   };
 }
 
+/**
+ * Parses JSON body.
+ * @param bodyText — body text input parameter.
+ */
 function parseJsonBody(bodyText?: string): Record<string, unknown> {
   if (!bodyText || !bodyText.trim()) return {};
   try {
@@ -213,6 +256,11 @@ function computeBandCountsAndMapChannels(
   return { bandCounts: counts, mapChannels };
 }
 
+/**
+ * Builds naming previews.
+ * @param spec — spec input parameter.
+ * @param mode — mode input parameter.
+ */
 function buildNamingPreviews(spec: TargetRadioSpec, mode = "ROUTE_CORRIDOR"): Array<Record<string, string>> {
   if (mode.toUpperCase() === "AVIATION_PLANNER") {
     const sampleAir: RadioChannel = {
@@ -287,6 +335,10 @@ function buildNamingPreviews(spec: TargetRadioSpec, mode = "ROUTE_CORRIDOR"): Ar
   }));
 }
 
+/**
+ * Handles serialize channel.
+ * @param ch — ch input parameter.
+ */
 function serializeChannel(ch: RadioChannel): Record<string, unknown> {
   return {
     ...ch,
@@ -295,6 +347,11 @@ function serializeChannel(ch: RadioChannel): Record<string, unknown> {
   };
 }
 
+/**
+ * Handles default export filename.
+ * @param recipe — recipe input parameter.
+ * @param spec — spec input parameter.
+ */
 function defaultExportFilename(recipe: RadioPlannerRecipe, spec: TargetRadioSpec): string {
   const now = new Date();
   const mm = String(now.getMonth() + 1).padStart(2, "0");
@@ -304,6 +361,11 @@ function defaultExportFilename(recipe: RadioPlannerRecipe, spec: TargetRadioSpec
   return `${sanitizeFilename(recipe.name, "codeplug")}-${spec.id}-${prog}-${mm}${dd}${yy}.csv`;
 }
 
+/**
+ * Handles has band.
+ * @param bands — bands input parameter.
+ * @param target — target input parameter.
+ */
 function hasBand(bands: readonly string[], target: string): boolean {
   const needle = target.trim().toLowerCase();
   return bands.some((b) => String(b).trim().toLowerCase() === needle);
@@ -338,6 +400,12 @@ function filterBandsForSpec(
   return out;
 }
 
+/**
+ * Handles default bands for radio.
+ * @param spec — spec input parameter.
+ * @param mode — mode input parameter.
+ * @param sequenceOrder — sequence order input parameter.
+ */
 function defaultBandsForRadio(spec: TargetRadioSpec, mode: string, sequenceOrder: string[] = []): string[] {
   if (mode.toUpperCase() === "AVIATION_PLANNER") {
     const hasTemplates = sequenceOrder.some((k) => k.startsWith("TEMPLATE:"));
@@ -354,6 +422,11 @@ function defaultBandsForRadio(spec: TargetRadioSpec, mode: string, sequenceOrder
   return defaultAmateur.length > 0 ? defaultAmateur : [...spec.supportedBands];
 }
 
+/**
+ * Handles renumber channels.
+ * @param channels — channels input parameter.
+ * @param startSlot — start slot input parameter.
+ */
 function renumberChannels(channels: RadioChannel[], startSlot: number): RadioChannel[] {
   return channels.map((ch, idx) => ({ ...ch, number: startSlot + idx }));
 }
@@ -488,6 +561,10 @@ function parseNetLoggerJsonToTemplate(opts: {
   };
 }
 
+/**
+ * Formats pocket location.
+ * @param ch — ch input parameter.
+ */
 function formatPocketLocation(ch: RadioChannel): string {
   if (ch.specialType === "AVIATION" && ch.comment) return ch.comment;
   if (ch.city && ch.state) return `${ch.city}, ${ch.state}`;
@@ -577,6 +654,9 @@ function buildPocketCardText(
   return `${lines.join("\n")}\n`;
 }
 
+/**
+ * Encapsulates API router state, persistence, and domain operations.
+ */
 export class ApiRouter {
   readonly workspace: WebWorkspace;
   readonly appVersion: string;
@@ -603,16 +683,28 @@ export class ApiRouter {
     });
   }
 
+  /**
+   * Sets suite discovery options.
+   * @param patch — patch input parameter.
+   */
   setSuiteDiscoveryOptions(patch: Partial<SuiteDiscoveryOptions>): void {
     this.suiteDiscoveryOpts = { ...this.suiteDiscoveryOpts, ...patch, currentAppId: "RadioPlanner" };
   }
 
+  /**
+   * Handles smart default naming.
+   * @param spec — spec input parameter.
+   * @param mode — mode input parameter.
+   */
   private smartDefaultNaming(spec: TargetRadioSpec, mode: string): string {
     if (mode.toUpperCase() === "AVIATION_PLANNER") return "IDENT_TYPE";
     if (spec.maxNameLength <= 6) return "CALLSIGN";
     return this.workspace.prefsMgr.preferences.channelNamingFormat || "CITY_FREQ";
   }
 
+  /**
+   * Handles serialize preferences.
+   */
   private serializePreferences(): Record<string, unknown> {
     const prefs = this.workspace.prefsMgr.preferences;
     const tokens = this.workspace.prefsMgr.tokens;
@@ -654,6 +746,9 @@ export class ApiRouter {
     };
   }
 
+  /**
+   * Handles serialize radios.
+   */
   private serializeRadios(): Array<Record<string, unknown>> {
     return this.workspace.radioMgr.listRadios().map((spec) => ({
       ...spec,
@@ -661,6 +756,9 @@ export class ApiRouter {
     }));
   }
 
+  /**
+   * Handles serialize templates.
+   */
   private serializeTemplates(): Array<Record<string, unknown>> {
     this.workspace.templateMgr.reload();
     return this.workspace.templateMgr.listTemplates().map((tpl) => {
@@ -700,6 +798,9 @@ export class ApiRouter {
     });
   }
 
+  /**
+   * Handles serialize recipes.
+   */
   private serializeRecipes(): Array<Record<string, unknown>> {
     return this.workspace.recipeMgr.listRecipes().map(({ filename, recipe }) => ({
       filename,
@@ -714,6 +815,9 @@ export class ApiRouter {
     }));
   }
 
+  /**
+   * Refreshs active session for radio changes.
+   */
   private refreshActiveSessionForRadioChanges(): void {
     const sess = this.workspace.session;
     if (!sess.recipe || !sess.codeplug || !sess.radio_spec) return;
@@ -746,6 +850,10 @@ export class ApiRouter {
     this.workspace.reconcileSessionRadioSpec();
   }
 
+  /**
+   * Handles serialize active plan.
+   * @param message — message input parameter.
+   */
   private serializeActivePlan(message = ""): Record<string, unknown> {
     const sess = this.workspace.session;
     if (!sess.recipe || !sess.codeplug || !sess.radio_spec) {
@@ -774,6 +882,10 @@ export class ApiRouter {
     };
   }
 
+  /**
+   * Handles asynchronously.
+   * @param req — req input parameter.
+   */
   async handle(req: RouterRequest): Promise<RouterResponse> {
     const method = req.method.toUpperCase();
     const p = req.pathname.replace(/\/+$/, "") || "/";
@@ -1342,6 +1454,10 @@ export class ApiRouter {
     }
   }
 
+  /**
+   * Handles plan generate asynchronously.
+   * @param body — body input parameter.
+   */
   private async handlePlanGenerate(body: Record<string, unknown>): Promise<Record<string, unknown>> {
     const mode = String(body.mode ?? "ROUTE_CORRIDOR").trim().toUpperCase();
     if (mode !== "ROUTE_CORRIDOR" && mode !== "PROXIMITY_SEARCH" && mode !== "AVIATION_PLANNER") {
@@ -1744,6 +1860,10 @@ export class ApiRouter {
     );
   }
 
+  /**
+   * Handles codeplug update.
+   * @param body — body input parameter.
+   */
   private handleCodeplugUpdate(body: Record<string, unknown>): Record<string, unknown> {
     const sess = this.workspace.session;
     if (!sess.recipe || !sess.codeplug) {
@@ -1886,6 +2006,10 @@ export class ApiRouter {
     );
   }
 
+  /**
+   * Handles delete channels.
+   * @param body — body input parameter.
+   */
   private handleDeleteChannels(body: Record<string, unknown>): Record<string, unknown> {
     const sess = this.workspace.session;
     if (!sess.codeplug || !sess.recipe || !sess.radio_spec) {
@@ -1933,6 +2057,9 @@ export class ApiRouter {
     );
   }
 
+  /**
+   * Handles undo delete.
+   */
   private handleUndoDelete(): Record<string, unknown> {
     const sess = this.workspace.session;
     if (!sess.codeplug || !sess.recipe || !sess.radio_spec) {
@@ -1962,6 +2089,11 @@ export class ApiRouter {
     return this.serializeActivePlan(`Undid: ${snap.label} (${restored.length} channels).`);
   }
 
+  /**
+   * Handles edit channel.
+   * @param slot — slot input parameter.
+   * @param body — body input parameter.
+   */
   private handleEditChannel(slot: number, body: Record<string, unknown>): Record<string, unknown> {
     const sess = this.workspace.session;
     if (!sess.codeplug || !sess.recipe || !sess.radio_spec) {
@@ -2094,6 +2226,10 @@ export class ApiRouter {
     return this.serializeActivePlan(`Updated channel slot #${slot} (${edited.name}).`);
   }
 
+  /**
+   * Handles channel net logger preset.
+   * @param slot — slot input parameter.
+   */
   private handleChannelNetLoggerPreset(slot: number): Record<string, unknown> {
     const cp = this.workspace.session.codeplug;
     if (!cp) throw new ApiError(400, "No active codeplug session.");
@@ -2130,6 +2266,9 @@ export class ApiRouter {
     };
   }
 
+  /**
+   * Handles expand DMR.
+   */
   private handleExpandDmr(): Record<string, unknown> {
     const sess = this.workspace.session;
     if (!sess.codeplug || !sess.recipe || !sess.radio_spec) {
@@ -2164,6 +2303,9 @@ export class ApiRouter {
     return this.serializeActivePlan(msg);
   }
 
+  /**
+   * Handles codeplug report.
+   */
   private handleCodeplugReport(): Record<string, unknown> {
     const sess = this.workspace.session;
     if (!sess.codeplug || !sess.recipe || !sess.radio_spec) {
@@ -2218,6 +2360,10 @@ export class ApiRouter {
     };
   }
 
+  /**
+   * Handles codeplug export.
+   * @param body — body input parameter.
+   */
   private handleCodeplugExport(body: Record<string, unknown>): RouterResponse {
     const sess = this.workspace.session;
     if (!sess.codeplug || !sess.radio_spec) {
@@ -2244,6 +2390,10 @@ export class ApiRouter {
     return textDownloadResponse(csvContent, "text/csv; charset=utf-8", safeName);
   }
 
+  /**
+   * Handles save template.
+   * @param body — body input parameter.
+   */
   private handleSaveTemplate(body: Record<string, unknown>): Record<string, unknown> {
     const cleanId = sanitizeSlug(String(body.id ?? ""), "");
     if (!cleanId) throw new ApiError(400, "Template ID slug is required.");
@@ -2325,6 +2475,10 @@ export class ApiRouter {
     };
   }
 
+  /**
+   * Handles import template.
+   * @param body — body input parameter.
+   */
   private handleImportTemplate(body: Record<string, unknown>): Record<string, unknown> {
     const cleanId = sanitizeSlug(String(body.id ?? ""), "");
     if (!cleanId) throw new ApiError(400, "Template ID slug is required.");
@@ -2367,6 +2521,10 @@ export class ApiRouter {
     };
   }
 
+  /**
+   * Handles save radio.
+   * @param body — body input parameter.
+   */
   private handleSaveRadio(body: Record<string, unknown>): Record<string, unknown> {
     const cleanId = sanitizeSlug(String(body.id ?? ""), "");
     if (!cleanId) throw new ApiError(400, "Unique radio ID slug is required.");
@@ -2467,6 +2625,9 @@ export class ApiRouter {
     };
   }
 
+  /**
+   * Handles update check asynchronously.
+   */
   private async handleUpdateCheck(): Promise<Record<string, unknown>> {
     const res = await checkForUpdate({
       currentVersion: this.appVersion,
@@ -2476,6 +2637,9 @@ export class ApiRouter {
     return { ...res };
   }
 
+  /**
+   * Handles update apply asynchronously.
+   */
   private async handleUpdateApply(): Promise<Record<string, unknown>> {
     const info = await checkForUpdate({
       currentVersion: this.appVersion,

@@ -1,4 +1,23 @@
 /**
+ * @file src/electron/main/updater.ts — Module src/electron/main/updater.ts for the W5CDN Amateur Radio Desktop Suite.
+ * @project W5CDN RadioPlanner (w5cdn-radio-planner)
+ * @author Eden Blackfoot-Hare (Eden Hare), W5CDN
+ * @copyright Copyright (C) 2026 Eden Blackfoot-Hare (Eden Hare), W5CDN. All rights reserved.
+ * @license GPL-3.0-only
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+/**
  * Dual-Mode Application Self-Update Engine for W5CDN RadioPlanner.
  * Delegates core update checking, SHA-256 verification, and staging to `w5cdn-suite-core`.
  */
@@ -48,6 +67,9 @@ export {
   type UpdateCheckResult,
 };
 
+/**
+ * Gets update repo.
+ */
 export function getUpdateRepo(): string {
   const configured = (process.env.RADIOPLANNER_UPDATE_REPO || "").trim();
   if (configured && REPO_SLUG_RE.test(configured)) {
@@ -56,10 +78,19 @@ export function getUpdateRepo(): string {
   return DEFAULT_UPDATE_REPO;
 }
 
+/**
+ * Detects install mode.
+ * @param projectDir — project dir input parameter.
+ */
 export function detectInstallMode(projectDir: string = process.cwd()): InstallMode {
   return coreDetectInstallMode(projectDir, "RADIOPLANNER_INSTALL_MODE");
 }
 
+/**
+ * Creates pre update backup asynchronously.
+ * @param workspace — workspace input parameter.
+ * @param appVersion — app version input parameter.
+ */
 export async function createPreUpdateBackup(workspace: WebWorkspace, appVersion: string): Promise<string | null> {
   try {
     fs.mkdirSync(workspace.baseDir, { recursive: true });

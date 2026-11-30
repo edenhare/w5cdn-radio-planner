@@ -1,4 +1,23 @@
 /**
+ * @file src/electron/main/testServer.ts — Ephemeral localhost HTTP server adapter used exclusively by headless Playwright E2E tests in CI.
+ * @project W5CDN RadioPlanner (w5cdn-radio-planner)
+ * @author Eden Blackfoot-Hare (Eden Hare), W5CDN
+ * @copyright Copyright (C) 2026 Eden Blackfoot-Hare (Eden Hare), W5CDN. All rights reserved.
+ * @license GPL-3.0-only
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+/**
  * Ephemeral Localhost HTTP Server Adapter for Playwright E2E & Integration Tests.
  * Serves the exact same ApiRouter and static UI directory used by the Electron app:// protocol.
  */
@@ -22,6 +41,9 @@ const MIME_TYPES: Record<string, string> = {
   ".yaml": "application/x-yaml; charset=utf-8",
 };
 
+/**
+ * Data contract and TypeScript shape for test server handle.
+ */
 export interface TestServerHandle {
   server: http.Server;
   url: string;

@@ -1,4 +1,23 @@
 /**
+ * @file src/electron/main/providers/geocoding.ts — Module src/electron/main/providers/geocoding.ts for the W5CDN Amateur Radio Desktop Suite.
+ * @project W5CDN RadioPlanner (w5cdn-radio-planner)
+ * @author Eden Blackfoot-Hare (Eden Hare), W5CDN
+ * @copyright Copyright (C) 2026 Eden Blackfoot-Hare (Eden Hare), W5CDN. All rights reserved.
+ * @license GPL-3.0-only
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+/**
  * Offline & Online Geocoding, Haversine distance, Cross-Track distance, and IP Geolocation.
  */
 
@@ -13,6 +32,9 @@ const USER_AGENT = "W5CDN-RadioPlanner/0.2.0 (Amateur Radio Codeplug Studio)";
 
 let offlineCitiesCache: Record<string, [number, number]> | null = null;
 
+/**
+ * Gets offline cities.
+ */
 export function getOfflineCities(): Record<string, [number, number]> {
   if (offlineCitiesCache) return offlineCitiesCache;
   try {
@@ -26,6 +48,9 @@ export function getOfflineCities(): Record<string, [number, number]> {
   }
 }
 
+/**
+ * Encapsulates geocoding provider state, persistence, and domain operations.
+ */
 export class GeocodingProvider {
   private memoryCache = new Map<string, [number, number]>();
   private offlineOnly: boolean;
@@ -34,6 +59,10 @@ export class GeocodingProvider {
     this.offlineOnly = offlineOnly;
   }
 
+  /**
+   * Lookups offline.
+   * @param query — query input parameter.
+   */
   private lookupOffline(query: string): [number, number] | null {
     const cities = getOfflineCities();
     const cleaned = query.trim().toLowerCase();

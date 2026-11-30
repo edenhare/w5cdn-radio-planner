@@ -1,4 +1,23 @@
 /**
+ * @file src/electron/main/engines/sequence.ts — Module src/electron/main/engines/sequence.ts for the W5CDN Amateur Radio Desktop Suite.
+ * @project W5CDN RadioPlanner (w5cdn-radio-planner)
+ * @author Eden Blackfoot-Hare (Eden Hare), W5CDN
+ * @copyright Copyright (C) 2026 Eden Blackfoot-Hare (Eden Hare), W5CDN. All rights reserved.
+ * @license GPL-3.0-only
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+/**
  * Sequence Organizer & Channel Assembly Engine.
  * Merges sequence blocks (templates + primary plan), filters for radio hardware & bands/modes,
  * deduplicates, condenses LCD names, and renumbers slots starting at radioSpec.startChannel.
@@ -11,6 +30,9 @@ import { RadioChannel, TargetRadioSpec, createRadioChannel } from "../../shared/
 import { NameCondenser } from "../condenser";
 import { resolveResourcesDir } from "../paths";
 
+/**
+ * Data contract and TypeScript shape for special channels resource.
+ */
 interface SpecialChannelsResource {
   calling: Array<Partial<RadioChannel> & { name: string; rxFreq: number }>;
   weather: Array<Partial<RadioChannel> & { name: string; rxFreq: number }>;
@@ -18,6 +40,9 @@ interface SpecialChannelsResource {
 
 let specialChannelsCache: SpecialChannelsResource | null = null;
 
+/**
+ * Loads special channels.
+ */
 function loadSpecialChannels(): SpecialChannelsResource {
   if (specialChannelsCache) return specialChannelsCache;
   try {
@@ -29,10 +54,16 @@ function loadSpecialChannels(): SpecialChannelsResource {
   return specialChannelsCache;
 }
 
+/**
+ * Gets national calling channels.
+ */
 export function getNationalCallingChannels(): RadioChannel[] {
   return loadSpecialChannels().calling.map((c) => createRadioChannel(c));
 }
 
+/**
+ * Gets noaa WX channels.
+ */
 export function getNoaaWxChannels(): RadioChannel[] {
   return loadSpecialChannels().weather.map((c) => createRadioChannel(c));
 }
@@ -85,11 +116,17 @@ export function filterChannelsForRadio(
   });
 }
 
+/**
+ * Data contract and TypeScript shape for template lookup.
+ */
 export interface TemplateLookup {
   hasTemplate(id: string): boolean;
   getTemplateChannels(id: string): RadioChannel[];
 }
 
+/**
+ * Data contract and TypeScript shape for assemble options.
+ */
 export interface AssembleOptions {
   codeplugName: string;
   sequenceKeys: string[];
@@ -103,6 +140,9 @@ export interface AssembleOptions {
   namingFormat?: string;
 }
 
+/**
+ * Encapsulates sequence organizer state, persistence, and domain operations.
+ */
 export class SequenceOrganizer {
   static assemble(opts: AssembleOptions): { name: string; channels: RadioChannel[] } {
     const customMap = opts.customTemplates ?? {};

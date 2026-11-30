@@ -1,4 +1,23 @@
 /**
+ * @file src/electron/shared/sanitize.ts — String sanitization, UTC timestamp formatters, and CSV/HTML escaping helpers.
+ * @project W5CDN RadioPlanner (w5cdn-radio-planner)
+ * @author Eden Blackfoot-Hare (Eden Hare), W5CDN
+ * @copyright Copyright (C) 2026 Eden Blackfoot-Hare (Eden Hare), W5CDN. All rights reserved.
+ * @license GPL-3.0-only
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+/**
  * Sanitization, frequency-band classification, CSV safety, and path-safety helpers.
  */
 
@@ -23,12 +42,21 @@ export {
   utcNowIso,
 };
 
+/**
+ * Cleans single line.
+ * @param value — value input parameter.
+ * @param maxLen — max len input parameter.
+ */
 export function cleanSingleLine(value: unknown, maxLen = 256): string {
   if (value === null || value === undefined) return "";
   const cleaned = String(value).replace(CONTROL_CHARS_RE, "").replace(/[\r\n]+/g, " ").trim();
   return cleaned.length > maxLen ? cleaned.slice(0, maxLen) : cleaned;
 }
 
+/**
+ * Sanitizes HTTP URL.
+ * @param rawUrl — raw URL input parameter.
+ */
 export function sanitizeHttpUrl(rawUrl: unknown): string | null {
   if (typeof rawUrl !== "string") return null;
   const trimmed = rawUrl.trim();
@@ -44,10 +72,18 @@ export function sanitizeHttpUrl(rawUrl: unknown): string | null {
   }
 }
 
+/**
+ * Handles channel is simplex.
+ * @param ch — ch input parameter.
+ */
 export function channelIsSimplex(ch: Pick<RadioChannel, "rxFreq" | "txFreq" | "offsetDir">): boolean {
   return Math.abs(ch.rxFreq - ch.txFreq) < 1e-5 || ch.offsetDir === "off";
 }
 
+/**
+ * Handles channel band.
+ * @param rxFreq — rx freq input parameter.
+ */
 export function channelBand(rxFreq: number): string {
   if (rxFreq >= 161.0 && rxFreq <= 163.0) return "WX";
   if (rxFreq >= 108.0 && rxFreq <= 137.0) return "Airband";
@@ -60,6 +96,10 @@ export function channelBand(rxFreq: number): string {
   return "Other";
 }
 
+/**
+ * Cleans freq display.
+ * @param freq — freq input parameter.
+ */
 export function cleanFreqDisplay(freq: number): string {
   if (!Number.isFinite(freq)) return "0.00000";
   return freq.toFixed(5);

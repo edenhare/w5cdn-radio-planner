@@ -1,9 +1,31 @@
 /**
+ * @file src/electron/main/providers/radioId.ts — Module src/electron/main/providers/radioId.ts for the W5CDN Amateur Radio Desktop Suite.
+ * @project W5CDN RadioPlanner (w5cdn-radio-planner)
+ * @author Eden Blackfoot-Hare (Eden Hare), W5CDN
+ * @copyright Copyright (C) 2026 Eden Blackfoot-Hare (Eden Hare), W5CDN. All rights reserved.
+ * @license GPL-3.0-only
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+/**
  * RadioID.net DMR Callsign Lookup and Talkgroup Expansion Helper.
  */
 
 import { RadioChannel } from "../../shared/types";
 
+/**
+ * Data contract and TypeScript shape for DMR talkgroup.
+ */
 export interface DmrTalkgroup {
   name: string;
   tgId: string;
@@ -18,6 +40,9 @@ export const DEFAULT_DMR_TALKGROUPS: DmrTalkgroup[] = [
   { name: "TAC 310", tgId: "310", timeSlot: 1 },
 ];
 
+/**
+ * Data contract and TypeScript shape for radio ID result.
+ */
 export interface RadioIdResult {
   callsign: string;
   dmrId: string;
@@ -28,6 +53,9 @@ export interface RadioIdResult {
   country: string;
 }
 
+/**
+ * Encapsulates radio ID provider state, persistence, and domain operations.
+ */
 export class RadioIdProvider {
   private offlineOnly: boolean;
 
@@ -35,6 +63,10 @@ export class RadioIdProvider {
     this.offlineOnly = offlineOnly;
   }
 
+  /**
+   * Lookups callsign asynchronously.
+   * @param callsign — callsign input parameter.
+   */
   async lookupCallsign(callsign: string): Promise<RadioIdResult | null> {
     const clean = (callsign || "").trim().toUpperCase();
     if (!clean || this.offlineOnly) return null;

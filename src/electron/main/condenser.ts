@@ -1,4 +1,23 @@
 /**
+ * @file src/electron/main/condenser.ts — Module src/electron/main/condenser.ts for the W5CDN Amateur Radio Desktop Suite.
+ * @project W5CDN RadioPlanner (w5cdn-radio-planner)
+ * @author Eden Blackfoot-Hare (Eden Hare), W5CDN
+ * @copyright Copyright (C) 2026 Eden Blackfoot-Hare (Eden Hare), W5CDN. All rights reserved.
+ * @license GPL-3.0-only
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+/**
  * Intelligent Name Condensation Algorithm for target radio LCD displays.
  * Exact TypeScript port of core/sanitizers/condenser.py.
  */
@@ -49,6 +68,10 @@ export const ABBREVIATIONS: Record<string, string> = {
   CLNC: "CL",
 };
 
+/**
+ * Handles is title word.
+ * @param w — w input parameter.
+ */
 function isTitleWord(w: string): boolean {
   if (!w) return false;
   const first = w[0];
@@ -56,16 +79,33 @@ function isTitleWord(w: string): boolean {
   return first === first.toUpperCase() && first !== first.toLowerCase() && rest === rest.toLowerCase();
 }
 
+/**
+ * Handles capitalize.
+ * @param w — w input parameter.
+ */
 function capitalize(w: string): string {
   if (!w) return w;
   return w[0].toUpperCase() + w.slice(1).toLowerCase();
 }
 
+/**
+ * Handles is alnum.
+ * @param ch — ch input parameter.
+ */
 function isAlnum(ch: string): boolean {
   return /^[a-zA-Z0-9]$/.test(ch);
 }
 
+/**
+ * Encapsulates name condenser state, persistence, and domain operations.
+ */
 export class NameCondenser {
+  /**
+   * Formats city frequency.
+   * @param city — city input parameter.
+   * @param rxFreq — rx freq input parameter.
+   * @param spec — spec input parameter.
+   */
   static formatCityFrequency(city: string, rxFreq: number, spec: TargetRadioSpec): string {
     const intPart = Math.trunc(rxFreq);
     const digitBefore = Math.abs(intPart) % 10;
@@ -89,6 +129,12 @@ export class NameCondenser {
     return this.applyHardwareCharRules(`${shortenedCity}${suffix}`, spec);
   }
 
+  /**
+   * Formats aviation prefix type.
+   * @param prefix — prefix input parameter.
+   * @param svcType — SVC type input parameter.
+   * @param spec — spec input parameter.
+   */
   static formatAviationPrefixType(prefix: string, svcType: string, spec: TargetRadioSpec): string {
     const cleanPrefix = (prefix || "").split(",")[0].trim();
     const fullCandidate = `${cleanPrefix} ${svcType}`.trim();
@@ -104,6 +150,12 @@ export class NameCondenser {
     return this.applyHardwareCharRules(`${shortPref}${suffix}`, spec);
   }
 
+  /**
+   * Handles condense channel.
+   * @param ch — ch input parameter.
+   * @param spec — spec input parameter.
+   * @param namingFormat — naming format input parameter.
+   */
   static condenseChannel(ch: RadioChannel, spec: TargetRadioSpec, namingFormat = "CITY_FREQ"): string {
     const specialType = ch.specialType;
     const city = ch.city;
@@ -167,6 +219,12 @@ export class NameCondenser {
     return this.condense(ch.name || "CH", spec);
   }
 
+  /**
+   * Handles condense.
+   * @param name — name input parameter.
+   * @param spec — spec input parameter.
+   * @param allowFreqShorthand — allow freq shorthand input parameter.
+   */
   static condense(name: string, spec: TargetRadioSpec, allowFreqShorthand = true): string {
     if (!name) return "CH";
 
@@ -221,6 +279,11 @@ export class NameCondenser {
     return this.applyHardwareCharRules(result, spec);
   }
 
+  /**
+   * Applys hardware char rules.
+   * @param text — text input parameter.
+   * @param spec — spec input parameter.
+   */
   static applyHardwareCharRules(text: string, spec: TargetRadioSpec): string {
     const cleaned: string[] = [];
     const allowedSpecial = spec.allowedSpecialChars ?? " -_./#";

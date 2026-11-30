@@ -1,4 +1,23 @@
 /**
+ * @file src/electron/main/providers/callsignLookup.ts — Module src/electron/main/providers/callsignLookup.ts for the W5CDN Amateur Radio Desktop Suite.
+ * @project W5CDN RadioPlanner (w5cdn-radio-planner)
+ * @author Eden Blackfoot-Hare (Eden Hare), W5CDN
+ * @copyright Copyright (C) 2026 Eden Blackfoot-Hare (Eden Hare), W5CDN. All rights reserved.
+ * @license GPL-3.0-only
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+/**
  * Amateur Radio Callsign Lookup Service (QRZ.com XML API + Callook.info fallback).
  * Uses `assertSafeXml` and `extractXmlTag` from `w5cdn-suite-core`.
  */
@@ -12,6 +31,9 @@ import {
   writeSharedOperatorCache,
 } from "w5cdn-suite-core";
 
+/**
+ * Resolves user agent.
+ */
 function resolveUserAgent(): string {
   for (const rel of ["../../../package.json", "../../../../package.json", "package.json"]) {
     try {
@@ -29,12 +51,20 @@ function resolveUserAgent(): string {
 
 const USER_AGENT = resolveUserAgent();
 
+/**
+ * Handles extract xml tag.
+ * @param xml — xml input parameter.
+ * @param tag — tag input parameter.
+ */
 function extractXmlTag(xml: string, tag: string): string | null {
   assertSafeXml(xml);
   const val = coreExtractXmlTag(xml, tag);
   return val || null;
 }
 
+/**
+ * Data contract and TypeScript shape for callsign lookup result.
+ */
 export interface CallsignLookupResult {
   callsign: string;
   name: string;
@@ -47,6 +77,9 @@ export interface CallsignLookupResult {
   source: string;
 }
 
+/**
+ * Encapsulates callsign lookup service state, persistence, and domain operations.
+ */
 export class CallsignLookupService {
   private qrzUsername: string | null;
   private qrzPassword: string | null;
@@ -94,6 +127,10 @@ export class CallsignLookupService {
     return { ok: false, message: auth.error || "QRZ authentication failed." };
   }
 
+  /**
+   * Lookups QRZ asynchronously.
+   * @param callsign — callsign input parameter.
+   */
   private async lookupQrz(callsign: string): Promise<CallsignLookupResult | null> {
     if (!this.qrzUsername || !this.qrzPassword) return null;
     if (!this.sessionKey) {
@@ -137,6 +174,10 @@ export class CallsignLookupService {
     }
   }
 
+  /**
+   * Lookups callook asynchronously.
+   * @param callsign — callsign input parameter.
+   */
   private async lookupCallook(callsign: string): Promise<CallsignLookupResult | null> {
     try {
       const url = `https://callook.info/${encodeURIComponent(callsign)}/json`;
@@ -182,6 +223,11 @@ export class CallsignLookupService {
     }
   }
 
+  /**
+   * Lookups asynchronously.
+   * @param callsign — callsign input parameter.
+   * @param ttlDays — ttl days input parameter.
+   */
   async lookup(callsign: string, ttlDays = 30): Promise<CallsignLookupResult | null> {
     const clean = (callsign || "").trim().toUpperCase().replace(/[^A-Z0-9/]/g, "");
     if (!clean) return null;

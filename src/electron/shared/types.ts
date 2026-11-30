@@ -1,4 +1,23 @@
 /**
+ * @file src/electron/shared/types.ts — Core TypeScript interfaces for nets, check-ins, operators, radiograms, scripts, and preferences.
+ * @project W5CDN RadioPlanner (w5cdn-radio-planner)
+ * @author Eden Blackfoot-Hare (Eden Hare), W5CDN
+ * @copyright Copyright (C) 2026 Eden Blackfoot-Hare (Eden Hare), W5CDN. All rights reserved.
+ * @license GPL-3.0-only
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+/**
  * Shared Common Internal Representation (CIR) types, constants, and API contracts
  * for W5CDN RadioPlanner (Electron + TypeScript).
  */
@@ -17,6 +36,9 @@ export const VALID_COCKPIT_THEMES = [
   "high-contrast",
 ] as const;
 
+/**
+ * Data contract and TypeScript shape for cockpit theme.
+ */
 export type CockpitTheme = (typeof VALID_COCKPIT_THEMES)[number];
 
 export const LEGACY_THEME_TO_COCKPIT: Record<string, CockpitTheme> = {
@@ -29,11 +51,17 @@ export const VALID_UI_FONTS = ["system", "humanist", "geometric", "serif", "mono
 export const VALID_MONO_FONTS = ["cascadia", "consolas", "courier"] as const;
 export const VALID_DOCK_POSITIONS = ["left", "right", "top", "bottom"] as const;
 
+/**
+ * Data contract and TypeScript shape for panel layout item.
+ */
 export interface PanelLayoutItem {
   visible: boolean;
   position?: string;
 }
 
+/**
+ * Data contract and TypeScript shape for panel layout.
+ */
 export type PanelLayout = Record<string, PanelLayoutItem>;
 
 export const DEFAULT_PANEL_LAYOUT: PanelLayout = {
@@ -82,6 +110,9 @@ export const RING_COLORS = [
   "#84cc16",
 ] as const;
 
+/**
+ * Data contract and TypeScript shape for radio channel.
+ */
 export interface RadioChannel {
   number: number;
   name: string;
@@ -143,8 +174,14 @@ export const CIR_EXPORT_FIELDS = [
   { key: "static", label: "(Static / Fixed Value)" },
 ] as const;
 
+/**
+ * Data contract and TypeScript shape for CIR export field key.
+ */
 export type CirExportFieldKey = (typeof CIR_EXPORT_FIELDS)[number]["key"];
 
+/**
+ * Data contract and TypeScript shape for custom column mapping.
+ */
 export interface CustomColumnMapping {
   header: string;
   source: CirExportFieldKey;
@@ -153,6 +190,9 @@ export interface CustomColumnMapping {
   valueMap?: Record<string, string>;
 }
 
+/**
+ * Data contract and TypeScript shape for target radio spec.
+ */
 export interface TargetRadioSpec {
   id: string;
   brand: string;
@@ -171,6 +211,9 @@ export interface TargetRadioSpec {
   columnMappings?: CustomColumnMapping[];
 }
 
+/**
+ * Data contract and TypeScript shape for template channel item.
+ */
 export interface TemplateChannelItem {
   name: string;
   rxFreq: number;
@@ -190,6 +233,9 @@ export interface TemplateChannelItem {
   comment: string;
 }
 
+/**
+ * Data contract and TypeScript shape for preset template file.
+ */
 export interface PresetTemplateFile {
   id: string;
   name: string;
@@ -201,12 +247,18 @@ export interface PresetTemplateFile {
   rawCsvContent: string | null;
 }
 
+/**
+ * Data contract and TypeScript shape for aviation frequency.
+ */
 export interface AviationFrequency {
   type: string;
   description: string;
   frequencyMhz: number;
 }
 
+/**
+ * Data contract and TypeScript shape for airfield record.
+ */
 export interface AirfieldRecord {
   ident: string;
   name: string;
@@ -217,21 +269,33 @@ export interface AirfieldRecord {
   frequencies: AviationFrequency[];
 }
 
+/**
+ * Data contract and TypeScript shape for corridor config.
+ */
 export interface CorridorConfig {
   waypoints: string[];
   corridor_width_miles: number;
 }
 
+/**
+ * Data contract and TypeScript shape for proximity config.
+ */
 export interface ProximityConfig {
   center_location: string;
   radius_miles: number;
 }
 
+/**
+ * Data contract and TypeScript shape for aviation config.
+ */
 export interface AviationConfig {
   center_location: string;
   radius_miles: number;
 }
 
+/**
+ * Data contract and TypeScript shape for radio target config.
+ */
 export interface RadioTargetConfig {
   radio_id: string | null;
   programmer_format: string | null;
@@ -242,17 +306,26 @@ export interface RadioTargetConfig {
   naming_format: string;
 }
 
+/**
+ * Data contract and TypeScript shape for export config.
+ */
 export interface ExportConfig {
   output_dir: string;
   filename_pattern: string | null;
 }
 
+/**
+ * Data contract and TypeScript shape for recipe mode.
+ */
 export type RecipeMode =
   | "ROUTE_CORRIDOR"
   | "PROXIMITY_SEARCH"
   | "AVIATION_PLANNER"
   | "PRESET_TEMPLATES";
 
+/**
+ * Data contract and TypeScript shape for radio planner recipe.
+ */
 export interface RadioPlannerRecipe {
   version: string;
   mode: RecipeMode;
@@ -266,6 +339,9 @@ export interface RadioPlannerRecipe {
   export: ExportConfig;
 }
 
+/**
+ * Data contract and TypeScript shape for user preferences.
+ */
 export interface UserPreferences {
   callsign: string;
   operatorName: string;
@@ -295,6 +371,9 @@ export interface UserPreferences {
   webPort: number;
 }
 
+/**
+ * Data contract and TypeScript shape for API tokens.
+ */
 export interface ApiTokens {
   repeaterBookApiKey: string | null;
   radioIdUsername: string | null;
@@ -303,12 +382,18 @@ export interface ApiTokens {
   qrzPassword: string | null;
 }
 
+/**
+ * Data contract and TypeScript shape for waypoint coord.
+ */
 export interface WaypointCoord {
   name: string;
   lat: number;
   lon: number;
 }
 
+/**
+ * Data contract and TypeScript shape for active plan session.
+ */
 export interface ActivePlanSession {
   mode: string;
   name: string;
@@ -330,6 +415,9 @@ export interface ActivePlanSession {
   stats: Record<string, unknown>;
 }
 
+/**
+ * Encapsulates API error state, persistence, and domain operations.
+ */
 export class ApiError extends Error {
   status: number;
   detail: unknown;
@@ -342,6 +430,10 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Creates radio channel.
+ * @param partial — partial input parameter.
+ */
 export function createRadioChannel(partial: Partial<RadioChannel> & { name: string; rxFreq: number }): RadioChannel {
   const rxFreq = Number(partial.rxFreq);
   const txFreq = partial.txFreq !== undefined && partial.txFreq !== null ? Number(partial.txFreq) : rxFreq;
@@ -419,6 +511,10 @@ export function templateItemToRadioChannel(
   });
 }
 
+/**
+ * Handles template file to radio channels.
+ * @param tpl — tpl input parameter.
+ */
 export function templateFileToRadioChannels(tpl: PresetTemplateFile): RadioChannel[] {
   let specType = "CUSTOM";
   const idLow = (tpl.id || "").toLowerCase();
@@ -433,6 +529,10 @@ export function templateFileToRadioChannels(tpl: PresetTemplateFile): RadioChann
   return tpl.channels.map((item, idx) => templateItemToRadioChannel(item, idx + 1, specType, tpl.tagText));
 }
 
+/**
+ * Sanitizes panel layout.
+ * @param raw — raw input parameter.
+ */
 export function sanitizePanelLayout(raw: unknown): PanelLayout {
   const src = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
   const out: PanelLayout = {};
@@ -451,10 +551,18 @@ export function sanitizePanelLayout(raw: unknown): PanelLayout {
   return out;
 }
 
+/**
+ * Resolves cockpit theme.
+ * @param colorTheme — color theme input parameter.
+ */
 export function resolveCockpitTheme(colorTheme: string): CockpitTheme {
   return coreResolveCockpitTheme(colorTheme);
 }
 
+/**
+ * Resolves UI font.
+ * @param fontFamily — font family input parameter.
+ */
 export function resolveUiFont(fontFamily: string): string {
   return coreResolveUiFont(fontFamily);
 }
