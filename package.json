@@ -23,7 +23,7 @@
   },
   "dependencies": {
     "jszip": "^3.10.1",
-    "w5cdn-suite-core": "github:edenhare/w5cdn-suite-core#v0.5.0",
+    "w5cdn-suite-core": "github:edenhare/w5cdn-suite-core#v0.6.0",
     "yaml": "^2.7.0"
   },
   "devDependencies": {
