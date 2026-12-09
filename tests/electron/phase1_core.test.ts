@@ -62,8 +62,11 @@ import {
   channelIsSimplex,
   cleanSingleLine,
   csvSafeCell,
+  defaultModesForRadio,
   dstarBandModule,
   formatDstarCall8,
+  normalizeSupportedModes,
+  reconcileBandsAndModes,
   safeChildPath,
   sanitizeChannelsForRadio,
   sanitizeFilename,
@@ -441,5 +444,141 @@ describe("Phase 1: NameCondenser, Engines, Providers & Exporters", () => {
     const expanded = RadioIdProvider.duplicateChannelForTalkgroups(ch2);
     expect(expanded.length).toBe(5);
     expect(expanded[0].dmrId).toBe("9");
+  });
+
+  it("couples target radio bands and modes bidirectionally (Airband<->AM, WX/GMRS<->FM, DMR/DV<->amateur)", () => {
+    const fmAmAirSpec: TargetRadioSpec = {
+      ...SAMPLE_SPEC,
+      supportedBands: ["2m", "70cm", "GMRS", "Airband", "WX"],
+      supportedModes: ["FM", "AM", "DMR"],
+    };
+    expect(normalizeSupportedModes(["FM", "ANALOG", "D-STAR"])).toEqual(["FM", "DV"]);
+    // Non-aviation default omits AM when Airband is unselected
+    expect(defaultModesForRadio(fmAmAirSpec, ["2m", "70cm", "WX"], "ROUTE_CORRIDOR")).toEqual(["FM", "DMR"]);
+
+    // Selecting Airband auto-selects AM
+    const airOn = reconcileBandsAndModes({
+      spec: fmAmAirSpec,
+      bands: ["2m", "70cm", "Airband", "WX"],
+      modes: ["FM", "DMR"],
+      changed: { kind: "band", value: "Airband", checked: true },
+    });
+    expect(airOn.bands).toContain("Airband");
+    expect(airOn.modes).toContain("AM");
+
+    // Deselecting Airband on FM+AM rig auto-deselects AM
+    const airOff = reconcileBandsAndModes({
+      spec: fmAmAirSpec,
+      bands: ["2m", "70cm", "WX"],
+      modes: ["FM", "DMR", "AM"],
+      changed: { kind: "band", value: "Airband", checked: false },
+    });
+    expect(airOff.bands).not.toContain("Airband");
+    expect(airOff.modes).not.toContain("AM");
+
+    // Selecting AM auto-selects Airband on FM+AM Airband rig
+    const amOn = reconcileBandsAndModes({
+      spec: fmAmAirSpec,
+      bands: ["2m", "70cm", "WX"],
+      modes: ["FM", "DMR", "AM"],
+      changed: { kind: "mode", value: "AM", checked: true },
+    });
+    expect(amOn.bands).toContain("Airband");
+    expect(amOn.modes).toContain("AM");
+
+    // Deselecting AM auto-deselects Airband
+    const amOff = reconcileBandsAndModes({
+      spec: fmAmAirSpec,
+      bands: ["2m", "70cm", "Airband", "WX"],
+      modes: ["FM", "DMR"],
+      changed: { kind: "mode", value: "AM", checked: false },
+    });
+    expect(amOff.bands).not.toContain("Airband");
+
+    // Deselecting FM auto-deselects WX and GMRS (FM-only bands)
+    const fmOff = reconcileBandsAndModes({
+      spec: fmAmAirSpec,
+      bands: ["2m", "70cm", "GMRS", "WX"],
+      modes: ["DMR"],
+      changed: { kind: "mode", value: "FM", checked: false },
+    });
+    expect(fmOff.bands).toEqual(["2m", "70cm"]);
+    expect(fmOff.modes).toEqual(["DMR"]);
+
+    // Selecting WX auto-selects FM
+    const wxOn = reconcileBandsAndModes({
+      spec: fmAmAirSpec,
+      bands: ["2m", "70cm", "WX"],
+      modes: ["DMR"],
+      changed: { kind: "band", value: "WX", checked: true },
+    });
+    expect(wxOn.modes).toContain("FM");
+
+    // Unchecking all amateur bands auto-deselects DMR
+    const noHam = reconcileBandsAndModes({
+      spec: fmAmAirSpec,
+      bands: ["WX"],
+      modes: ["FM", "DMR"],
+      changed: { kind: "band", value: "2m", checked: false },
+    });
+    expect(noHam.modes).toEqual(["FM"]);
+
+    // Selecting DMR when only WX is active auto-adds compatible amateur bands
+    const dmrOn = reconcileBandsAndModes({
+      spec: fmAmAirSpec,
+      bands: ["WX"],
+      modes: ["FM", "DMR"],
+      changed: { kind: "mode", value: "DMR", checked: true },
+    });
+    expect(dmrOn.bands).toContain("2m");
+    expect(dmrOn.bands).toContain("70cm");
+
+    // All-mode D-STAR rig (IC-9700): DV/SSB/CW coupling & consistency pass without change hint
+    const ic9700Spec: TargetRadioSpec = {
+      ...SAMPLE_SPEC,
+      supportedBands: ["2m", "70cm", "23cm"],
+      supportedModes: ["FM", "AM", "SSB", "CW", "DV", "ANALOG"],
+    };
+    expect(defaultModesForRadio(ic9700Spec, ["2m", "70cm", "23cm"], "PROXIMITY_SEARCH")).toEqual([
+      "FM",
+      "DV",
+      "AM",
+      "SSB",
+      "CW",
+    ]);
+    const dvOn = reconcileBandsAndModes({
+      spec: ic9700Spec,
+      bands: [],
+      modes: ["DV"],
+      changed: { kind: "mode", value: "DV", checked: true },
+    });
+    expect(dvOn.bands).toEqual(["2m", "70cm", "23cm"]);
+    expect(dvOn.modes).toEqual(["DV"]);
+
+    const ssbOn = reconcileBandsAndModes({
+      spec: ic9700Spec,
+      bands: [],
+      modes: ["SSB"],
+      changed: { kind: "mode", value: "SSB", checked: true },
+    });
+    expect(ssbOn.bands).toEqual(["2m", "70cm", "23cm"]);
+
+    // Consistency pass without changed hint and empty fallback safety
+    const consistent = reconcileBandsAndModes({
+      spec: fmAmAirSpec,
+      bands: ["Airband", "WX"],
+      modes: ["FM"],
+    });
+    expect(consistent.bands).toContain("Airband");
+    expect(consistent.modes).toContain("AM");
+
+    const emptySafe = reconcileBandsAndModes({
+      spec: fmAmAirSpec,
+      bands: [],
+      modes: [],
+      changed: { kind: "mode", value: "FM", checked: false },
+    });
+    expect(emptySafe.bands.length).toBeGreaterThan(0);
+    expect(emptySafe.modes.length).toBeGreaterThan(0);
   });
 });

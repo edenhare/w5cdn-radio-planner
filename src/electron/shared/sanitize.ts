@@ -228,3 +228,255 @@ export function sanitizeChannelsForRadio(
     truncatedCount,
   };
 }
+
+const AMATEUR_BANDS_LOWER = new Set(["10m", "6m", "2m", "1.25m", "70cm", "23cm"]);
+const DSTAR_BANDS_LOWER = new Set(["2m", "70cm", "23cm"]);
+const DMR_BANDS_LOWER = new Set(["2m", "1.25m", "70cm", "23cm"]);
+const FM_BANDS_LOWER = new Set(["10m", "6m", "2m", "1.25m", "70cm", "23cm", "wx", "gmrs"]);
+const MODE_DISPLAY_ORDER = ["FM", "DV", "DMR", "AM", "SSB", "CW"];
+
+/**
+ * Normalizes a radio's supportedModes into clean, deduplicated mode tokens for UI & filtering.
+ * Collapses redundant "ANALOG" into "FM" when "FM" is present.
+ */
+export function normalizeSupportedModes(modes: string[] | undefined, isAviationMode = false): string[] {
+  const raw = [...(modes || []), ...(isAviationMode ? ["AM"] : [])]
+    .map((m) => String(m || "").trim().toUpperCase())
+    .filter(Boolean);
+  const mapped = new Set<string>();
+  for (const m of raw) {
+    if (m === "ANALOG") {
+      mapped.add("FM");
+    } else if (m === "D-STAR" || m === "DSTAR") {
+      mapped.add("DV");
+    } else {
+      mapped.add(m);
+    }
+  }
+  if (mapped.size === 0) mapped.add("FM");
+
+  const ordered: string[] = [];
+  for (const canonical of MODE_DISPLAY_ORDER) {
+    if (mapped.has(canonical)) {
+      ordered.push(canonical);
+      mapped.delete(canonical);
+    }
+  }
+  for (const extra of mapped) ordered.push(extra);
+  return ordered;
+}
+
+/**
+ * Computes sensible default active modes for a radio given its active bands and planner mode.
+ */
+export function defaultModesForRadio(
+  spec: TargetRadioSpec,
+  activeBands: string[],
+  planMode = "ROUTE_CORRIDOR",
+): string[] {
+  const isAviation = planMode.toUpperCase() === "AVIATION_PLANNER";
+  const supported = normalizeSupportedModes(spec.supportedModes, isAviation);
+  const activeBandsLow = new Set(activeBands.map((b) => b.toLowerCase()));
+  const specHasAirband = (spec.supportedBands || []).some((b) => b.toLowerCase() === "airband");
+  const isAllMode = supported.includes("SSB") || supported.includes("CW");
+
+  if (isAviation) {
+    const out = new Set<string>(["AM"]);
+    const hasNonAirband = Array.from(activeBandsLow).some((b) => b !== "airband");
+    if (hasNonAirband && supported.includes("FM")) out.add("FM");
+    return supported.filter((m) => out.has(m));
+  }
+
+  let out = [...supported];
+  // On FM/AM radios where Airband is the AM band, only enable AM when Airband is selected
+  if (specHasAirband && !isAllMode && !activeBandsLow.has("airband")) {
+    out = out.filter((m) => m !== "AM");
+  }
+  const hasAnyAmateur = Array.from(activeBandsLow).some((b) => AMATEUR_BANDS_LOWER.has(b));
+  if (!hasAnyAmateur) {
+    out = out.filter((m) => !["DMR", "DV", "SSB", "CW"].includes(m));
+  }
+  if (out.length === 0) {
+    out = activeBandsLow.has("airband") && supported.includes("AM") ? ["AM"] : [supported[0]];
+  }
+  return out;
+}
+
+export interface BandModeChangeHint {
+  kind: "band" | "mode";
+  value: string;
+  checked: boolean;
+}
+
+/**
+ * Reconciles active bands and modes bidirectionally so incompatible combinations are avoided:
+ * - Airband <-> AM (Airband requires AM; on FM+AM radios, Airband and AM toggle together)
+ * - WX / GMRS <-> FM (both are FM-only)
+ * - DMR / DV / SSB / CW <-> Amateur VHF/UHF/SHF bands
+ */
+export function reconcileBandsAndModes(opts: {
+  spec: TargetRadioSpec;
+  bands: string[];
+  modes: string[];
+  changed?: BandModeChangeHint | null;
+  isAviationMode?: boolean;
+}): { bands: string[]; modes: string[] } {
+  const isAviation = Boolean(opts.isAviationMode);
+  const supportedBands = Array.from(
+    new Set([...(opts.spec.supportedBands || []), ...(isAviation ? ["Airband"] : [])]),
+  );
+  const bandByLow = new Map<string, string>();
+  for (const b of supportedBands) {
+    const low = b.trim().toLowerCase();
+    if (low && !bandByLow.has(low)) bandByLow.set(low, b.trim());
+  }
+
+  const supportedModes = normalizeSupportedModes(opts.spec.supportedModes, isAviation);
+  const supportedModeSet = new Set(supportedModes);
+  const isAllMode = supportedModeSet.has("SSB") || supportedModeSet.has("CW");
+
+  const bandSet = new Set<string>();
+  for (const b of opts.bands || []) {
+    const canonical = bandByLow.get(String(b || "").trim().toLowerCase());
+    if (canonical) bandSet.add(canonical);
+  }
+
+  const modeSet = new Set<string>();
+  for (const m of normalizeSupportedModes(opts.modes || [], false)) {
+    if (supportedModeSet.has(m)) modeSet.add(m);
+  }
+
+  const addBand = (lowKey: string): void => {
+    const c = bandByLow.get(lowKey);
+    if (c) bandSet.add(c);
+  };
+  const removeBand = (lowKey: string): void => {
+    const c = bandByLow.get(lowKey);
+    if (c) bandSet.delete(c);
+  };
+  const hasBandLow = (lowKey: string): boolean => {
+    const c = bandByLow.get(lowKey);
+    return Boolean(c && bandSet.has(c));
+  };
+  const addMode = (m: string): void => {
+    if (supportedModeSet.has(m)) modeSet.add(m);
+  };
+  const removeMode = (m: string): void => {
+    modeSet.delete(m);
+  };
+
+  const hasAnyBandIn = (allowedLow: Set<string>): boolean =>
+    Array.from(bandSet).some((b) => allowedLow.has(b.toLowerCase()));
+  const addSupportedBandsIn = (allowedLow: Set<string>): void => {
+    for (const [low, canonical] of bandByLow.entries()) {
+      if (allowedLow.has(low)) bandSet.add(canonical);
+    }
+  };
+
+  const ch = opts.changed;
+  if (ch && ch.kind === "band") {
+    const bLow = String(ch.value || "").trim().toLowerCase();
+    if (ch.checked) {
+      addBand(bLow);
+      if (bLow === "airband") {
+        addMode("AM");
+      } else if (bLow === "wx" || bLow === "gmrs") {
+        addMode("FM");
+      } else if (AMATEUR_BANDS_LOWER.has(bLow)) {
+        const hasAmateurMode = Array.from(modeSet).some((m) => m !== "AM" || isAllMode);
+        if (!hasAmateurMode) {
+          addMode("FM");
+          if (modeSet.size === 0 && supportedModes.length > 0) addMode(supportedModes[0]);
+        }
+      }
+    } else {
+      removeBand(bLow);
+      if (bLow === "airband" && !isAllMode) {
+        removeMode("AM");
+      }
+      if (!hasAnyBandIn(AMATEUR_BANDS_LOWER)) {
+        removeMode("DMR");
+        removeMode("DV");
+        removeMode("SSB");
+        removeMode("CW");
+      }
+      if (!hasAnyBandIn(FM_BANDS_LOWER)) {
+        removeMode("FM");
+      }
+    }
+  } else if (ch && ch.kind === "mode") {
+    const mUp = String(ch.value || "").trim().toUpperCase();
+    if (ch.checked) {
+      addMode(mUp);
+      if (mUp === "AM") {
+        if (bandByLow.has("airband") && (!isAllMode || !hasAnyBandIn(AMATEUR_BANDS_LOWER))) {
+          addBand("airband");
+        } else if (!hasAnyBandIn(AMATEUR_BANDS_LOWER)) {
+          addSupportedBandsIn(AMATEUR_BANDS_LOWER);
+        }
+      } else if (mUp === "FM") {
+        if (!hasAnyBandIn(FM_BANDS_LOWER)) {
+          addSupportedBandsIn(AMATEUR_BANDS_LOWER);
+          if (!hasAnyBandIn(FM_BANDS_LOWER)) addSupportedBandsIn(FM_BANDS_LOWER);
+        }
+      } else if (mUp === "DMR") {
+        if (!hasAnyBandIn(DMR_BANDS_LOWER)) addSupportedBandsIn(DMR_BANDS_LOWER);
+      } else if (mUp === "DV") {
+        if (!hasAnyBandIn(DSTAR_BANDS_LOWER)) addSupportedBandsIn(DSTAR_BANDS_LOWER);
+      } else if (mUp === "SSB" || mUp === "CW") {
+        if (!hasAnyBandIn(AMATEUR_BANDS_LOWER)) addSupportedBandsIn(AMATEUR_BANDS_LOWER);
+      }
+    } else {
+      removeMode(mUp);
+      if (mUp === "AM") {
+        removeBand("airband");
+      } else if (mUp === "FM") {
+        removeBand("wx");
+        removeBand("gmrs");
+      }
+      // Drop any remaining bands that have no compatible active mode
+      if (!modeSet.has("FM") && !modeSet.has("DMR") && !modeSet.has("DV") && !modeSet.has("SSB") && !modeSet.has("CW") && !(modeSet.has("AM") && isAllMode)) {
+        for (const low of AMATEUR_BANDS_LOWER) removeBand(low);
+      }
+    }
+  } else {
+    // Consistency pass without a specific click hint
+    if (hasBandLow("airband")) addMode("AM");
+    if (!modeSet.has("AM")) removeBand("airband");
+    if (!modeSet.has("FM")) {
+      removeBand("wx");
+      removeBand("gmrs");
+    }
+    if (!hasAnyBandIn(AMATEUR_BANDS_LOWER)) {
+      removeMode("DMR");
+      removeMode("DV");
+      removeMode("SSB");
+      removeMode("CW");
+    }
+  }
+
+  // Ensure neither bands nor modes end up empty
+  if (bandSet.size === 0 && supportedBands.length > 0) {
+    if (modeSet.has("AM") && bandByLow.has("airband")) {
+      addBand("airband");
+    } else {
+      for (const b of supportedBands) {
+        if (b.toLowerCase() !== "airband") bandSet.add(b);
+      }
+      if (bandSet.size === 0) bandSet.add(supportedBands[0]);
+    }
+  }
+  if (modeSet.size === 0 && supportedModes.length > 0) {
+    if (hasBandLow("airband") && bandSet.size === 1 && supportedModeSet.has("AM")) {
+      addMode("AM");
+    } else if (supportedModeSet.has("FM")) {
+      addMode("FM");
+    } else {
+      addMode(supportedModes[0]);
+    }
+  }
+
+  const orderedBands = supportedBands.filter((b) => bandSet.has(b));
+  const orderedModes = supportedModes.filter((m) => modeSet.has(m));
+  return { bands: orderedBands, modes: orderedModes };
+}

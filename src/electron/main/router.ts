@@ -26,11 +26,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
+  BandModeChangeHint,
   channelBand,
   channelIsSimplex,
   cleanSingleLine,
+  defaultModesForRadio,
   dstarBandModule,
   formatDstarCall8,
+  reconcileBandsAndModes,
   safeChildPath,
   sanitizeFilename,
   sanitizeHttpUrl,
@@ -1640,7 +1643,7 @@ export class ApiRouter {
           programmer_format: radioSpec.programmerType,
           include_simplex: includeSimplex,
           bands,
-          modes: [...radioSpec.supportedModes],
+          modes: defaultModesForRadio(radioSpec, bands, "ROUTE_CORRIDOR"),
           repeater_access: repeaterAccess,
           naming_format: namingFormat,
         },
@@ -1746,7 +1749,7 @@ export class ApiRouter {
           programmer_format: radioSpec.programmerType,
           include_simplex: includeSimplex,
           bands,
-          modes: [...radioSpec.supportedModes],
+          modes: defaultModesForRadio(radioSpec, bands, "PROXIMITY_SEARCH"),
           repeater_access: repeaterAccess,
           naming_format: namingFormat,
         },
@@ -1925,9 +1928,17 @@ export class ApiRouter {
     const radioId = String(body.radio_id ?? "").trim();
     const spec = this.workspace.radioMgr.getRadio(radioId);
     const reqBands = Array.isArray(body.bands) ? body.bands.map((b) => String(b).trim()).filter(Boolean) : [];
+    const reqModes = Array.isArray(body.modes) ? body.modes.map((m) => String(m).trim().toUpperCase()).filter(Boolean) : [];
     const reqNaming = typeof body.naming_format === "string" ? body.naming_format.trim().toUpperCase() : "";
     const radioChanged = Boolean(body.radio_changed);
     const includeGmrsStd = Boolean(body.include_gmrs_std);
+    const rawChanged = body.changed && typeof body.changed === "object" ? (body.changed as Record<string, unknown>) : null;
+    const changeHint: BandModeChangeHint | null =
+      rawChanged &&
+      (rawChanged.kind === "band" || rawChanged.kind === "mode") &&
+      typeof rawChanged.value === "string"
+        ? { kind: rawChanged.kind, value: rawChanged.value, checked: Boolean(rawChanged.checked) }
+        : null;
 
     const isRadioSwitch =
       radioChanged || (sess.radio_spec !== null && sess.radio_spec.id !== spec.id && reqBands.length === 0);
@@ -1937,6 +1948,7 @@ export class ApiRouter {
 
     let activeNaming: string;
     let activeBands: string[];
+    let activeModes: string[];
     let seq = [...sess.recipe.sequence_order];
 
     if (!supportsGmrs) {
@@ -1949,22 +1961,39 @@ export class ApiRouter {
         seq = ["TEMPLATE:gmrs_channels", ...seq];
       }
       activeBands = defaultBandsForRadio(spec, sess.recipe.mode, seq);
+      activeModes = defaultModesForRadio(spec, activeBands, sess.recipe.mode);
     } else {
       activeNaming = reqNaming || sess.recipe.radio_target.naming_format || this.smartDefaultNaming(spec, sess.recipe.mode);
-      activeBands =
-        reqBands.length > 0
+      const baseBands =
+        reqBands.length > 0 || changeHint?.kind === "band"
           ? filterBandsForSpec(reqBands, spec, isAviationMode)
           : filterBandsForSpec(sess.recipe.radio_target.bands, spec, isAviationMode);
-      if (activeBands.length === 0) {
-        activeBands = defaultBandsForRadio(spec, sess.recipe.mode, seq);
-      }
+      const baseModes =
+        reqModes.length > 0 || changeHint?.kind === "mode"
+          ? reqModes
+          : sess.recipe.radio_target.modes && sess.recipe.radio_target.modes.length > 0
+            ? sess.recipe.radio_target.modes
+            : defaultModesForRadio(spec, baseBands, sess.recipe.mode);
+
+      const reconciled = reconcileBandsAndModes({
+        spec,
+        bands: baseBands,
+        modes: baseModes,
+        changed: changeHint,
+        isAviationMode,
+      });
+      activeBands = reconciled.bands;
+      activeModes = reconciled.modes;
+
       if (supportsGmrs) {
-        if (includeGmrsStd) {
+        if (includeGmrsStd && hasBand(activeBands, "GMRS")) {
           if (!seq.includes("TEMPLATE:gmrs_channels")) seq = ["TEMPLATE:gmrs_channels", ...seq];
-          if (!hasBand(activeBands, "GMRS")) {
-            const gmrsCanonical = spec.supportedBands.find((b) => b.toLowerCase() === "gmrs") || "GMRS";
-            activeBands.push(gmrsCanonical);
-          }
+          if (!activeModes.includes("FM")) activeModes = ["FM", ...activeModes];
+        } else if (includeGmrsStd && changeHint?.kind === "band" && changeHint.value.toLowerCase() === "gmrs" && changeHint.checked) {
+          if (!seq.includes("TEMPLATE:gmrs_channels")) seq = ["TEMPLATE:gmrs_channels", ...seq];
+          const gmrsCanonical = spec.supportedBands.find((b) => b.toLowerCase() === "gmrs") || "GMRS";
+          if (!hasBand(activeBands, "GMRS")) activeBands.push(gmrsCanonical);
+          if (!activeModes.includes("FM")) activeModes = ["FM", ...activeModes];
         } else {
           seq = seq.filter((k) => k !== "TEMPLATE:gmrs_channels");
         }
@@ -1980,9 +2009,7 @@ export class ApiRouter {
         programmer_format: spec.programmerType,
         naming_format: activeNaming,
         bands: activeBands,
-        modes: Array.from(
-          new Set([...spec.supportedModes, ...(sess.recipe.mode === "AVIATION_PLANNER" ? ["AM"] : [])]),
-        ),
+        modes: activeModes,
       },
     };
 

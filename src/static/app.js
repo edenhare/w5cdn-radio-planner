@@ -947,6 +947,56 @@
     }
     $("targetBandsRow").innerHTML = bandsHtml;
 
+    // Mode Checkboxes directly beneath Bands (coupled with compatible bands)
+    const modesRowEl = $("targetModesRow");
+    if (modesRowEl) {
+      const modeOrder = ["FM", "DV", "DMR", "AM", "SSB", "CW"];
+      const modeLabels = { DV: "DV (D-STAR)" };
+      const rawModes = [
+        ...(latestRadioSpec?.supportedModes || spec.supportedModes || []),
+        ...(recipe.mode === "AVIATION_PLANNER" ? ["AM"] : []),
+      ];
+      const normSet = new Set();
+      for (const rm of rawModes) {
+        const up = String(rm || "").trim().toUpperCase();
+        if (!up) continue;
+        if (up === "ANALOG") normSet.add("FM");
+        else if (up === "D-STAR" || up === "DSTAR") normSet.add("DV");
+        else normSet.add(up);
+      }
+      if (normSet.size === 0) normSet.add("FM");
+      const effectiveSupportedModes = [];
+      for (const m of modeOrder) {
+        if (normSet.has(m)) {
+          effectiveSupportedModes.push(m);
+          normSet.delete(m);
+        }
+      }
+      for (const extra of normSet) effectiveSupportedModes.push(extra);
+
+      const activeModesUpper = new Set(
+        (recipe.radio_target.modes || []).map((m) => {
+          const up = String(m || "").trim().toUpperCase();
+          if (up === "ANALOG") return "FM";
+          if (up === "D-STAR" || up === "DSTAR") return "DV";
+          return up;
+        })
+      );
+      let modesHtml = `<span class="section-label">Modes:</span>`;
+      modesHtml += effectiveSupportedModes
+        .map((m) => {
+          const checked = activeModesUpper.has(m);
+          const lbl = modeLabels[m] || m;
+          return `
+          <label class="band-chip-label ${checked ? "active" : ""}">
+            <input type="checkbox" data-target-mode="${escHtml(m)}" ${checked ? "checked" : ""} />
+            <span>${escHtml(lbl)}</span>
+          </label>`;
+        })
+        .join("");
+      modesRowEl.innerHTML = modesHtml;
+    }
+
     // Undo button state
     const canUndo = Boolean(state.activePlan.can_undo);
     $("btnUndoDelete").disabled = !canUndo;
@@ -1212,12 +1262,15 @@
    * Updates codeplug target asynchronously.
    * @param radioChanged — radio changed input parameter.
    */
-  async function updateCodeplugTarget(radioChanged = false) {
+  async function updateCodeplugTarget(radioChanged = false, changed = null) {
     if (!state.activePlan) return;
     const radioId = $("targetRadioSelect").value;
     const namingFormat = $("targetNamingSelect").value;
     const bands = Array.from(document.querySelectorAll("[data-target-band]:checked")).map(
       (el) => el.dataset.targetBand
+    );
+    const modes = Array.from(document.querySelectorAll("[data-target-mode]:checked")).map(
+      (el) => el.dataset.targetMode
     );
     const gmrsChk = $("chkTargetGmrsStd");
     const includeGmrsStd = gmrsChk ? gmrsChk.checked : false;
@@ -1229,6 +1282,8 @@
           radio_id: radioId,
           naming_format: namingFormat,
           bands,
+          modes,
+          changed,
           include_gmrs_std: includeGmrsStd,
           radio_changed: radioChanged,
         }),
@@ -3224,10 +3279,27 @@
       assemblePlan();
     });
 
-    // Live Target Radio / Naming / Bands Controls
+    // Live Target Radio / Naming / Bands / Modes Controls
     $("targetRadioSelect").addEventListener("change", () => updateCodeplugTarget(true));
     $("targetNamingSelect").addEventListener("change", () => updateCodeplugTarget(false));
-    $("targetBandsRow").addEventListener("change", () => updateCodeplugTarget(false));
+    $("targetBandsRow").addEventListener("change", (e) => {
+      const target = e.target;
+      if (target && target.dataset && target.dataset.targetBand) {
+        updateCodeplugTarget(false, { kind: "band", value: target.dataset.targetBand, checked: target.checked });
+      } else if (target && target.id === "chkTargetGmrsStd") {
+        updateCodeplugTarget(false, { kind: "band", value: "GMRS", checked: target.checked });
+      } else {
+        updateCodeplugTarget(false);
+      }
+    });
+    $("targetModesRow")?.addEventListener("change", (e) => {
+      const target = e.target;
+      if (target && target.dataset && target.dataset.targetMode) {
+        updateCodeplugTarget(false, { kind: "mode", value: target.dataset.targetMode, checked: target.checked });
+      } else {
+        updateCodeplugTarget(false);
+      }
+    });
 
     // Active Plan Actions
     $("btnPlanWeather")?.addEventListener("click", openNwsWeatherModal);

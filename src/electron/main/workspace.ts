@@ -24,7 +24,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { channelBand } from "../shared/sanitize";
+import { channelBand, defaultModesForRadio, normalizeSupportedModes } from "../shared/sanitize";
 import {
   RadioChannel,
   RadioPlannerRecipe,
@@ -355,10 +355,16 @@ export class WebWorkspace {
     }
     const bandsChanged = JSON.stringify(nextBands) !== JSON.stringify(sess.recipe.radio_target.bands);
 
-    // 3. Reconcile supported modes
-    const nextModes = Array.from(
-      new Set([...currentSpec.supportedModes, ...(isAviation ? ["AM"] : [])]),
+    // 3. Reconcile supported modes (preserve user's selected subset of supported modes)
+    const allowedSupportedModes = normalizeSupportedModes(currentSpec.supportedModes, isAviation);
+    const allowedModeSet = new Set(allowedSupportedModes);
+    const filteredExistingModes = normalizeSupportedModes(sess.recipe.radio_target.modes || [], false).filter((m) =>
+      allowedModeSet.has(m),
     );
+    const nextModes =
+      filteredExistingModes.length > 0
+        ? filteredExistingModes
+        : defaultModesForRadio(currentSpec, nextBands, sess.recipe.mode);
     const modesChanged = JSON.stringify(nextModes) !== JSON.stringify(sess.recipe.radio_target.modes);
 
     // 4. Filter any cached channels on bands no longer supported by the radio

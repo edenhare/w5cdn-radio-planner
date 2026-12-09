@@ -254,6 +254,29 @@ describe("Phase 2: ApiRouter Full Parity, Hand-Edit YAML & Backup/Restore", () =
     expect(ic9700ChirpBody).toContain("CQCQCQ,W5ETX  B,W5ETX  G,0");
     expect(ic9700ChirpBody).toContain("1294.500000");
 
+    // Toggle Airband on Baofeng 5RM via /api/codeplug/update and verify AM mode couples automatically
+    const airToggle = await apiJson("POST", "/api/codeplug/update", {
+      radio_id: "baofeng_5rm",
+      bands: ["2m", "70cm", "Airband", "WX"],
+      modes: ["FM"],
+      changed: { kind: "band", value: "Airband", checked: true },
+    });
+    expect(airToggle.status).toBe(200);
+    const airTarget = (airToggle.data.recipe as { radio_target: { bands: string[]; modes: string[] } }).radio_target;
+    expect(airTarget.bands).toContain("Airband");
+    expect(airTarget.modes).toContain("AM");
+
+    const amUntoggle = await apiJson("POST", "/api/codeplug/update", {
+      radio_id: "baofeng_5rm",
+      bands: airTarget.bands,
+      modes: ["FM"],
+      changed: { kind: "mode", value: "AM", checked: false },
+    });
+    expect(amUntoggle.status).toBe(200);
+    const amOffTarget = (amUntoggle.data.recipe as { radio_target: { bands: string[]; modes: string[] } }).radio_target;
+    expect(amOffTarget.bands).not.toContain("Airband");
+    expect(amOffTarget.modes).not.toContain("AM");
+
     // Save custom radio with CPS columnMappings, target it, and export VENDOR_CPS CSV
     const cpsSave = await apiJson("POST", "/api/radios", {
       id: "custom_cps_rig",
