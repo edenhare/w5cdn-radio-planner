@@ -118,6 +118,12 @@ describe("UI Integrity & Offline Assets", () => {
     }
   });
 
+  it("allows OSM and CARTO Leaflet map tile hosts in Electron desktop CSP", () => {
+    const mainTs = fs.readFileSync(path.resolve(staticDir, "..", "electron", "main", "main.ts"), "utf-8");
+    expect(mainTs).toContain("https://tile.openstreetmap.org");
+    expect(mainTs).toContain("https://*.basemaps.cartocdn.com");
+  });
+
   it("ensures Linux launcher scripts exist and use LF line endings", () => {
     const rootDir = path.resolve(staticDir, "..", "..");
     for (const rel of ["start.sh", "scripts/install_linux_desktop.sh"]) {

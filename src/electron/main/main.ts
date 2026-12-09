@@ -54,6 +54,13 @@ const MIME_TYPES: Record<string, string> = {
   ".yaml": "application/x-yaml; charset=utf-8",
 };
 
+const RADIOPLANNER_DESKTOP_CSP = SUITE_DESKTOP_CSP.includes("https://*.tile.openstreetmap.org")
+  ? SUITE_DESKTOP_CSP.replace(
+      "https://*.tile.openstreetmap.org",
+      "blob: https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://*.basemaps.cartocdn.com",
+    )
+  : SUITE_DESKTOP_CSP;
+
 // Must be called before app.whenReady()
 protocol.registerSchemesAsPrivileged([
   {
@@ -111,7 +118,7 @@ function registerProtocolHandler(apiRouter: ApiRouter, staticDir: string): void 
         headers: {
           ...res.headers,
           "X-Content-Type-Options": "nosniff",
-          "Content-Security-Policy": SUITE_DESKTOP_CSP,
+          "Content-Security-Policy": RADIOPLANNER_DESKTOP_CSP,
         },
       });
     }
@@ -136,7 +143,7 @@ function registerProtocolHandler(apiRouter: ApiRouter, staticDir: string): void 
         headers: {
           "Content-Type": cached.contentType,
           "X-Content-Type-Options": "nosniff",
-          "Content-Security-Policy": SUITE_DESKTOP_CSP,
+          "Content-Security-Policy": RADIOPLANNER_DESKTOP_CSP,
         },
       });
     }
@@ -156,7 +163,7 @@ function registerProtocolHandler(apiRouter: ApiRouter, staticDir: string): void 
       headers: {
         "Content-Type": contentType,
         "X-Content-Type-Options": "nosniff",
-        "Content-Security-Policy": SUITE_DESKTOP_CSP,
+        "Content-Security-Policy": RADIOPLANNER_DESKTOP_CSP,
       },
     });
   });
@@ -500,6 +507,23 @@ if (!hasSingleInstanceLock) {
     session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => {
       callback(false);
     });
+
+    session.defaultSession.webRequest.onBeforeSendHeaders(
+      {
+        urls: [
+          "https://tile.openstreetmap.org/*",
+          "https://*.tile.openstreetmap.org/*",
+          "https://*.basemaps.cartocdn.com/*",
+        ],
+      },
+      (details, callback) => {
+        const headers = { ...details.requestHeaders };
+        headers["User-Agent"] = `W5CDN-RadioPlanner/${router?.appVersion || app.getVersion()} (Amateur Radio Codeplug Studio)`;
+        delete headers["Referer"];
+        delete headers["referer"];
+        callback({ requestHeaders: headers });
+      },
+    );
 
     workspace = new WebWorkspace({
       baseDir: resolvedConfigDir,
