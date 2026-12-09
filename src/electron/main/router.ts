@@ -75,6 +75,7 @@ import { CallsignLookupService } from "./providers/callsignLookup";
 import { haversineMiles } from "./providers/geocoding";
 import { RadioIdProvider } from "./providers/radioId";
 import {
+  DEFAULT_REPEATERBOOK_USER_AGENT,
   getOfflineWxStations,
   identifyStatesForProximity,
   identifyStatesForRoute,
@@ -736,6 +737,8 @@ export class ApiRouter {
       lcd_font_size: prefs.lcdFontSize,
       panel_layout: sanitizePanelLayout(prefs.panelLayout),
       repeaterBookApiKeySet: Boolean(tokens.repeaterBookApiKey),
+      repeaterBookUserAgent: tokens.repeaterBookUserAgent || "",
+      defaultRepeaterBookUserAgent: DEFAULT_REPEATERBOOK_USER_AGENT,
       radioIdUsername: tokens.radioIdUsername || "",
       radioIdApiKeySet: Boolean(tokens.radioIdApiKey),
       qrzUsername: tokens.qrzUsername || "",
@@ -1054,6 +1057,11 @@ export class ApiRouter {
           tokensChanged = true;
         }
 
+        if (body.repeaterBookUserAgent !== undefined) {
+          nextTokens.repeaterBookUserAgent = cleanSingleLine(body.repeaterBookUserAgent, 256) || null;
+          tokensChanged = true;
+        }
+
         if (body.radioIdUsername !== undefined) {
           nextTokens.radioIdUsername = cleanSingleLine(body.radioIdUsername, 32).toUpperCase() || null;
           tokensChanged = true;
@@ -1086,6 +1094,7 @@ export class ApiRouter {
         if (tokensChanged) {
           this.workspace.prefsMgr.saveTokens(nextTokens);
           this.workspace.repeaterProvider.apiKey = nextTokens.repeaterBookApiKey;
+          this.workspace.repeaterProvider.userAgent = nextTokens.repeaterBookUserAgent;
           this.workspace.repeaterProvider.lastStatus = nextTokens.repeaterBookApiKey ? "CONFIGURED" : "NO_KEY";
           this.workspace.lookupService = new CallsignLookupService(
             nextTokens.qrzUsername,
@@ -1136,7 +1145,11 @@ export class ApiRouter {
           typeof body.repeaterBookApiKey === "string" && body.repeaterBookApiKey.trim()
             ? cleanSingleLine(body.repeaterBookApiKey, 256)
             : tokens.repeaterBookApiKey || "";
-        return jsonResponse(await this.workspace.repeaterProvider.testApiKey(key));
+        const userAgent =
+          body.repeaterBookUserAgent !== undefined
+            ? cleanSingleLine(body.repeaterBookUserAgent, 256) || null
+            : tokens.repeaterBookUserAgent;
+        return jsonResponse(await this.workspace.repeaterProvider.testApiKey(key, userAgent));
       }
 
       // ─── NWS Alerts ───────────────────────────────────────────────────────

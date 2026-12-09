@@ -376,6 +376,7 @@ export interface UserPreferences {
  */
 export interface ApiTokens {
   repeaterBookApiKey: string | null;
+  repeaterBookUserAgent: string | null;
   radioIdUsername: string | null;
   radioIdApiKey: string | null;
   qrzUsername: string | null;

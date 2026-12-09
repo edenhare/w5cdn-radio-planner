@@ -191,6 +191,8 @@
       lcd_font_size: 15,
       panel_layout: sanitizePanelLayout(DEFAULT_PANEL_LAYOUT),
       repeaterBookApiKeySet: false,
+      repeaterBookUserAgent: "",
+      defaultRepeaterBookUserAgent: "W5CDN-RadioPlanner/0.5.1 (Amateur Radio Codeplug Studio)",
       radioIdUsername: "",
       radioIdApiKeySet: false,
       qrzUsername: "",
@@ -2377,6 +2379,12 @@
 
     $("prefRbKey").value = "";
     $("prefRbKeyStatus").textContent = state.prefs.repeaterBookApiKeySet ? "Configured" : "Not Set";
+    if ($("prefRbUserAgent")) {
+      $("prefRbUserAgent").value = state.prefs.repeaterBookUserAgent || "";
+      if (state.prefs.defaultRepeaterBookUserAgent) {
+        $("prefRbUserAgent").placeholder = `Default: ${state.prefs.defaultRepeaterBookUserAgent}`;
+      }
+    }
     $("prefClearRbKey").checked = false;
     $("rbTestBanner")?.classList.add("hidden");
     $("prefRadioIdUser").value = state.prefs.radioIdUsername || "";
@@ -2523,10 +2531,12 @@
     banner.textContent = "Testing RepeaterBook REST API key...";
     banner.classList.remove("hidden");
     try {
+      const uaInput = $("prefRbUserAgent");
       const res = await api("/api/preferences/test-repeaterbook", {
         method: "POST",
         body: JSON.stringify({
           repeaterBookApiKey: $("prefRbKey").value.trim() || null,
+          repeaterBookUserAgent: uaInput ? uaInput.value.trim() : undefined,
         }),
       });
       banner.className = `qrz-test-banner ${res.ok ? "ok" : "err"}`;
@@ -3854,6 +3864,7 @@
             defaultExportsDir: $("prefDefaultExportsDir") ? $("prefDefaultExportsDir").value.trim() : undefined,
             webPort: Number($("prefWebPort").value) || 8000,
             repeaterBookApiKey: $("prefRbKey").value.trim() || null,
+            repeaterBookUserAgent: $("prefRbUserAgent") ? $("prefRbUserAgent").value.trim() : "",
             clearRepeaterBookApiKey: $("prefClearRbKey").checked,
             radioIdUsername: $("prefRadioIdUser").value.trim(),
             radioIdApiKey: $("prefRadioIdKey").value.trim() || null,
@@ -4084,7 +4095,7 @@
     try {
       await refreshSuiteAppSwitcher();
       const cfg = await api("/api/config");
-      state.appVersion = cfg.version || "0.5.0";
+      state.appVersion = cfg.version || "0.5.1";
       state.installMode = cfg.install_mode || "source";
       state.configDir = cfg.config_dir || "";
       if ($("rpVersionPill")) $("rpVersionPill").textContent = `v${state.appVersion}`;

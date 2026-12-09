@@ -71,6 +71,7 @@ describe("Phase 2: ApiRouter Full Parity, Hand-Edit YAML & Backup/Restore", () =
       colorTheme: "amber-crt",
       uiFontSize: 16,
       repeaterBookApiKey: "secret-rb-token",
+      repeaterBookUserAgent: "MyHamApp/1.0 (w5cdn@example.org)",
       qrzUsername: "W5CDN",
       qrzPassword: "qrz-secret-password",
     });
@@ -79,9 +80,15 @@ describe("Phase 2: ApiRouter Full Parity, Hand-Edit YAML & Backup/Restore", () =
     expect(prefs.callsign).toBe("W5CDN");
     expect(prefs.theme).toBe("amber-crt");
     expect(prefs.repeaterBookApiKeySet).toBe(true);
+    expect(prefs.repeaterBookUserAgent).toBe("MyHamApp/1.0 (w5cdn@example.org)");
     expect(prefs.qrzConfigured).toBe(true);
     expect(fs.existsSync(path.join(tmpDir, "preferences.yaml"))).toBe(true);
     expect(fs.existsSync(path.join(tmpDir, "tokens"))).toBe(true);
+
+    const testRb = await apiJson("POST", "/api/preferences/test-repeaterbook", {});
+    expect(testRb.status).toBe(200);
+    expect(testRb.data.ok).toBe(true);
+    expect(testRb.data.userAgent).toBe("MyHamApp/1.0 (w5cdn@example.org)");
   });
 
   it("generates Route Corridor, Proximity, and Aviation plans + edits, deletes, undoes, reports & exports CSV", async () => {

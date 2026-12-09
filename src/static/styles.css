@@ -2727,6 +2727,9 @@ table.tpl-sheet-table td {
   background: var(--bg-elevated);
   font-size: 0.84em;
   font-weight: 600;
+  white-space: pre-line;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 .qrz-test-banner.ok {

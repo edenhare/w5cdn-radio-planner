@@ -221,6 +221,7 @@ export class WebWorkspace {
     this.repeaterProvider = new RepeaterBookProvider({
       cacheDir: getCacheDir(this.baseDir),
       apiKey: this.prefsMgr.tokens.repeaterBookApiKey,
+      userAgent: this.prefsMgr.tokens.repeaterBookUserAgent,
       maxAgeDays: this.prefsMgr.preferences.repeaterMaxAgeDays,
       offlineOnly: this.offlineOnly,
     });
@@ -449,6 +450,7 @@ export class WebWorkspace {
     this.templateMgr = new TemplateManager(this.baseDir);
     this.recipeMgr = new RecipeManager(this.baseDir);
     this.repeaterProvider.apiKey = this.prefsMgr.tokens.repeaterBookApiKey;
+    this.repeaterProvider.userAgent = this.prefsMgr.tokens.repeaterBookUserAgent;
     this.repeaterProvider.lastStatus = this.prefsMgr.tokens.repeaterBookApiKey ? "CONFIGURED" : "NO_KEY";
     this.lookupService = new CallsignLookupService(
       this.prefsMgr.tokens.qrzUsername,

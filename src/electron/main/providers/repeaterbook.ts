@@ -357,12 +357,70 @@ export interface CachedStateFileInfo {
   count: number;
 }
 
+export const DEFAULT_REPEATERBOOK_USER_AGENT = "W5CDN-RadioPlanner/0.5.1 (Amateur Radio Codeplug Studio)";
+
+function extractHttpErrorDetails(rawText: string): { errorCode?: string; detail?: string } {
+  const trimmed = (rawText || "").trim();
+  if (!trimmed) return {};
+
+  try {
+    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const pickStr = (val: unknown): string | undefined =>
+        typeof val === "string" && val.trim() ? val.trim() : undefined;
+      const errorCode = pickStr(parsed.error_code) ?? pickStr(parsed.code);
+      const parts: string[] = [];
+      for (const candidate of [parsed.error, parsed.message, parsed.detail, parsed.reason]) {
+        const s = pickStr(candidate);
+        if (s && s !== errorCode && !parts.includes(s)) {
+          parts.push(s);
+        }
+      }
+      return {
+        errorCode,
+        detail: parts.length > 0 ? parts.join(" — ") : undefined,
+      };
+    }
+  } catch {
+    // Non-JSON response body
+  }
+
+  let snippet = trimmed;
+  if (/<[a-z][\s\S]*>/i.test(snippet)) {
+    const titleMatch = snippet.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    if (titleMatch && titleMatch[1].trim()) {
+      snippet = titleMatch[1].trim();
+    } else {
+      snippet = snippet.replace(/<[^>]+>/g, " ");
+    }
+  }
+  snippet = snippet.replace(/\s+/g, " ").trim();
+  if (snippet.length > 180) {
+    snippet = `${snippet.slice(0, 177)}...`;
+  }
+  return snippet ? { detail: snippet } : {};
+}
+
+/**
+ * Result payload returned when verifying a RepeaterBook API token.
+ */
+export interface RepeaterBookKeyTestResult {
+  ok: boolean;
+  message: string;
+  count?: number;
+  httpStatus?: number;
+  errorCode?: string;
+  detail?: string;
+  userAgent?: string;
+}
+
 /**
  * Encapsulates repeater book provider state, persistence, and domain operations.
  */
 export class RepeaterBookProvider {
   private cacheDir: string;
   apiKey: string | null;
+  userAgent: string | null;
   lastStatus: string;
   private maxAgeDays: number;
   private offlineOnly: boolean;
@@ -370,11 +428,13 @@ export class RepeaterBookProvider {
   constructor(opts?: {
     cacheDir?: string;
     apiKey?: string | null;
+    userAgent?: string | null;
     maxAgeDays?: number;
     offlineOnly?: boolean;
   }) {
     this.cacheDir = opts?.cacheDir ?? getCacheDir();
     this.apiKey = opts?.apiKey ?? null;
+    this.userAgent = opts?.userAgent ?? null;
     this.lastStatus = this.apiKey ? "CONFIGURED" : "NO_KEY";
     this.maxAgeDays = opts?.maxAgeDays ?? 30;
     this.offlineOnly = opts?.offlineOnly ?? false;
@@ -387,20 +447,33 @@ export class RepeaterBookProvider {
     return Boolean(this.apiKey && this.apiKey.trim().length > 0);
   }
 
-  async testApiKey(candidateKey?: string | null): Promise<{ ok: boolean; message: string; count?: number }> {
+  /**
+   * Resolves the effective User-Agent string sent to RepeaterBook API endpoints.
+   */
+  effectiveUserAgent(candidateUserAgent?: string | null): string {
+    const ua = (candidateUserAgent !== undefined ? candidateUserAgent : this.userAgent) || "";
+    return ua.trim() || DEFAULT_REPEATERBOOK_USER_AGENT;
+  }
+
+  async testApiKey(
+    candidateKey?: string | null,
+    candidateUserAgent?: string | null,
+  ): Promise<RepeaterBookKeyTestResult> {
     const keyToTest = (candidateKey !== undefined && candidateKey !== null ? candidateKey : this.apiKey || "").trim();
     if (!keyToTest) {
       return { ok: false, message: "Enter a RepeaterBook API Key first (or save one in Preferences)." };
     }
+    const ua = this.effectiveUserAgent(candidateUserAgent);
     if (this.offlineOnly) {
       return {
         ok: true,
+        userAgent: ua,
         message: "Offline test mode — RepeaterBook API key format accepted (live network check skipped).",
       };
     }
 
     const headers: Record<string, string> = {
-      "User-Agent": "W5CDN-RadioPlanner/0.2.0 (Amateur Radio Codeplug Studio)",
+      "User-Agent": ua,
       Accept: "application/json",
       "X-RB-App-Token": keyToTest,
     };
@@ -409,48 +482,93 @@ export class RepeaterBookProvider {
       // Delaware (FIPS 10) is a small, fast state export query for verifying token auth
       const url = "https://www.repeaterbook.com/api/export.php?state_id=10";
       const res = await fetch(url, { headers, signal: AbortSignal.timeout(8000) });
+      const text = await res.text().catch(() => "");
+
       if (res.status === 401 || res.status === 403) {
+        const parsedErr = extractHttpErrorDetails(text);
+        const wwwAuth = (res.headers.get("www-authenticate") || "").trim();
+        const detailText = parsedErr.detail || (wwwAuth ? `WWW-Authenticate: ${wwwAuth}` : undefined);
+        const serverReason =
+          parsedErr.errorCode && detailText
+            ? `[${parsedErr.errorCode}] ${detailText}`
+            : parsedErr.errorCode
+              ? `[${parsedErr.errorCode}]`
+              : detailText || "no error details returned in response body";
+        const statusLabel = res.statusText ? `HTTP ${res.status} ${res.statusText}` : `HTTP ${res.status}`;
+        const hint =
+          parsedErr.errorCode === "ua_mismatch"
+            ? `Your User-Agent must exactly match the User-Agent registered for this token in RepeaterBook API Apps. Sent User-Agent: "${ua}".`
+            : `Verify your RepeaterBook API token (sent via X-RB-App-Token) and ensure the User-Agent matches your registered RepeaterBook API application. Sent User-Agent: "${ua}".`;
         return {
           ok: false,
-          message: `RepeaterBook rejected this API key (HTTP ${res.status} Unauthorized/Forbidden).`,
+          httpStatus: res.status,
+          errorCode: parsedErr.errorCode,
+          detail: detailText,
+          userAgent: ua,
+          message: `RepeaterBook rejected this request (${statusLabel}): ${serverReason}.\n${hint}`,
         };
       }
       if (!res.ok) {
+        const parsedErr = extractHttpErrorDetails(text);
+        const serverReason =
+          parsedErr.errorCode && parsedErr.detail
+            ? `[${parsedErr.errorCode}] ${parsedErr.detail}`
+            : parsedErr.errorCode
+              ? `[${parsedErr.errorCode}]`
+              : parsedErr.detail;
+        const statusLabel = res.statusText ? `HTTP ${res.status} ${res.statusText}` : `HTTP ${res.status}`;
         return {
           ok: false,
-          message: `RepeaterBook API returned HTTP ${res.status}.`,
+          httpStatus: res.status,
+          errorCode: parsedErr.errorCode,
+          detail: parsedErr.detail,
+          userAgent: ua,
+          message: serverReason
+            ? `RepeaterBook API returned ${statusLabel}: ${serverReason}.`
+            : `RepeaterBook API returned ${statusLabel}.`,
         };
       }
-      const text = await res.text();
-      let body: { results?: unknown[]; count?: number; error?: string; message?: string } | null = null;
+      let body: { results?: unknown[]; count?: number; error?: string; error_code?: string; message?: string } | null = null;
       try {
-        body = JSON.parse(text) as { results?: unknown[]; count?: number; error?: string; message?: string };
+        body = JSON.parse(text) as { results?: unknown[]; count?: number; error?: string; error_code?: string; message?: string };
       } catch {
         return {
           ok: false,
+          httpStatus: res.status,
+          userAgent: ua,
           message: `RepeaterBook returned non-JSON response: ${text.slice(0, 120).trim()}`,
         };
       }
-      if (body && (body.error || body.message) && !Array.isArray(body.results)) {
+      if (body && (body.error || body.error_code || body.message) && !Array.isArray(body.results)) {
+        const errCode = body.error_code ? `[${body.error_code}] ` : "";
         return {
           ok: false,
-          message: `RepeaterBook API error: ${String(body.error || body.message)}`,
+          httpStatus: res.status,
+          errorCode: body.error_code,
+          detail: String(body.error || body.message || ""),
+          userAgent: ua,
+          message: `RepeaterBook API error: ${errCode}${String(body.error || body.message || "Unknown error")}`,
         };
       }
       if (!body || !Array.isArray(body.results)) {
         return {
           ok: false,
+          httpStatus: res.status,
+          userAgent: ua,
           message: "RepeaterBook API response did not contain a valid repeater results array.",
         };
       }
       return {
         ok: true,
+        httpStatus: res.status,
         count: body.results.length,
+        userAgent: ua,
         message: `RepeaterBook API key verified (${body.results.length} repeaters returned in test query).`,
       };
     } catch (err) {
       return {
         ok: false,
+        userAgent: ua,
         message: `Could not reach RepeaterBook API: ${err instanceof Error ? err.message : "Network error"}`,
       };
     }
@@ -530,7 +648,7 @@ export class RepeaterBookProvider {
     if (!fips) return null;
 
     const headers: Record<string, string> = {
-      "User-Agent": "W5CDN-RadioPlanner/0.2.0 (Amateur Radio Codeplug Studio)",
+      "User-Agent": this.effectiveUserAgent(),
       Accept: "application/json",
     };
     if (this.apiKey) {

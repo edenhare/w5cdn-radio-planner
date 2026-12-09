@@ -228,14 +228,58 @@ describe("Phase 3: Online Providers (Mocked Fetch), Session Persistence & Router
       fetchMock.mockResolvedValueOnce(
         new Response(JSON.stringify({ results: [{ Frequency: "146.9400", Callsign: "W3DEL" }] }), { status: 200 }),
       );
-      const validKeyTest = await rb.testApiKey("valid-rb-token");
+      const validKeyTest = await rb.testApiKey("valid-rb-token", "CustomApp/1.0 (ham@example.org)");
       expect(validKeyTest.ok).toBe(true);
       expect(validKeyTest.count).toBe(1);
+      expect(validKeyTest.userAgent).toBe("CustomApp/1.0 (ham@example.org)");
+      const lastValidInit = fetchMock.mock.calls[fetchMock.mock.calls.length - 1]?.[1] as {
+        headers?: Record<string, string>;
+      };
+      expect(lastValidInit?.headers?.["User-Agent"]).toBe("CustomApp/1.0 (ham@example.org)");
+      expect(lastValidInit?.headers?.["X-RB-App-Token"]).toBe("valid-rb-token");
+
+      fetchMock.mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ ok: false, error_code: "ua_mismatch", message: "User-Agent does not match registered app." }),
+          { status: 401, statusText: "Unauthorized" },
+        ),
+      );
+      const uaMismatchTest = await rb.testApiKey("rbuapp_12345");
+      expect(uaMismatchTest.ok).toBe(false);
+      expect(uaMismatchTest.httpStatus).toBe(401);
+      expect(uaMismatchTest.errorCode).toBe("ua_mismatch");
+      expect(uaMismatchTest.message).toContain("401");
+      expect(uaMismatchTest.message).toContain("ua_mismatch");
+      expect(uaMismatchTest.message).toContain("User-Agent does not match registered app.");
+      expect(uaMismatchTest.message).toContain("Sent User-Agent:");
+
+      fetchMock.mockResolvedValueOnce(
+        new Response("<html><head><title>403 Forbidden</title></head><body>Blocked</body></html>", { status: 403 }),
+      );
+      const html403Test = await rb.testApiKey("blocked-rb-token");
+      expect(html403Test.ok).toBe(false);
+      expect(html403Test.message).toContain("403 Forbidden");
+
+      fetchMock.mockResolvedValueOnce(
+        new Response("", { status: 401, headers: { "WWW-Authenticate": 'Token realm="RepeaterBook"' } }),
+      );
+      const wwwAuthTest = await rb.testApiKey("empty-body-token");
+      expect(wwwAuthTest.ok).toBe(false);
+      expect(wwwAuthTest.message).toContain("WWW-Authenticate");
 
       fetchMock.mockResolvedValueOnce(new Response("Unauthorized", { status: 401 }));
       const badKeyTest = await rb.testApiKey("invalid-rb-token");
       expect(badKeyTest.ok).toBe(false);
       expect(badKeyTest.message).toContain("401");
+      expect(badKeyTest.message).toContain("Unauthorized");
+
+      fetchMock.mockResolvedValueOnce(
+        new Response(JSON.stringify({ error_code: "rate_limited", message: "Too many requests" }), { status: 429 }),
+      );
+      const rateLimitTest = await rb.testApiKey("valid-rb-token");
+      expect(rateLimitTest.ok).toBe(false);
+      expect(rateLimitTest.httpStatus).toBe(429);
+      expect(rateLimitTest.message).toContain("rate_limited");
     } finally {
       fs.rmSync(tmpCache, { recursive: true, force: true });
     }

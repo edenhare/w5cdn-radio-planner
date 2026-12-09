@@ -861,6 +861,7 @@ export function normalizeUserPreferences(raw: Record<string, unknown>): UserPref
 export function defaultApiTokens(): ApiTokens {
   return {
     repeaterBookApiKey: null,
+    repeaterBookUserAgent: null,
     radioIdUsername: null,
     radioIdApiKey: null,
     qrzUsername: null,
@@ -879,6 +880,7 @@ export function normalizeApiTokens(raw: Record<string, unknown>): ApiTokens {
   };
   return {
     repeaterBookApiKey: norm(raw.repeaterBookApiKey),
+    repeaterBookUserAgent: norm(raw.repeaterBookUserAgent),
     radioIdUsername: norm(raw.radioIdUsername),
     radioIdApiKey: norm(raw.radioIdApiKey),
     qrzUsername: norm(raw.qrzUsername),
