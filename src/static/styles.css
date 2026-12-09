@@ -861,6 +861,7 @@ button, input, select, textarea {
   display: flex;
   align-items: center;
   gap: 8px;
+  margin-left: auto;
 }
 
 /* Buttons */
@@ -1907,6 +1908,19 @@ button, input, select, textarea {
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+}
+
+.telemetry-strip-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.memory-usage-pill {
+  margin-left: auto;
+  font-weight: 700;
+  white-space: nowrap;
 }
 
 .stat-chip {

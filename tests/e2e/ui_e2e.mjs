@@ -51,15 +51,15 @@ async function run() {
     const title = await page.title();
     assert.ok(title.includes("RadioPlanner"), `Unexpected title: ${title}`);
 
-    // 1. Assemble Route Corridor plan via topbar button
-    await page.click("#btnTopAssemble");
+    // 1. Assemble Route Corridor plan via builder button
+    await page.click("#btnAssemblePlan");
     await page.waitForSelector("#activePlanWorkspace:not(.hidden)", { timeout: 10000 });
     const rowCount = await page.locator("#channelsTbody tr").count();
     assert.ok(rowCount > 5, `Expected >5 channels assembled, got ${rowCount}`);
-    assert.equal(
-      (await page.locator("#vfoBeacon").textContent()).trim(),
-      "● FITS MEMORY",
-      "Expected vfoBeacon to display ● FITS MEMORY when channels fit radio memory",
+    const memText = (await page.locator("#memoryChannelPill").textContent()).trim();
+    assert.ok(
+      memText.includes(`${rowCount} /`),
+      `Expected memoryChannelPill to show ${rowCount} channels, got ${memText}`,
     );
 
     // Verify WX station locations are plotted on the map alongside 2m and 70cm repeaters
@@ -363,7 +363,7 @@ async function run() {
     // 7. Switch to Aviation Planner and verify comments identify airport and frequency name (ATIS, UNICOM, etc.)
     await page.click('[data-builder-mode="AVIATION_PLANNER"]');
     await page.fill("#inCenterLocation", "Tyler, TX");
-    await page.click("#btnTopAssemble");
+    await page.click("#btnAssemblePlan");
     await page.waitForFunction(() => document.getElementById("planModePill")?.textContent?.trim() === "AVIATION_PLANNER");
     const airLocTexts = await page.locator("#channelsTbody td.col-loc").allTextContents();
     assert.ok(
@@ -389,7 +389,7 @@ async function run() {
     await page.click('[data-builder-mode="PROXIMITY_SEARCH"]');
     await page.fill("#inCenterLocation", "Dallas, TX");
     await page.fill("#inRadiusMiles", "45");
-    await page.click("#btnTopAssemble");
+    await page.click("#btnAssemblePlan");
     await page.waitForFunction(() => document.getElementById("planModePill")?.textContent === "PROXIMITY_SEARCH");
     const proxSummaryText = await page.textContent("#summaryRowsList");
     assert.ok(proxSummaryText.includes("mi"), "Proximity search summary should render concentric distance rings");
@@ -456,7 +456,7 @@ async function run() {
     }
 
     // 11. 5-Zone Panels Modal, All 9 Themes, Shared Suite Config Save, Backup ZIP & Keyboard Shortcuts (DOCK-01, THM-01, STE-03, BAK-01, A11Y-01)
-    await page.click("#btnOpenPanels");
+    await page.click("#btnRailPanels");
     await page.waitForSelector("#panelsModalBackdrop:not(.hidden)");
     await page.click('[data-layout-preset="mapFocus"]');
     assert.equal(await page.$eval("#dockTop", (el) => el.classList.contains("hidden")), false, "Map Focus preset should dock Coverage Map to Top zone");

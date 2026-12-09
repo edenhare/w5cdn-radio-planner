@@ -68,7 +68,6 @@ export const DEFAULT_PANEL_LAYOUT: PanelLayout = {
   builder: { visible: true, position: "left" },
   map: { visible: true, position: "right" },
   summary: { visible: true, position: "right" },
-  vfo: { visible: true },
   footer: { visible: true },
 };
 

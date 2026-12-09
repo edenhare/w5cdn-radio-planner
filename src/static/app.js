@@ -38,7 +38,6 @@
     builder: { visible: true, position: "left" },
     map: { visible: true, position: "right" },
     summary: { visible: true, position: "right" },
-    vfo: { visible: true },
     footer: { visible: true },
   };
 
@@ -47,21 +46,18 @@
       builder: { visible: true, position: "left" },
       map: { visible: true, position: "right" },
       summary: { visible: true, position: "right" },
-      vfo: { visible: true },
       footer: { visible: true },
     },
     mapFocus: {
       builder: { visible: false, position: "left" },
       map: { visible: true, position: "top" },
       summary: { visible: true, position: "right" },
-      vfo: { visible: true },
       footer: { visible: true },
     },
     codeplug: {
       builder: { visible: false, position: "left" },
       map: { visible: false, position: "right" },
       summary: { visible: false, position: "right" },
-      vfo: { visible: true },
       footer: { visible: true },
     },
   };
@@ -394,11 +390,6 @@
     $("btnToggleSummary")?.classList.toggle("active", Boolean(clean.summary.visible));
 
     $("shortcutFooter")?.classList.toggle("hidden", !clean.footer.visible);
-    const vfoEl = $("vfoCluster");
-    if (vfoEl) {
-      const showVfo = Boolean(clean.vfo.visible) && Boolean(state.activePlan && state.activePlan.active);
-      vfoEl.classList.toggle("hidden", !showVfo);
-    }
 
     syncPanelsModalControls(clean);
     if (clean.map.visible) invalidateMapSoon();
@@ -777,9 +768,7 @@
     syncWaypointsFromDom();
     syncSequenceFromDom();
     const btn = $("btnAssemblePlan");
-    const topBtn = $("btnTopAssemble");
-    btn.disabled = true;
-    topBtn.disabled = true;
+    if (btn) btn.disabled = true;
 
     const accessOpts = Array.from(document.querySelectorAll("[data-access-opt]:checked")).map(
       (el) => el.dataset.accessOpt
@@ -822,8 +811,7 @@
     } catch (err) {
       toast(`Plan assembly failed: ${err.message}`, "error");
     } finally {
-      btn.disabled = false;
-      topBtn.disabled = false;
+      if (btn) btn.disabled = false;
     }
   }
 
@@ -837,9 +825,6 @@
     $("emptyWorkspace").classList.toggle("hidden", hasPlan);
     $("activePlanWorkspace").classList.toggle("hidden", !hasPlan);
 
-    const showVfo = Boolean(state.prefs.panel_layout?.vfo?.visible) && hasPlan;
-    $("vfoCluster").classList.toggle("hidden", !showVfo);
-
     if (!hasPlan) {
       $("footerStatus").textContent = "RadioPlanner Cockpit • Ready";
       $("summaryMetricBadge").textContent = "No Plan";
@@ -852,16 +837,6 @@
     }
 
     const { recipe, codeplug, radio_spec: spec, summary, notices, map_data: mapData } = state.activePlan;
-
-    // Topbar VFO Readout
-    $("vfoRadio").textContent = `${spec.brand} ${spec.model}`;
-    $("vfoSlots").textContent = `${codeplug.total_channels} / ${spec.maxChannels} CH`;
-    $("vfoLcd").textContent = `${spec.maxNameLength}c LCD`;
-    $("vfoFormat").textContent = recipe.radio_target.programmer_format || spec.programmerType;
-    const overLimit = codeplug.total_channels > spec.maxChannels;
-    const beacon = $("vfoBeacon");
-    beacon.textContent = overLimit ? "⚠ OVERFLOW" : "● FITS MEMORY";
-    beacon.classList.toggle("warn", overLimit);
 
     // Header
     $("planTitle").textContent = codeplug.name;
@@ -1181,11 +1156,41 @@
   }
 
   /**
+   * Updates the memory channel usage pill in Band Telemetry & Channel Filters.
+   * Turns amber at >= 80% capacity and red at >= 95% capacity.
+   * @param visibleCount — currently displayed (filtered) channel count.
+   */
+  function updateMemoryChannelPill(visibleCount) {
+    const pill = $("memoryChannelPill");
+    if (!pill || !state.activePlan) return;
+    const spec = state.activePlan.radio_spec || {};
+    const maxCh = Math.max(1, Number(spec.maxChannels) || 999);
+    const totalCh = (state.activePlan.codeplug?.channels || []).length;
+    const pct = (visibleCount / maxCh) * 100;
+    const pctRounded = Math.round(pct);
+
+    pill.classList.remove("pill-emerald", "pill-amber", "pill-rose");
+    if (pct >= 95) {
+      pill.classList.add("pill-rose");
+    } else if (pct >= 80) {
+      pill.classList.add("pill-amber");
+    } else {
+      pill.classList.add("pill-emerald");
+    }
+
+    const prefix = visibleCount > maxCh ? "⚠ MEM " : "MEM ";
+    pill.textContent = `${prefix}${visibleCount} / ${maxCh} (${pctRounded}%)`;
+    const filterNote = visibleCount !== totalCh ? ` (${totalCh} assembled before filters)` : "";
+    pill.title = `${spec.brand || ""} ${spec.model || ""} memory usage: ${visibleCount} of ${maxCh} slots (${pct.toFixed(1)}%)${filterNote}. Amber at 80%, red at 95%.`;
+  }
+
+  /**
    * Renders channels table.
    */
   function renderChannelsTable() {
     const tbody = $("channelsTbody");
     const rows = getFilteredChannels();
+    updateMemoryChannelPill(rows.length);
 
     document.querySelectorAll("[data-ch-filter]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.chFilter === state.channelFilter);
@@ -3041,9 +3046,6 @@
     $("operatorCallBadge").addEventListener("click", () => openPreferencesModal("operator"));
     $("apiStatusPill").addEventListener("click", () => openPreferencesModal("api"));
     $("btnUpdateBanner").addEventListener("click", openUpdatesInPreferences);
-    $("vfoCluster").addEventListener("click", () => $("targetRadioSelect").focus());
-    $("btnTopAssemble").addEventListener("click", assemblePlan);
-    $("btnOpenPanels").addEventListener("click", () => $("panelsModalBackdrop").classList.remove("hidden"));
 
     // Left Navigation Rail
     $("btnToggleRecipes").addEventListener("click", () => toggleRecipesDrawer());

@@ -85,6 +85,8 @@ describe("UI Integrity & Offline Assets", () => {
       "configDirPath",
       "plannerForm",
       "targetRadioSelect",
+      "targetModesRow",
+      "memoryChannelPill",
       "channelsTbody",
       "planLeafletMap",
     ];
@@ -95,6 +97,9 @@ describe("UI Integrity & Offline Assets", () => {
     expect(html).toContain('id="radioEditorBackdrop"');
     expect(html).not.toContain('id="panelTemplates"');
     expect(html).not.toContain('id="panelRadios"');
+    expect(html).not.toContain('id="vfoCluster"');
+    expect(html).not.toContain('id="btnTopAssemble"');
+    expect(html).not.toContain('id="btnOpenPanels"');
 
     const css = fs.readFileSync(path.join(staticDir, "styles.css"), "utf-8");
     for (const theme of [

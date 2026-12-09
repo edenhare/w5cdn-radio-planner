@@ -44,26 +44,9 @@
         <div class="suite-switcher hidden" id="suiteAppSwitcher" role="group" aria-label="W5CDN Suite App Switcher"></div>
       </div>
 
-      <!-- Digital Target Radio Readout (clickable to focus target selector) -->
-      <div class="vfo-cluster hidden" id="vfoCluster" title="Active target radio &amp; channel memory utilization">
-        <span class="vfo-freq" id="vfoRadio">No Target Radio</span>
-        <div class="vfo-badges">
-          <span class="vfo-tag" id="vfoSlots">0 / 0 CH</span>
-          <span class="vfo-tag" id="vfoLcd">0c LCD</span>
-          <span class="vfo-tag" id="vfoFormat">CHIRP</span>
-        </div>
-        <span class="on-air-beacon" id="vfoBeacon" title="Codeplug channel capacity status for the active target radio">● FITS MEMORY</span>
-      </div>
-
       <div class="topbar-right">
         <button type="button" class="btn btn-amber btn-sm hidden" id="btnUpdateBanner" title="A newer version of W5CDN RadioPlanner is available">
           ↑ Update Available
-        </button>
-        <button type="button" class="btn btn-primary btn-sm" id="btnTopAssemble" title="Assemble plan &amp; map (Ctrl+Enter)">
-          ⚡ Assemble <span class="kbd kbd-solid">Ctrl+↵</span>
-        </button>
-        <button type="button" class="btn btn-sm" id="btnOpenPanels" title="Choose visible panels and where to dock them (Alt+L)">
-          ⊞ Panels <span class="kbd">Alt+L</span>
         </button>
 
         <!-- Precision Instrument Clock Cluster -->
@@ -374,7 +357,10 @@
                   <button type="button" class="btn btn-ghost btn-xs pane-toggle-btn" data-toggle-pane="logToolbarBody" aria-expanded="true" title="Collapse or expand band KPIs &amp; channel filters pane">▾ Collapse</button>
                 </div>
                 <div class="log-toolbar-body" id="logToolbarBody">
-                  <div class="stats-strip" id="bandKpiStrip"></div>
+                  <div class="telemetry-strip-row">
+                    <div class="stats-strip" id="bandKpiStrip"></div>
+                    <span class="pill mono pill-emerald memory-usage-pill" id="memoryChannelPill" title="Displayed channels vs target radio memory capacity">MEM 0 / 0 (0%)</span>
+                  </div>
                   <div class="filter-controls">
                     <div id="channelTypeFilters" class="filter-pills-group">
                       <button type="button" class="filter-btn active" data-ch-filter="ALL">All</button>
@@ -580,7 +566,6 @@
 
         <div class="section-label">Toolbars &amp; Telemetry Strips</div>
         <div class="form-grid-2">
-          <label class="panel-toggle-switch check-card"><input type="checkbox" data-panel-vis="vfo" checked /> Top Target Radio Readout</label>
           <label class="panel-toggle-switch check-card"><input type="checkbox" data-panel-vis="footer" checked /> Bottom Shortcut Footer</label>
         </div>
       </div>
