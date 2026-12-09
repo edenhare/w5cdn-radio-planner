@@ -93,6 +93,7 @@ export const BAND_COLORS: Record<string, string> = {
   "2m": "#10b981",
   "1.25m": "#14b8a6",
   "70cm": "#a855f7",
+  "23cm": "#06b6d4",
   GMRS: "#eab308",
   Airband: "#6366f1",
   WX: "#38bdf8",
@@ -139,6 +140,10 @@ export interface RadioChannel {
   timeSlot: number | null;
   dmrId: string | null;
   contact: string | null;
+  urcall: string | null;
+  rpt1Call: string | null;
+  rpt2Call: string | null;
+  dvCode: number | null;
   comment: string;
 }
 
@@ -149,7 +154,7 @@ export const CIR_EXPORT_FIELDS = [
   { key: "txFreq", label: "TX Frequency (MHz)" },
   { key: "offset", label: "Offset Frequency (MHz)" },
   { key: "offsetDir", label: "Offset Direction (+ / - / off)" },
-  { key: "mode", label: "Operating Mode (FM/AM/DMR)" },
+  { key: "mode", label: "Operating Mode (FM/AM/DMR/DV)" },
   { key: "channelType", label: "Channel Type (Analog/Digital)" },
   { key: "power", label: "TX Power (High/Mid/Low)" },
   { key: "toneMode", label: "Tone Mode (None/Tone/TSQL/DCS)" },
@@ -170,6 +175,10 @@ export const CIR_EXPORT_FIELDS = [
   { key: "timeSlot", label: "DMR Time Slot" },
   { key: "dmrId", label: "DMR Talkgroup / ID" },
   { key: "contact", label: "DMR Contact" },
+  { key: "urcall", label: "D-STAR Your Call Sign (URCALL)" },
+  { key: "rpt1Call", label: "D-STAR RPT1 Call Sign" },
+  { key: "rpt2Call", label: "D-STAR RPT2 Call Sign" },
+  { key: "dvCode", label: "D-STAR Digital Code (DVCODE)" },
   { key: "comment", label: "Comment / Notes" },
   { key: "static", label: "(Static / Fixed Value)" },
 ] as const;
@@ -230,6 +239,10 @@ export interface TemplateChannelItem {
   dcsPolarity: string;
   bandwidth: string;
   specialType: string | null;
+  urcall?: string | null;
+  rpt1Call?: string | null;
+  rpt2Call?: string | null;
+  dvCode?: number | null;
   comment: string;
 }
 
@@ -470,6 +483,13 @@ export function createRadioChannel(partial: Partial<RadioChannel> & { name: stri
     timeSlot: partial.timeSlot !== undefined && partial.timeSlot !== null ? Number(partial.timeSlot) : null,
     dmrId: partial.dmrId ?? null,
     contact: partial.contact ?? null,
+    urcall: partial.urcall ?? null,
+    rpt1Call: partial.rpt1Call ?? null,
+    rpt2Call: partial.rpt2Call ?? null,
+    dvCode:
+      partial.dvCode !== undefined && partial.dvCode !== null && Number.isFinite(Number(partial.dvCode))
+        ? Math.max(0, Math.min(99, Math.round(Number(partial.dvCode))))
+        : null,
     comment: partial.comment ?? "",
   };
 }
@@ -508,6 +528,10 @@ export function templateItemToRadioChannel(
     dcsPolarity: item.dcsPolarity || "NN",
     bandwidth: item.bandwidth || "25KHz",
     specialType: specType,
+    urcall: item.urcall ?? null,
+    rpt1Call: item.rpt1Call ?? null,
+    rpt2Call: item.rpt2Call ?? null,
+    dvCode: item.dvCode ?? null,
     comment: commentStr,
   });
 }

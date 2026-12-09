@@ -192,6 +192,68 @@ describe("Phase 2: ApiRouter Full Parity, Hand-Edit YAML & Backup/Restore", () =
     expect(dm32Header).toContain("No.,Channel Name,Channel Type,RX Frequency[MHz],TX Frequency[MHz],Power,Band Width");
     expect(dm32Header).toContain("TX Contact,RX Group List,Color Code,Time Slot");
 
+    // Verify built-in Icom IC-9700 profiles for RT Systems and CHIRP (including 23cm band support)
+    expect(workspace.radioMgr.hasRadio("icom_ic9700")).toBe(true);
+    expect(workspace.radioMgr.hasRadio("icom_ic9700_chirp")).toBe(true);
+    const ic9700RtSpec = workspace.radioMgr.getRadio("icom_ic9700");
+    const ic9700ChirpSpec = workspace.radioMgr.getRadio("icom_ic9700_chirp");
+    expect(ic9700RtSpec.programmerType).toBe("RT_SYSTEMS");
+    expect(ic9700ChirpSpec.programmerType).toBe("CHIRP");
+    expect(ic9700RtSpec.maxNameLength).toBe(16);
+    expect(ic9700RtSpec.supportedBands).toEqual(["2m", "70cm", "23cm"]);
+    expect(ic9700ChirpSpec.supportedBands).toEqual(["2m", "70cm", "23cm"]);
+
+    await apiJson("POST", "/api/codeplug/update", { radio_id: "icom_ic9700", radio_changed: true });
+    // Edit slot #1 to D-STAR (DV) mode and verify auto-derived 8-char RPT1/RPT2, URCALL, and RT Systems + CHIRP export
+    const dstarEdit = await apiJson("PATCH", "/api/codeplug/channels/1", {
+      callsign: "W5ETX",
+      rxFreq: 444.125,
+      offsetDir: "+",
+      offset: 5.0,
+      mode: "DV",
+    });
+    expect(dstarEdit.status).toBe(200);
+    const dstarCh = ((dstarEdit.data.codeplug as { channels: Array<Record<string, unknown>> }).channels)[0];
+    expect(dstarCh.mode).toBe("DV");
+    expect(dstarCh.urcall).toBe("CQCQCQ");
+    expect(dstarCh.rpt1Call).toBe("W5ETX  B");
+    expect(dstarCh.rpt2Call).toBe("W5ETX  G");
+    expect(dstarCh.dvCode).toBe(0);
+
+    const ic9700RtExp = await router.handle({
+      method: "POST",
+      pathname: "/api/codeplug/export",
+      query: new URLSearchParams(),
+      bodyText: JSON.stringify({ programmer_type: "RT_SYSTEMS", filename: "ic9700_rt.csv" }),
+    });
+    expect(ic9700RtExp.status).toBe(200);
+    const ic9700RtBody = String(ic9700RtExp.body);
+    expect(ic9700RtBody.split("\n")[0]).toContain("Your Call Sign,RPT1 Call Sign,RPT2 Call Sign,Digital Squelch,Digital Code");
+    expect(ic9700RtBody).toContain("CQCQCQ,W5ETX  B,W5ETX  G,Off,0");
+    expect(ic9700RtBody).toContain("1294.50000");
+
+    await apiJson("POST", "/api/codeplug/update", { radio_id: "icom_ic9700_chirp", radio_changed: true });
+    await apiJson("PATCH", "/api/codeplug/channels/1", {
+      callsign: "W5ETX",
+      rxFreq: 444.125,
+      offsetDir: "+",
+      offset: 5.0,
+      mode: "DV",
+    });
+    const ic9700Report = await apiJson("GET", "/api/codeplug/report");
+    expect(String(ic9700Report.data.text)).toContain("W5ETX  B");
+    const ic9700ChirpExp = await router.handle({
+      method: "POST",
+      pathname: "/api/codeplug/export",
+      query: new URLSearchParams(),
+      bodyText: JSON.stringify({ programmer_type: "CHIRP", filename: "ic9700_chirp.csv" }),
+    });
+    expect(ic9700ChirpExp.status).toBe(200);
+    const ic9700ChirpBody = String(ic9700ChirpExp.body);
+    expect(ic9700ChirpBody.split("\n")[0]).toContain("Location,Name,Frequency,Duplex,Offset");
+    expect(ic9700ChirpBody).toContain("CQCQCQ,W5ETX  B,W5ETX  G,0");
+    expect(ic9700ChirpBody).toContain("1294.500000");
+
     // Save custom radio with CPS columnMappings, target it, and export VENDOR_CPS CSV
     const cpsSave = await apiJson("POST", "/api/radios", {
       id: "custom_cps_rig",

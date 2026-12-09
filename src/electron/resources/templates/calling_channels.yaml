@@ -34,6 +34,12 @@ channels:
     mode: FM
     power: High
     comment: 70cm UHF National Simplex Calling Frequency
+  - name: 23cm CALL
+    rxFreq: 1294.50000
+    txFreq: 1294.50000
+    mode: FM
+    power: High
+    comment: 23cm 1.2GHz National Simplex Calling Frequency
   - name: GMRS CALL
     rxFreq: 462.67500
     txFreq: 462.67500

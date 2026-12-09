@@ -1,0 +1,44 @@
+id: "icom_ic9700_chirp"
+brand: "Icom"
+model: "IC-9700 (CHIRP)"
+description: "Icom IC-9700 2m/70cm/23cm All-Mode Base Transceiver (CHIRP CSV)"
+programmerType: "CHIRP"
+startChannel: 1
+maxChannels: 297
+maxNameLength: 16
+allowDots: true
+allowSpaces: true
+allowedSpecialChars: " -_./+#*():"
+supportedBands:
+  - "2m"
+  - "70cm"
+  - "23cm"
+supportedModes:
+  - "FM"
+  - "AM"
+  - "SSB"
+  - "CW"
+  - "DV"
+  - "ANALOG"
+columns:
+  - "Location"
+  - "Name"
+  - "Frequency"
+  - "Duplex"
+  - "Offset"
+  - "Tone"
+  - "rToneFreq"
+  - "cToneFreq"
+  - "DtcsCode"
+  - "DtcsPolarity"
+  - "RxDtcsCode"
+  - "CrossMode"
+  - "Mode"
+  - "TStep"
+  - "Skip"
+  - "Power"
+  - "Comment"
+  - "URCALL"
+  - "RPT1CALL"
+  - "RPT2CALL"
+  - "DVCODE"

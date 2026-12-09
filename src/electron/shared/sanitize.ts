@@ -93,7 +93,55 @@ export function channelBand(rxFreq: number): string {
   if (rxFreq >= 222.0 && rxFreq <= 225.0) return "1.25m";
   if (rxFreq >= 420.0 && rxFreq <= 450.0) return "70cm";
   if (rxFreq >= 462.0 && rxFreq <= 468.0) return "GMRS";
+  if (rxFreq >= 1240.0 && rxFreq <= 1300.0) return "23cm";
   return "Other";
+}
+
+/**
+ * Returns the conventional D-STAR repeater module letter for an RF band:
+ * A = 23cm (1.2 GHz), B = 70cm (440 MHz), C = 2m (144 MHz).
+ */
+export function dstarBandModule(rxFreq: number): "A" | "B" | "C" {
+  if (rxFreq >= 1240.0 && rxFreq <= 1300.0) return "A";
+  if (rxFreq >= 420.0 && rxFreq <= 450.0) return "B";
+  return "C";
+}
+
+/**
+ * Formats an 8-character fixed-width D-STAR callsign field (e.g. "W5ETX  B", "W5ETX  G").
+ * When `moduleChar` is provided, right-pads the base callsign (up to 7 chars) with spaces
+ * so the module letter sits in column 8.
+ */
+export function formatDstarCall8(callsign: string | null | undefined, moduleChar?: string | null): string | null {
+  const raw = String(callsign ?? "")
+    .replace(CONTROL_CHARS_RE, "")
+    .toUpperCase();
+  if (!raw.trim()) return null;
+
+  const mod = String(moduleChar ?? "")
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "")
+    .slice(0, 1);
+
+  if (mod) {
+    // Strip any trailing module token or slash suffix to isolate the base repeater callsign
+    const firstToken = raw.trim().split(/[\s/]+/)[0] || "";
+    const base = firstToken.replace(/[^A-Z0-9-]/g, "").slice(0, 7);
+    if (!base) return null;
+    return `${base.padEnd(7, " ")}${mod}`;
+  }
+
+  // Preserve explicit 8-char D-STAR callsign spacing if already formatted (e.g. "W5ETX  B")
+  if (raw.length === 8 && /^[A-Z0-9-]{3,7}\s*[A-Z0-9]$/.test(raw)) {
+    return raw;
+  }
+  const tokens = raw.trim().split(/\s+/);
+  if (tokens.length === 2 && tokens[1].length === 1 && /^[A-Z0-9]$/.test(tokens[1])) {
+    const base = tokens[0].replace(/[^A-Z0-9-]/g, "").slice(0, 7);
+    return base ? `${base.padEnd(7, " ")}${tokens[1]}` : null;
+  }
+  return raw.trim().slice(0, 8) || null;
 }
 
 /**
@@ -145,11 +193,15 @@ export function sanitizeChannelsForRadio(
     const modeUp = (ch.mode || "FM").toUpperCase();
     const isAnalog = modeUp === "FM" || modeUp === "NFM" || modeUp === "AM" || modeUp === "ANALOG";
     const isDigital = modeUp === "DMR" || modeUp === "DIGITAL";
+    const isDstar = modeUp === "DV" || modeUp === "D-STAR" || modeUp === "DSTAR";
     let modeAllowed = supportedModes.size === 0 || supportedModes.has(modeUp);
     if (!modeAllowed && isAnalog && (supportedModes.has("ANALOG") || supportedModes.has("FM"))) {
       modeAllowed = modeUp !== "AM" || supportedModes.has("AM");
     }
     if (!modeAllowed && isDigital && (supportedModes.has("DMR") || supportedModes.has("DIGITAL"))) {
+      modeAllowed = true;
+    }
+    if (!modeAllowed && isDstar && (supportedModes.has("DV") || supportedModes.has("D-STAR") || supportedModes.has("DSTAR"))) {
       modeAllowed = true;
     }
     if (!modeAllowed) {

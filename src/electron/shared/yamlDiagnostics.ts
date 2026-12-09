@@ -518,6 +518,10 @@ export function validateTemplateFile(raw: Record<string, unknown>, sourceLabel?:
         dcsPolarity: asString(ch.dcsPolarity || "NN") || "NN",
         bandwidth: asString(ch.bandwidth || "25KHz") || "25KHz",
         specialType: ch.specialType ? asString(ch.specialType) : null,
+        urcall: ch.urcall !== undefined && ch.urcall !== null && String(ch.urcall).trim() ? String(ch.urcall).trim().toUpperCase().slice(0, 8) : null,
+        rpt1Call: ch.rpt1Call !== undefined && ch.rpt1Call !== null && String(ch.rpt1Call).trim() ? String(ch.rpt1Call).toUpperCase().slice(0, 8) : null,
+        rpt2Call: ch.rpt2Call !== undefined && ch.rpt2Call !== null && String(ch.rpt2Call).trim() ? String(ch.rpt2Call).toUpperCase().slice(0, 8) : null,
+        dvCode: asNumber(ch.dvCode),
         comment: asString(ch.comment),
       });
     });

@@ -205,6 +205,18 @@ describe("Phase 3: Online Providers (Mocked Fetch), Session Persistence & Router
                 PL: "136.5",
                 Use: "OPEN",
               },
+              {
+                Frequency: "442.7500",
+                "Input Freq": "447.7500",
+                Callsign: "W5ETX",
+                "Nearest City": "Tyler",
+                State: "TX",
+                Lat: "32.35",
+                Long: "-95.30",
+                "D-Star": "Yes",
+                "FM Analog": "No",
+                Use: "OPEN",
+              },
             ],
           }),
           { status: 200 },
@@ -214,7 +226,14 @@ describe("Phase 3: Online Providers (Mocked Fetch), Session Persistence & Router
       expect(rb.hasApiKey()).toBe(true);
       const live = await rb.getRepeatersForStates(["TX"], { allowedUse: ["OPEN"], includeGmrs: false });
       expect(live.sources).toContain("live:TX");
-      expect(live.channels.length).toBe(1);
+      expect(live.channels.length).toBe(2);
+      const dstarLive = live.channels.find((c) => c.mode === "DV");
+      expect(dstarLive).toBeDefined();
+      expect(dstarLive?.urcall).toBe("CQCQCQ");
+      expect(dstarLive?.rpt1Call).toBe("W5ETX  B");
+      expect(dstarLive?.rpt2Call).toBe("W5ETX  G");
+      expect(dstarLive?.dvCode).toBe(0);
+      expect(dstarLive?.toneMode).toBe("None");
       const cachedFiles = rb.listCachedStateFiles();
       expect(cachedFiles.length).toBe(1);
       expect(cachedFiles[0].state).toBe("TX");

@@ -29,6 +29,8 @@ import {
   channelBand,
   channelIsSimplex,
   cleanSingleLine,
+  dstarBandModule,
+  formatDstarCall8,
   safeChildPath,
   sanitizeFilename,
   sanitizeHttpUrl,
@@ -201,8 +203,10 @@ function computeBandCountsAndMapChannels(
       wxChannelByFreq.set(ch.rxFreq.toFixed(3), ch);
     }
     if (ch.lat !== null && ch.lon !== null) {
-      const toneLbl =
-        ch.toneMode === "Tone" || ch.toneMode === "TSQL"
+      const isDv = String(ch.mode || "").toUpperCase() === "DV";
+      const toneLbl = isDv
+        ? ch.rpt1Call || ch.urcall || "DV"
+        : ch.toneMode === "Tone" || ch.toneMode === "TSQL"
           ? ch.ctcss
           : ch.toneMode === "DCS" || ch.toneMode === "DTCS"
             ? `D${ch.dcs}`
@@ -290,6 +294,10 @@ function buildNamingPreviews(spec: TargetRadioSpec, mode = "ROUTE_CORRIDOR"): Ar
       timeSlot: null,
       dmrId: null,
       contact: null,
+      urcall: null,
+      rpt1Call: null,
+      rpt2Call: null,
+      dvCode: null,
       comment: "",
     };
     return AVIATION_NAMING_FORMAT_OPTIONS.map(([code, label, desc]) => ({
@@ -326,6 +334,10 @@ function buildNamingPreviews(spec: TargetRadioSpec, mode = "ROUTE_CORRIDOR"): Ar
     timeSlot: null,
     dmrId: null,
     contact: null,
+    urcall: null,
+    rpt1Call: null,
+    rpt2Call: null,
+    dvCode: null,
     comment: "",
   };
   return NAMING_FORMAT_OPTIONS.map(([code, label, desc]) => ({
@@ -610,7 +622,9 @@ function buildChannelListingText(
   for (const ch of codeplug.channels) {
     const dup = channelIsSimplex(ch) ? "SIMPLEX" : `${ch.offsetDir}${ch.offset.toFixed(3)}`;
     let tone = "CSQ";
-    if ((ch.toneMode === "Tone" || ch.toneMode === "TSQL") && ch.ctcss !== "None") {
+    if (String(ch.mode || "").toUpperCase() === "DV") {
+      tone = ch.rpt1Call || ch.urcall || "D-STAR";
+    } else if ((ch.toneMode === "Tone" || ch.toneMode === "TSQL") && ch.ctcss !== "None") {
       tone = `${ch.toneMode.slice(0, 4)} ${ch.ctcss}`;
     } else if ((ch.toneMode === "DCS" || ch.toneMode === "DTCS") && ch.dcs !== "None") {
       tone = `DCS ${ch.dcs}`;
@@ -2202,22 +2216,64 @@ export class ApiRouter {
       if (pCap === "High" || pCap === "Mid" || pCap === "Low") powerVal = pCap;
     }
 
+    const nextCallsign =
+      body.callsign !== undefined ? cleanSingleLine(body.callsign, 16).toUpperCase() || null : cur.callsign;
+    const isDvMode = modeVal === "DV" || modeVal === "D-STAR" || modeVal === "DSTAR";
+    const normalizedMode = isDvMode ? "DV" : modeVal;
+
+    let urcall =
+      body.urcall !== undefined
+        ? cleanSingleLine(body.urcall, 8).toUpperCase() || null
+        : cur.urcall;
+    let rpt1Call =
+      body.rpt1Call !== undefined
+        ? formatDstarCall8(String(body.rpt1Call ?? ""))
+        : cur.rpt1Call;
+    let rpt2Call =
+      body.rpt2Call !== undefined
+        ? formatDstarCall8(String(body.rpt2Call ?? ""))
+        : cur.rpt2Call;
+    let dvCode = cur.dvCode;
+    if (body.dvCode !== undefined) {
+      if (body.dvCode === null || body.dvCode === "") {
+        dvCode = null;
+      } else {
+        const n = Number(body.dvCode);
+        if (Number.isFinite(n)) dvCode = Math.max(0, Math.min(99, Math.round(n)));
+      }
+    }
+    if (isDvMode) {
+      if (!urcall) urcall = "CQCQCQ";
+      if (!rpt1Call && nextCallsign) rpt1Call = formatDstarCall8(nextCallsign, dstarBandModule(rx));
+      if (!rpt2Call && nextCallsign) rpt2Call = formatDstarCall8(nextCallsign, "G");
+      if (dvCode === null) dvCode = 0;
+    } else if (body.mode !== undefined && cur.mode === "DV") {
+      // Clear D-STAR routing if switching off DV mode unless explicitly provided
+      if (body.urcall === undefined) urcall = null;
+      if (body.rpt1Call === undefined) rpt1Call = null;
+      if (body.rpt2Call === undefined) rpt2Call = null;
+      if (body.dvCode === undefined) dvCode = null;
+    }
+
     const edited: RadioChannel = {
       ...cur,
       name: newName,
-      callsign:
-        body.callsign !== undefined ? cleanSingleLine(body.callsign, 16).toUpperCase() || null : cur.callsign,
+      callsign: nextCallsign,
       rxFreq: rx,
       txFreq: tx,
       offset: offVal,
       offsetDir: offDir,
-      mode: modeVal,
+      mode: normalizedMode,
       power: powerVal,
       toneMode,
       ctcss,
       rxCtcss,
       dcs,
       rxDcs,
+      urcall,
+      rpt1Call,
+      rpt2Call,
+      dvCode,
       city: body.city !== undefined ? cleanSingleLine(body.city, 64) || null : cur.city,
       state: body.state !== undefined ? cleanSingleLine(body.state, 8).toUpperCase() || null : cur.state,
       comment: body.comment !== undefined ? cleanSingleLine(body.comment, 240) : cur.comment,

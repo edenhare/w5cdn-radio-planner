@@ -61,6 +61,8 @@ import {
   channelIsSimplex,
   cleanSingleLine,
   csvSafeCell,
+  dstarBandModule,
+  formatDstarCall8,
   safeChildPath,
   sanitizeChannelsForRadio,
   sanitizeFilename,
@@ -120,10 +122,20 @@ describe("Phase 1: Core Sanitization, Paths & YAML Diagnostics", () => {
     expect(channelBand(223.5)).toBe("1.25m");
     expect(channelBand(446.0)).toBe("70cm");
     expect(channelBand(462.675)).toBe("GMRS");
+    expect(channelBand(1294.5)).toBe("23cm");
     expect(channelBand(902.5)).toBe("Other");
 
     expect(channelIsSimplex({ rxFreq: 146.52, txFreq: 146.52, offsetDir: "off" })).toBe(true);
     expect(channelIsSimplex({ rxFreq: 147.2, txFreq: 147.8, offsetDir: "+" })).toBe(false);
+
+    expect(dstarBandModule(146.52)).toBe("C");
+    expect(dstarBandModule(444.0)).toBe("B");
+    expect(dstarBandModule(1294.5)).toBe("A");
+    expect(formatDstarCall8("W5ETX", "B")).toBe("W5ETX  B");
+    expect(formatDstarCall8("KD4IZ", "G")).toBe("KD4IZ  G");
+    expect(formatDstarCall8("W5ETX C")).toBe("W5ETX  C");
+    expect(formatDstarCall8("W5ETX  A")).toBe("W5ETX  A");
+    expect(formatDstarCall8("")).toBeNull();
   });
 
   it("sanitizes filenames, CSV formula cells, URLs, and rejects path traversal", () => {

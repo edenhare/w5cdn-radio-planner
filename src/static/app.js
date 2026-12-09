@@ -94,6 +94,7 @@
     "2m": "#10b981",
     "1.25m": "#14b8a6",
     "70cm": "#a855f7",
+    "23cm": "#06b6d4",
     GMRS: "#eab308",
     Airband: "#6366f1",
     WX: "#38bdf8",
@@ -1031,6 +1032,7 @@
     const tagsPresent = new Set();
     let hasSimplex = false;
     let hasDmr = false;
+    let hasDstar = false;
     const modesPresent = new Set();
 
     for (const ch of channels) {
@@ -1039,6 +1041,7 @@
       const m = String(ch.mode || "FM").toUpperCase();
       modesPresent.add(m);
       if (m === "DMR") hasDmr = true;
+      if (m === "DV" || m === "D-STAR" || m === "DSTAR") hasDstar = true;
     }
 
     const filterDefs = [{ key: "ALL", label: "All", show: true }];
@@ -1056,6 +1059,9 @@
     }
     if (hasDmr || state.channelFilter === "DMR") {
       filterDefs.push({ key: "DMR", label: "DMR", show: true });
+    }
+    if (hasDstar || state.channelFilter === "DSTAR") {
+      filterDefs.push({ key: "DSTAR", label: "D-STAR", show: true });
     }
 
     if (!filterDefs.some((d) => d.key === state.channelFilter)) {
@@ -1084,8 +1090,9 @@
       if (state.channelFilter === "AIR" && typeTag !== "AIR") return false;
       if (state.channelFilter === "SIMPLEX" && !ch.is_simplex) return false;
       if (state.channelFilter === "DMR" && String(ch.mode || "").toUpperCase() !== "DMR") return false;
+      if (state.channelFilter === "DSTAR" && !["DV", "D-STAR", "DSTAR"].includes(String(ch.mode || "").toUpperCase())) return false;
       if (q) {
-        const hay = `${ch.number} ${ch.name} ${ch.callsign || ""} ${ch.rxFreq} ${ch.city || ""} ${ch.state || ""} ${ch.comment || ""} ${ch.band} ${typeTag} ${ch.mode}`.toLowerCase();
+        const hay = `${ch.number} ${ch.name} ${ch.callsign || ""} ${ch.rxFreq} ${ch.city || ""} ${ch.state || ""} ${ch.urcall || ""} ${ch.rpt1Call || ""} ${ch.rpt2Call || ""} ${ch.comment || ""} ${ch.band} ${typeTag} ${ch.mode}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -1136,7 +1143,9 @@
 
         const dupText = ch.is_simplex ? "Simplex" : `${ch.offsetDir} ${Number(ch.offset).toFixed(3)}`;
         let toneText = "-";
-        if (["Tone", "TSQL"].includes(ch.toneMode) && ch.ctcss && ch.ctcss !== "None") {
+        if (String(ch.mode || "").toUpperCase() === "DV") {
+          toneText = ch.rpt1Call || ch.urcall || "D-STAR";
+        } else if (["Tone", "TSQL"].includes(ch.toneMode) && ch.ctcss && ch.ctcss !== "None") {
           toneText = `${ch.toneMode} ${ch.ctcss}`;
         } else if (["DCS", "DTCS"].includes(ch.toneMode) && ch.dcs && ch.dcs !== "None") {
           toneText = `DCS ${ch.dcs}`;
@@ -1309,7 +1318,7 @@
       offInput.readOnly = false;
       if (Number(offInput.value || 0) === 0) {
         const rx = Number($("editChRx").value || 146.52);
-        offInput.value = rx >= 420 && rx <= 470 ? "5.000" : "0.600";
+        offInput.value = rx >= 1240 ? "20.000" : rx >= 420 && rx <= 470 ? "5.000" : "0.600";
       }
     }
 
@@ -1322,6 +1331,29 @@
       tv.readOnly = false;
       if (!tv.value || tv.value === "None") {
         tv.value = tm === "DCS" ? "023" : "100.0";
+      }
+    }
+
+    const dstarSection = $("editChDstarSection");
+    if (dstarSection) {
+      const isDv = String($("editChMode").value || "").toUpperCase() === "DV";
+      dstarSection.classList.toggle("hidden", !isDv);
+      if (isDv) {
+        if ($("editChUrcall") && !$("editChUrcall").value.trim()) {
+          $("editChUrcall").value = "CQCQCQ";
+        }
+        const rawCall = ($("editChCallsign").value || "").trim().toUpperCase().split(/[\s/]+/)[0] || "";
+        const base = rawCall.replace(/[^A-Z0-9-]/g, "").slice(0, 7);
+        if (base) {
+          const rx = Number($("editChRx").value || 146.52);
+          const mod = rx >= 1240 && rx <= 1300 ? "A" : rx >= 420 && rx <= 450 ? "B" : "C";
+          if ($("editChRpt1") && !$("editChRpt1").value.trim()) {
+            $("editChRpt1").value = `${base.padEnd(7, " ")}${mod}`;
+          }
+          if ($("editChRpt2") && !$("editChRpt2").value.trim()) {
+            $("editChRpt2").value = `${base.padEnd(7, " ")}G`;
+          }
+        }
       }
     }
   }
@@ -1355,6 +1387,10 @@
           : "None";
     $("editChCity").value = ch.city || "";
     $("editChState").value = ch.state || "";
+    if ($("editChUrcall")) $("editChUrcall").value = ch.urcall || "";
+    if ($("editChRpt1")) $("editChRpt1").value = ch.rpt1Call || "";
+    if ($("editChRpt2")) $("editChRpt2").value = ch.rpt2Call || "";
+    if ($("editChDvCode")) $("editChDvCode").value = ch.dvCode !== null && ch.dvCode !== undefined ? String(ch.dvCode) : "0";
     $("editChComment").value = ch.comment || "";
 
     updateEditChannelNameCounter();
@@ -1883,7 +1919,7 @@
   function createTplSheetRowHtml(ch = {}) {
     const offDir = ch.offsetDir || "off";
     const toneMode = ch.toneMode || "None";
-    const modes = ["FM", "NFM", "AM", "DMR", "USB", "LSB", "CW"];
+    const modes = ["FM", "NFM", "AM", "DMR", "DV", "USB", "LSB", "CW"];
     const powers = ["High", "Mid", "Low"];
     const toneModes = ["None", "Tone", "TSQL", "DCS"];
     return `
@@ -3290,6 +3326,7 @@
     $("editChName").addEventListener("input", updateEditChannelNameCounter);
     $("editChOffsetDir").addEventListener("change", syncEditChannelControls);
     $("editChToneMode").addEventListener("change", syncEditChannelControls);
+    $("editChMode").addEventListener("change", syncEditChannelControls);
     $("btnEditLookupCall").addEventListener("click", async () => {
       const res = await lookupCallsign($("editChCallsign").value);
       if (res && res.found) {
@@ -3323,6 +3360,10 @@
             dcs: toneMode === "DCS" ? toneVal : "None",
             city: $("editChCity").value.trim(),
             state: $("editChState").value.trim().toUpperCase(),
+            urcall: $("editChUrcall") ? $("editChUrcall").value.trim().toUpperCase() : undefined,
+            rpt1Call: $("editChRpt1") ? $("editChRpt1").value.toUpperCase() : undefined,
+            rpt2Call: $("editChRpt2") ? $("editChRpt2").value.toUpperCase() : undefined,
+            dvCode: $("editChDvCode") && $("editChMode").value === "DV" ? Number($("editChDvCode").value || 0) : undefined,
             comment: $("editChComment").value.trim(),
           }),
         });

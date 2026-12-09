@@ -23,6 +23,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { dstarBandModule, formatDstarCall8 } from "../../shared/sanitize";
 import { RadioChannel, createRadioChannel } from "../../shared/types";
 import { getCacheDir, resolveResourcesDir } from "../paths";
 
@@ -309,9 +310,56 @@ function normalizeRepeaterRecord(raw: RawRepeaterRecord, index: number, allowedU
     String(raw.DMR ?? "").toUpperCase() === "YES" ||
     String(raw.mode ?? "").toUpperCase() === "DMR" ||
     raw["DMR Color Code"] !== undefined;
-  const mode = isDmr ? "DMR" : String(raw.mode ?? "FM").trim().toUpperCase() || "FM";
+  const rawDstar = String(raw["D-Star"] ?? raw.DStar ?? raw.dstar ?? "").trim().toUpperCase();
+  const rawFmAnalog = String(raw["FM Analog"] ?? "").trim().toUpperCase();
+  const rawModeUp = String(raw.mode ?? "").trim().toUpperCase();
+  const isExplicitDv = rawModeUp === "DV" || rawModeUp === "D-STAR" || rawModeUp === "DSTAR";
+  const isDstar = !isDmr && (isExplicitDv || (rawDstar === "YES" && rawFmAnalog !== "YES"));
+
+  const mode = isDmr
+    ? "DMR"
+    : isDstar
+      ? "DV"
+      : String(raw.mode ?? "FM").trim().toUpperCase() || "FM";
   const colorCodeRaw = raw["DMR Color Code"] ?? raw.colorCode;
   const colorCode = colorCodeRaw !== undefined && colorCodeRaw !== null && colorCodeRaw !== "" ? Number(colorCodeRaw) : null;
+
+  let urcall: string | null = null;
+  let rpt1Call: string | null = null;
+  let rpt2Call: string | null = null;
+  let dvCode: number | null = null;
+  if (isDstar) {
+    // D-STAR repeaters use digital voice routing instead of analog CTCSS/DCS
+    toneMode = "None";
+    ctcss = "None";
+    rxCtcss = "None";
+    dcs = "None";
+    rxDcs = "None";
+
+    const mod = dstarBandModule(rxFreq);
+    const rawUrcall = String(raw.urcall ?? raw.URCALL ?? "").trim().toUpperCase().slice(0, 8);
+    const rawRpt1 = raw.rpt1Call ?? raw.RPT1CALL;
+    const rawRpt2 = raw.rpt2Call ?? raw.RPT2CALL;
+    const rawDvCode = raw.dvCode ?? raw.DVCODE;
+
+    urcall = rawUrcall || "CQCQCQ";
+    rpt1Call =
+      rawRpt1 !== undefined && rawRpt1 !== null && String(rawRpt1).trim()
+        ? formatDstarCall8(String(rawRpt1))
+        : callsign
+          ? formatDstarCall8(callsign, mod)
+          : null;
+    rpt2Call =
+      rawRpt2 !== undefined && rawRpt2 !== null && String(rawRpt2).trim()
+        ? formatDstarCall8(String(rawRpt2))
+        : callsign
+          ? formatDstarCall8(callsign, "G")
+          : null;
+    dvCode =
+      rawDvCode !== undefined && rawDvCode !== null && rawDvCode !== "" && Number.isFinite(Number(rawDvCode))
+        ? Math.max(0, Math.min(99, Math.round(Number(rawDvCode))))
+        : 0;
+  }
 
   const isGmrs = rxFreq >= 462.0 && rxFreq <= 468.0;
   const specialType = isGmrs ? "GMRS" : "REPEATERS";
@@ -342,6 +390,10 @@ function normalizeRepeaterRecord(raw: RawRepeaterRecord, index: number, allowedU
     specialType,
     colorCode: colorCode !== null && Number.isFinite(colorCode) ? colorCode : null,
     timeSlot: isDmr ? 1 : null,
+    urcall,
+    rpt1Call,
+    rpt2Call,
+    dvCode,
     comment: commentParts.join(" - "),
   });
 }
@@ -499,13 +551,14 @@ export class RepeaterBookProvider {
           parsedErr.errorCode === "ua_mismatch"
             ? `Your User-Agent must exactly match the User-Agent registered for this token in RepeaterBook API Apps. Sent User-Agent: "${ua}".`
             : `Verify your RepeaterBook API token (sent via X-RB-App-Token) and ensure the User-Agent matches your registered RepeaterBook API application. Sent User-Agent: "${ua}".`;
+        const cleanServerReason = serverReason.replace(/\.+$/, "");
         return {
           ok: false,
           httpStatus: res.status,
           errorCode: parsedErr.errorCode,
           detail: detailText,
           userAgent: ua,
-          message: `RepeaterBook rejected this request (${statusLabel}): ${serverReason}.\n${hint}`,
+          message: `RepeaterBook rejected this request (${statusLabel}): ${cleanServerReason}.\n${hint}`,
         };
       }
       if (!res.ok) {

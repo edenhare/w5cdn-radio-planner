@@ -1071,6 +1071,7 @@
                 <option value="NFM">NFM</option>
                 <option value="AM">AM</option>
                 <option value="DMR">DMR</option>
+                <option value="DV">DV (D-STAR)</option>
                 <option value="USB">USB</option>
                 <option value="LSB">LSB</option>
                 <option value="CW">CW</option>
@@ -1107,6 +1108,29 @@
             <div class="field">
               <label for="editChState">State</label>
               <input type="text" id="editChState" class="input mono" maxlength="4" style="text-transform:uppercase;" />
+            </div>
+          </div>
+
+          <div id="editChDstarSection" class="hidden">
+            <div class="form-grid-2">
+              <div class="field">
+                <label for="editChUrcall">D-STAR URCALL (Your Call Sign)</label>
+                <input type="text" id="editChUrcall" class="input mono" maxlength="8" placeholder="CQCQCQ" style="text-transform:uppercase;" />
+              </div>
+              <div class="field">
+                <label for="editChDvCode">D-STAR Digital Code (0–99)</label>
+                <input type="number" id="editChDvCode" class="input mono" min="0" max="99" value="0" />
+              </div>
+            </div>
+            <div class="form-grid-2">
+              <div class="field">
+                <label for="editChRpt1">D-STAR RPT1 (8-char, e.g. W5ETX  C)</label>
+                <input type="text" id="editChRpt1" class="input mono" maxlength="8" placeholder="W5ETX  C" style="text-transform:uppercase;" />
+              </div>
+              <div class="field">
+                <label for="editChRpt2">D-STAR RPT2 (8-char, e.g. W5ETX  G)</label>
+                <input type="text" id="editChRpt2" class="input mono" maxlength="8" placeholder="W5ETX  G" style="text-transform:uppercase;" />
+              </div>
             </div>
           </div>
 

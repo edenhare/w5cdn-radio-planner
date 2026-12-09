@@ -188,7 +188,13 @@ export function exportChirpCsv(channels: RadioChannel[], spec: TargetRadioSpec):
     else if (pwrRaw === "high") power = "50W";
     else if (pwrRaw.endsWith("w") || /^\d+(\.\d+)?$/.test(pwrRaw)) power = ch.power.trim();
 
-    const mode = (ch.mode || "FM").toUpperCase() === "AM" ? "AM" : "FM";
+    const modeUpper = (ch.mode || "FM").trim().toUpperCase();
+    const mode = ["AM", "FM", "NFM", "DV", "USB", "LSB", "CW"].includes(modeUpper) ? modeUpper : "FM";
+    const isDv = mode === "DV";
+    const urcall = isDv ? ch.urcall || "CQCQCQ" : ch.urcall || "";
+    const rpt1Call = isDv || ch.rpt1Call ? ch.rpt1Call || "" : "";
+    const rpt2Call = isDv || ch.rpt2Call ? ch.rpt2Call || "" : "";
+    const dvCode = isDv ? String(ch.dvCode ?? 0) : "";
 
     lines.push(
       toCsvLine([
@@ -209,10 +215,10 @@ export function exportChirpCsv(channels: RadioChannel[], spec: TargetRadioSpec):
         "",
         power,
         csvSafeCell(ch.comment || ""),
-        "",
-        "",
-        "",
-        "",
+        urcall,
+        rpt1Call,
+        rpt2Call,
+        dvCode,
       ]),
     );
   }
@@ -240,7 +246,9 @@ export function exportRtSystemsCsv(channels: RadioChannel[], spec: TargetRadioSp
     }
 
     const txPower = ch.power ? ch.power[0].toUpperCase() + ch.power.slice(1).toLowerCase() : "High";
-    const chType = (ch.mode || "").toUpperCase() === "DMR" || ch.colorCode !== null ? "Digital" : "Analog";
+    const modeUp = (ch.mode || "FM").toUpperCase();
+    const isDv = modeUp === "DV" || modeUp === "D-STAR" || modeUp === "DSTAR";
+    const chType = modeUp === "DMR" || isDv || ch.colorCode !== null ? "Digital" : "Analog";
 
     const rowMap: Record<string, string | number> = {
       "Channel Number": ch.number,
@@ -248,7 +256,7 @@ export function exportRtSystemsCsv(channels: RadioChannel[], spec: TargetRadioSp
       "Transmit Frequency": ch.txFreq.toFixed(5),
       "Offset Frequency": ch.offset.toFixed(5),
       "Offset direction": offsetDir,
-      "Operating Mode": ch.mode,
+      "Operating Mode": isDv ? "DV" : ch.mode,
       "Show Name": "Yes",
       Name: ch.name,
       "Channel Name": ch.name,
@@ -285,6 +293,11 @@ export function exportRtSystemsCsv(channels: RadioChannel[], spec: TargetRadioSp
       "Standby Color": "Blue",
       "Rx Color": "Orange",
       "Tx Color": "Red",
+      "Your Call Sign": isDv ? ch.urcall || "CQCQCQ" : "",
+      "RPT1 Call Sign": isDv ? ch.rpt1Call || "" : "",
+      "RPT2 Call Sign": isDv ? ch.rpt2Call || "" : "",
+      "Digital Squelch": isDv ? (ch.dvCode && ch.dvCode > 0 ? "Code" : "Off") : "",
+      "Digital Code": isDv ? String(ch.dvCode ?? 0) : "",
       Comment: csvSafeCell(ch.comment || ""),
     };
 
@@ -367,9 +380,11 @@ function resolveCirFieldValue(ch: RadioChannel, mapping: CustomColumnMapping): s
     case "mode":
       raw = ch.mode || "FM";
       break;
-    case "channelType":
-      raw = (ch.mode || "").toUpperCase() === "DMR" || ch.colorCode !== null ? "Digital" : "Analog";
+    case "channelType": {
+      const m = (ch.mode || "").toUpperCase();
+      raw = m === "DMR" || m === "DV" || m === "D-STAR" || ch.colorCode !== null ? "Digital" : "Analog";
       break;
+    }
     case "power":
       raw = ch.power ? ch.power[0].toUpperCase() + ch.power.slice(1).toLowerCase() : "High";
       break;
@@ -444,6 +459,18 @@ function resolveCirFieldValue(ch: RadioChannel, mapping: CustomColumnMapping): s
       break;
     case "contact":
       raw = ch.contact || "";
+      break;
+    case "urcall":
+      raw = ch.urcall || "";
+      break;
+    case "rpt1Call":
+      raw = ch.rpt1Call || "";
+      break;
+    case "rpt2Call":
+      raw = ch.rpt2Call || "";
+      break;
+    case "dvCode":
+      raw = ch.dvCode !== null ? String(ch.dvCode) : "";
       break;
     case "comment":
       raw = ch.comment || "";
