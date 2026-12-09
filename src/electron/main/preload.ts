@@ -33,11 +33,24 @@ interface SaveFileResult {
   error?: string;
 }
 
+interface SaveMultipleFilesResult {
+  saved: boolean;
+  dir?: string;
+  paths?: string[];
+  cancelled?: boolean;
+  error?: string;
+}
+
 const desktopApi = {
   isElectron: true,
   platform: process.platform,
   saveTextFile: (filename: string, content: string): Promise<SaveFileResult> =>
     ipcRenderer.invoke("desktop:saveTextFile", filename, content),
+  saveTextFilesToFolder: (
+    files: Array<{ filename: string; content: string }>,
+    defaultDir?: string,
+  ): Promise<SaveMultipleFilesResult> =>
+    ipcRenderer.invoke("desktop:saveTextFilesToFolder", files, defaultDir),
   openDataFolder: (): Promise<{ ok: boolean; path?: string; error?: string }> =>
     ipcRenderer.invoke("desktop:openDataFolder"),
   getAppInfo: (): Promise<{ version: string; configDir: string; platform: string }> =>

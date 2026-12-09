@@ -33,6 +33,7 @@ import {
 import {
   exportChirpCsv,
   exportCodeplugCsv,
+  exportCodeplugCsvByBand,
   exportGenericCsv,
   exportRtSystemsCsv,
 } from "../../src/electron/main/exporters";
@@ -440,6 +441,38 @@ describe("Phase 1: NameCondenser, Engines, Providers & Exporters", () => {
     expect(() =>
       validateRadioSpec({ ...cpsSpec, columnMappings: [{ header: "Bad", source: "nonexistentField" }] }, "bad.yaml"),
     ).toThrow(YamlDiagnosticError);
+
+    // Per-band memory bank export & validation
+    const bankedSpec: TargetRadioSpec = {
+      ...SAMPLE_SPEC,
+      bandMemoryBanks: { "2m": 1, "70cm": 99 },
+    };
+    const ch1Extra = createRadioChannel({
+      number: 3,
+      name: "2m Extra",
+      rxFreq: 146.52,
+      txFreq: 146.52,
+      offset: 0,
+      offsetDir: "off",
+      mode: "FM",
+      comment: "Tyler, TX, USA",
+    });
+    const byBand = exportCodeplugCsvByBand([ch1, ch2, ch1Extra], bankedSpec, "RT_SYSTEMS", "Tyler.csv");
+    expect(byBand.map((b) => b.band)).toEqual(["2m", "70cm"]);
+    expect(byBand[0].channelCount).toBe(1);
+    expect(byBand[0].truncatedCount).toBe(1);
+    expect(byBand[0].filename).toBe("Tyler-2m_144MHz.csv");
+    expect(byBand[1].channelCount).toBe(1);
+    expect(byBand[1].truncatedCount).toBe(0);
+    expect(byBand[1].filename).toBe("Tyler-70cm_430MHz.csv");
+    expect(exportRtSystemsCsv([ch1Extra], SAMPLE_SPEC)).toContain("Tyler TX USA");
+    expect(validateRadioSpec(bankedSpec, "banked.yaml").bandMemoryBanks).toEqual({ "2m": 1, "70cm": 99 });
+    expect(() => validateRadioSpec({ ...SAMPLE_SPEC, bandMemoryBanks: ["2m"] }, "bad_banks.yaml")).toThrow(
+      YamlDiagnosticError,
+    );
+    expect(() => validateRadioSpec({ ...SAMPLE_SPEC, bandMemoryBanks: { "2m": 0 } }, "bad_bank_num.yaml")).toThrow(
+      YamlDiagnosticError,
+    );
 
     const expanded = RadioIdProvider.duplicateChannelForTalkgroups(ch2);
     expect(expanded.length).toBe(5);

@@ -21,9 +21,45 @@
  * Codeplug CSV Exporters: CHIRP (21-column standard), RT Systems, and Generic CSV.
  */
 
-import { csvSafeCell } from "../shared/sanitize";
+import { channelBand, csvSafeCell, sanitizeFilename } from "../shared/sanitize";
 import { CustomColumnMapping, RadioChannel, TargetRadioSpec } from "../shared/types";
 import { NameCondenser } from "./condenser";
+
+const BAND_EXPORT_LABELS: Record<string, { suffix: string; label: string }> = {
+  "10m": { suffix: "10m_28MHz", label: "10m (28 MHz)" },
+  "6m": { suffix: "6m_50MHz", label: "6m (50 MHz)" },
+  "2m": { suffix: "2m_144MHz", label: "2m (144 MHz)" },
+  "1.25m": { suffix: "1.25m_220MHz", label: "1.25m (220 MHz)" },
+  "70cm": { suffix: "70cm_430MHz", label: "70cm (430 MHz)" },
+  "23cm": { suffix: "23cm_1200MHz", label: "23cm (1200 MHz)" },
+  GMRS: { suffix: "GMRS", label: "GMRS" },
+  Airband: { suffix: "Airband", label: "Airband" },
+  WX: { suffix: "WX", label: "WX" },
+};
+
+export interface BandExportFile {
+  band: string;
+  bankLabel: string;
+  filename: string;
+  channelCount: number;
+  maxChannels: number;
+  truncatedCount: number;
+  csvContent: string;
+}
+
+/**
+ * Sanitizes text for RT Systems CSV programmers (e.g. WCS-9700) that split
+ * naively on commas and truncate quoted Comment cells at the first comma.
+ */
+function rtSystemsSafeText(val: string | null | undefined): string {
+  const cleaned = (val || "")
+    .replace(/[\r\n]+/g, " ")
+    .replace(/\s*,\s*/g, " ")
+    .replace(/"/g, "'")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  return csvSafeCell(cleaned);
+}
 
 export const CHIRP_COLUMNS = [
   "Location",
@@ -250,16 +286,24 @@ export function exportRtSystemsCsv(channels: RadioChannel[], spec: TargetRadioSp
     const isDv = modeUp === "DV" || modeUp === "D-STAR" || modeUp === "DSTAR";
     const chType = modeUp === "DMR" || isDv || ch.colorCode !== null ? "Digital" : "Analog";
 
+    const urcall = isDv ? ch.urcall || "CQCQCQ" : "";
+    const rpt1 = isDv ? ch.rpt1Call || "" : "";
+    const rpt2 = isDv ? ch.rpt2Call || "" : "";
+    const safeName = rtSystemsSafeText(ch.name);
+
     const rowMap: Record<string, string | number> = {
       "Channel Number": ch.number,
       "Receive Frequency": ch.rxFreq.toFixed(5),
       "Transmit Frequency": ch.txFreq.toFixed(5),
       "Offset Frequency": ch.offset.toFixed(5),
       "Offset direction": offsetDir,
+      "Offset Direction": offsetDir,
       "Operating Mode": isDv ? "DV" : ch.mode,
+      "Data Mode": "",
+      Filter: "1",
       "Show Name": "Yes",
-      Name: ch.name,
-      "Channel Name": ch.name,
+      Name: safeName,
+      "Channel Name": safeName,
       "Channel Type": chType,
       "Tone Mode": toneMode,
       CTCSS: ch.ctcss && ch.ctcss !== "None" ? ch.ctcss : "88.5",
@@ -269,6 +313,7 @@ export function exportRtSystemsCsv(channels: RadioChannel[], spec: TargetRadioSp
       DCS: ch.dcs && ch.dcs !== "None" ? ch.dcs : "023",
       "Rx DCS": ch.rxDcs && ch.rxDcs !== "None" ? ch.rxDcs : "023",
       "DCS Polarity": ch.dcsPolarity || "NN",
+      "Scan Select": "",
       "Tx Power": txPower,
       "Transmit Power": txPower,
       Bandwidth: ch.bandwidth || "25KHz",
@@ -293,12 +338,15 @@ export function exportRtSystemsCsv(channels: RadioChannel[], spec: TargetRadioSp
       "Standby Color": "Blue",
       "Rx Color": "Orange",
       "Tx Color": "Red",
-      "Your Call Sign": isDv ? ch.urcall || "CQCQCQ" : "",
-      "RPT1 Call Sign": isDv ? ch.rpt1Call || "" : "",
-      "RPT2 Call Sign": isDv ? ch.rpt2Call || "" : "",
-      "Digital Squelch": isDv ? (ch.dvCode && ch.dvCode > 0 ? "Code" : "Off") : "",
-      "Digital Code": isDv ? String(ch.dvCode ?? 0) : "",
-      Comment: csvSafeCell(ch.comment || ""),
+      "Your Call Sign": urcall,
+      "Your Callsign": urcall,
+      "RPT1 Call Sign": rpt1,
+      "Rpt-1 CallSign": rpt1,
+      "RPT2 Call Sign": rpt2,
+      "Rpt-2 CallSign": rpt2,
+      "Digital Squelch": isDv ? (ch.dvCode && ch.dvCode > 0 ? "Code" : "Off") : "Off",
+      "Digital Code": isDv ? String(ch.dvCode ?? 0) : "0",
+      Comment: rtSystemsSafeText(ch.comment),
     };
 
     lines.push(toCsvLine(columns.map((col) => rowMap[col] ?? "")));
@@ -543,4 +591,79 @@ export function exportCodeplugCsv(channels: RadioChannel[], spec: TargetRadioSpe
     return exportCustomCpsCsv(channels, spec);
   }
   return exportRtSystemsCsv(channels, spec);
+}
+
+/**
+ * Exports one consecutively numbered CSV per RF band for multi-band-bank radios
+ * (such as the Icom IC-9700 / RT Systems WCS-9700 with separate 144/430/1200 MHz tabs).
+ */
+export function exportCodeplugCsvByBand(
+  channels: RadioChannel[],
+  spec: TargetRadioSpec,
+  formatType = "RT_SYSTEMS",
+  baseFilename = "codeplug.csv",
+): BandExportFile[] {
+  const grouped = new Map<string, RadioChannel[]>();
+  for (const ch of channels) {
+    const band = channelBand(ch.rxFreq);
+    const list = grouped.get(band);
+    if (list) list.push(ch);
+    else grouped.set(band, [ch]);
+  }
+
+  const bankEntries = spec.bandMemoryBanks ? Object.entries(spec.bandMemoryBanks) : [];
+  const bankLimitMap = new Map<string, number>();
+  for (const [b, limit] of bankEntries) {
+    bankLimitMap.set(b.toLowerCase(), limit);
+  }
+
+  const orderedBands: string[] = [];
+  const seen = new Set<string>();
+  const pushBand = (b: string) => {
+    const key = b.toLowerCase();
+    if (seen.has(key)) return;
+    for (const actualBand of grouped.keys()) {
+      if (actualBand.toLowerCase() === key) {
+        seen.add(key);
+        orderedBands.push(actualBand);
+        return;
+      }
+    }
+  };
+  for (const [b] of bankEntries) pushBand(b);
+  for (const b of spec.supportedBands || []) pushBand(b);
+  for (const actualBand of grouped.keys()) pushBand(actualBand);
+
+  const stem = baseFilename.replace(/\.csv$/i, "") || "codeplug";
+  const out: BandExportFile[] = [];
+
+  for (const band of orderedBands) {
+    const bandChannels = grouped.get(band);
+    if (!bandChannels || bandChannels.length === 0) continue;
+
+    const meta = BAND_EXPORT_LABELS[band] || {
+      suffix: band.replace(/[^A-Za-z0-9._-]+/g, "_"),
+      label: band,
+    };
+    const bankLimit = bankLimitMap.get(band.toLowerCase()) ?? Math.max(1, spec.maxChannels || 999);
+    const truncatedCount = Math.max(0, bandChannels.length - bankLimit);
+    const bandSpec: TargetRadioSpec = {
+      ...spec,
+      maxChannels: bankLimit,
+    };
+    const csvContent = exportCodeplugCsv(bandChannels, bandSpec, formatType);
+    const filename = sanitizeFilename(`${stem}-${meta.suffix}.csv`, `codeplug-${meta.suffix}.csv`);
+
+    out.push({
+      band,
+      bankLabel: meta.label,
+      filename,
+      channelCount: Math.min(bandChannels.length, bankLimit),
+      maxChannels: bankLimit,
+      truncatedCount,
+      csvContent,
+    });
+  }
+
+  return out;
 }

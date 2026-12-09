@@ -229,6 +229,7 @@
     draggedEl: null,
     editingTemplateId: null,
     editingRadioId: null,
+    lastExportSplitRadioId: null,
   };
 
   // -------------------------------------------------------------------------
@@ -845,6 +846,13 @@
     // Export controls
     $("exportProgrammerSelect").value = recipe.radio_target.programmer_format || spec.programmerType || "CHIRP";
     $("exportFilenameInput").value = state.activePlan.default_export_filename || "codeplug.csv";
+    const hasBandBanks = Boolean(spec.bandMemoryBanks && Object.keys(spec.bandMemoryBanks).length > 0);
+    if (state.lastExportSplitRadioId !== spec.id) {
+      state.lastExportSplitRadioId = spec.id;
+      const splitChk = $("chkExportSplitByBand");
+      if (splitChk) splitChk.checked = hasBandBanks;
+    }
+    syncExportSplitByBandUi();
 
     // Notices
     const noticesWrap = $("planNoticesWrap");
@@ -1264,6 +1272,19 @@
   }
 
   /**
+   * Updates the selected row highlight in-place without rebuilding tbody DOM,
+   * preserving native double-click targeting on rows.
+   */
+  function syncSelectedChannelRow() {
+    const tbody = $("channelsTbody");
+    if (!tbody) return;
+    const selected = state.selectedSlot;
+    tbody.querySelectorAll("tr[data-slot]").forEach((row) => {
+      row.classList.toggle("selected", selected !== null && Number(row.dataset.slot) === selected);
+    });
+  }
+
+  /**
    * Updates codeplug target asynchronously.
    * @param radioChanged — radio changed input parameter.
    */
@@ -1351,13 +1372,72 @@
   }
 
   /**
-   * Exports active CSV asynchronously.
+   * Syncs Export button label/tooltip with the Split by Band toggle.
+   */
+  function syncExportSplitByBandUi() {
+    const splitChk = $("chkExportSplitByBand");
+    const btn = $("btnPlanExportCsv");
+    if (!btn) return;
+    const isSplit = Boolean(splitChk && splitChk.checked);
+    btn.textContent = isSplit ? "⬇ Export Band CSVs" : "⬇ Export CSV";
+    btn.title = isSplit
+      ? "Download separate 1..N CSV files per RF band (for radios with per-band memory tabs) & save to ./exports/"
+      : "Download CSV & save to ./exports/";
+  }
+
+  /**
+   * Exports active CSV (or one consecutively numbered CSV per band when Split by Band is checked).
    */
   async function exportActiveCsv() {
     if (!state.activePlan) return;
     const programmer = $("exportProgrammerSelect").value;
     const filename = $("exportFilenameInput").value.trim() || "codeplug.csv";
+    const splitByBand = Boolean($("chkExportSplitByBand")?.checked);
+
     try {
+      if (splitByBand) {
+        const res = await api("/api/codeplug/export-by-band", {
+          method: "POST",
+          body: JSON.stringify({ programmer_type: programmer, filename }),
+        });
+        const files = Array.isArray(res.files) ? res.files : [];
+        if (!files.length) throw new Error("No band CSV files were generated.");
+
+        const truncatedNotes = files
+          .filter((f) => Number(f.truncatedCount || 0) > 0)
+          .map((f) => `${f.band} (+${f.truncatedCount} over ${f.maxChannels}-ch bank)`);
+
+        if (window.desktopApi && typeof window.desktopApi.saveTextFilesToFolder === "function") {
+          const saveRes = await window.desktopApi.saveTextFilesToFolder(
+            files.map((f) => ({ filename: f.filename, content: f.csvContent })),
+            res.saved_dir || undefined
+          );
+          if (saveRes && saveRes.saved) {
+            toast(`${res.message} → ${saveRes.dir}`, "success");
+          } else if (saveRes && saveRes.cancelled) {
+            toast(
+              res.saved_dir
+                ? `Folder save cancelled (archive copies saved to ${res.saved_dir})`
+                : "Band CSV export cancelled",
+              "info"
+            );
+          } else {
+            throw new Error(saveRes?.error || "Failed to write band CSV files");
+          }
+        } else {
+          for (let i = 0; i < files.length; i += 1) {
+            const f = files[i];
+            if (i > 0) await new Promise((resolve) => setTimeout(resolve, 150));
+            await downloadTextFile(f.filename, f.csvContent, "text/csv;charset=utf-8");
+          }
+          toast(`${res.message} & saved to ./exports/`, "success");
+        }
+        if (truncatedNotes.length) {
+          toast(`Per-band bank cap reached: ${truncatedNotes.join(", ")}`, "warning");
+        }
+        return;
+      }
+
       const resp = await fetch("/api/codeplug/export", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1369,8 +1449,10 @@
       }
       const csvText = await resp.text();
       const outName = filename.toLowerCase().endsWith(".csv") ? filename : `${filename}.csv`;
-      downloadTextFile(outName, csvText, "text/csv;charset=utf-8");
-      toast(`Exported ${outName} (${programmer}) & saved to ./exports/`, "success");
+      const saved = await downloadTextFile(outName, csvText, "text/csv;charset=utf-8");
+      if (saved) {
+        toast(`Exported ${outName} (${programmer}) & saved to ./exports/`, "success");
+      }
     } catch (err) {
       toast(`Export failed: ${err.message}`, "error");
     }
@@ -2981,7 +3063,7 @@
     const idx = rows.findIndex((c) => c.number === state.selectedSlot);
     const nextIdx = idx === -1 ? (delta > 0 ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, idx + delta));
     state.selectedSlot = rows[nextIdx].number;
-    renderChannelsTable();
+    syncSelectedChannelRow();
     const tr = document.querySelector(`tr[data-slot="${state.selectedSlot}"]`);
     if (tr) tr.scrollIntoView({ block: "nearest" });
   }
@@ -3308,6 +3390,7 @@
     $("btnPlanExpandDmr").addEventListener("click", expandDmrTalkgroups);
     $("btnPlanReport").addEventListener("click", openPlanReportModal);
     $("btnPlanExportCsv").addEventListener("click", exportActiveCsv);
+    $("chkExportSplitByBand")?.addEventListener("change", syncExportSplitByBandUi);
     const openSaveRecipeModal = () => {
       if (!state.activePlan) {
         toast("Assemble a plan before saving a recipe", "error");
@@ -3410,6 +3493,7 @@
 
       const act = e.target.closest("[data-row-action]");
       state.selectedSlot = slot;
+      syncSelectedChannelRow();
       if (act) {
         const action = act.dataset.rowAction;
         if (action === "edit") openEditChannelModal(slot);
@@ -3418,13 +3502,15 @@
         else if (action === "delete") deleteSlots([slot]);
         return;
       }
-      renderChannelsTable();
     });
 
     $("channelsTbody").addEventListener("dblclick", (e) => {
       const tr = e.target.closest("tr[data-slot]");
-      if (tr && !e.target.closest("button, input")) {
-        openEditChannelModal(Number(tr.dataset.slot));
+      if (tr && !e.target.closest("button, input, .col-chk")) {
+        const slot = Number(tr.dataset.slot);
+        state.selectedSlot = slot;
+        syncSelectedChannelRow();
+        openEditChannelModal(slot);
       }
     });
 

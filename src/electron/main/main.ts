@@ -37,7 +37,7 @@ import {
   loadSuiteWindowState,
   saveSuiteWindowState,
 } from "w5cdn-suite-core";
-import { sanitizeFilename, sanitizeHttpUrl } from "../shared/sanitize";
+import { safeChildPath, sanitizeFilename, sanitizeHttpUrl } from "../shared/sanitize";
 import { getConfigDir, resolveStaticDir } from "./paths";
 import { ApiRouter } from "./router";
 import { WebWorkspace } from "./workspace";
@@ -201,6 +201,50 @@ function registerIpcHandlers(apiRouter: ApiRouter): void {
       return { saved: false, error: err instanceof Error ? err.message : "Write failed" };
     }
   });
+
+  ipcMain.handle(
+    "desktop:saveTextFilesToFolder",
+    async (event, files: Array<{ filename: string; content: string }>, defaultDir?: string) => {
+      assertTrustedSender(event);
+      if (!Array.isArray(files) || files.length === 0) {
+        return { saved: false, error: "No files to save." };
+      }
+      const initialDir =
+        defaultDir && fs.existsSync(defaultDir)
+          ? defaultDir
+          : (() => {
+              try {
+                return app.getPath("downloads");
+              } catch {
+                return undefined;
+              }
+            })();
+
+      const result = await dialog.showOpenDialog(mainWindow ?? undefined!, {
+        title: `Select Folder for ${files.length} Band CSV Files`,
+        defaultPath: initialDir,
+        buttonLabel: "Save Band CSVs Here",
+        properties: ["openDirectory", "createDirectory"],
+      });
+      if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
+        return { saved: false, cancelled: true };
+      }
+      const targetDir = result.filePaths[0];
+      try {
+        fs.mkdirSync(targetDir, { recursive: true });
+        const writtenPaths: string[] = [];
+        for (const item of files) {
+          const safeName = sanitizeFilename(item?.filename || "export.csv", "export.csv");
+          const dest = safeChildPath(targetDir, safeName);
+          fs.writeFileSync(dest, String(item?.content ?? ""), "utf-8");
+          writtenPaths.push(dest);
+        }
+        return { saved: true, dir: targetDir, paths: writtenPaths };
+      } catch (err) {
+        return { saved: false, error: err instanceof Error ? err.message : "Write failed" };
+      }
+    },
+  );
 
   ipcMain.handle("desktop:openDataFolder", async () => {
     const dir = apiRouter.workspace.baseDir;

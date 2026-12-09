@@ -217,6 +217,7 @@ export interface TargetRadioSpec {
   programmerType: string;
   columns: string[];
   columnMappings?: CustomColumnMapping[];
+  bandMemoryBanks?: Record<string, number>;
 }
 
 /**

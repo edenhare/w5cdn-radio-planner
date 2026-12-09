@@ -201,16 +201,19 @@ describe("Phase 2: ApiRouter Full Parity, Hand-Edit YAML & Backup/Restore", () =
     expect(ic9700ChirpSpec.programmerType).toBe("CHIRP");
     expect(ic9700RtSpec.maxNameLength).toBe(16);
     expect(ic9700RtSpec.supportedBands).toEqual(["2m", "70cm", "23cm"]);
+    expect(ic9700RtSpec.bandMemoryBanks).toEqual({ "2m": 99, "70cm": 99, "23cm": 99 });
     expect(ic9700ChirpSpec.supportedBands).toEqual(["2m", "70cm", "23cm"]);
 
     await apiJson("POST", "/api/codeplug/update", { radio_id: "icom_ic9700", radio_changed: true });
-    // Edit slot #1 to D-STAR (DV) mode and verify auto-derived 8-char RPT1/RPT2, URCALL, and RT Systems + CHIRP export
+    // Edit slot #1 to D-STAR (DV) mode with a comma in Comment and verify WCS-9700 exact headers,
+    // comma-safe comment sanitization, and per-band CSV export
     const dstarEdit = await apiJson("PATCH", "/api/codeplug/channels/1", {
       callsign: "W5ETX",
       rxFreq: 444.125,
       offsetDir: "+",
       offset: 5.0,
       mode: "DV",
+      comment: "W5ETX - Tyler, Texas",
     });
     expect(dstarEdit.status).toBe(200);
     const dstarCh = ((dstarEdit.data.codeplug as { channels: Array<Record<string, unknown>> }).channels)[0];
@@ -228,9 +231,37 @@ describe("Phase 2: ApiRouter Full Parity, Hand-Edit YAML & Backup/Restore", () =
     });
     expect(ic9700RtExp.status).toBe(200);
     const ic9700RtBody = String(ic9700RtExp.body);
-    expect(ic9700RtBody.split("\n")[0]).toContain("Your Call Sign,RPT1 Call Sign,RPT2 Call Sign,Digital Squelch,Digital Code");
-    expect(ic9700RtBody).toContain("CQCQCQ,W5ETX  B,W5ETX  G,Off,0");
+    expect(ic9700RtBody.split("\n")[0]).toBe(
+      "Channel Number,Receive Frequency,Transmit Frequency,Offset Frequency,Offset Direction,Operating Mode,Data Mode,Filter,Name,Tone Mode,CTCSS,Rx CTCSS,DCS,DCS Polarity,Scan Select,Digital Squelch,Digital Code,Your Callsign,Rpt-1 CallSign,Rpt-2 CallSign,Comment",
+    );
+    expect(ic9700RtBody).toContain(",Off,0,CQCQCQ,W5ETX  B,W5ETX  G,W5ETX - Tyler Texas");
+    expect(ic9700RtBody).not.toContain('"W5ETX - Tyler, Texas"');
     expect(ic9700RtBody).toContain("1294.50000");
+
+    const ic9700ByBand = await apiJson("POST", "/api/codeplug/export-by-band", {
+      programmer_type: "RT_SYSTEMS",
+      filename: "ic9700_rt.csv",
+    });
+    expect(ic9700ByBand.status).toBe(200);
+    const bandFiles = ic9700ByBand.data.files as Array<{
+      band: string;
+      filename: string;
+      channelCount: number;
+      maxChannels: number;
+      csvContent: string;
+    }>;
+    expect(bandFiles.map((f) => f.band)).toEqual(["2m", "70cm", "23cm"]);
+    expect(bandFiles.map((f) => f.filename)).toEqual([
+      "ic9700_rt-2m_144MHz.csv",
+      "ic9700_rt-70cm_430MHz.csv",
+      "ic9700_rt-23cm_1200MHz.csv",
+    ]);
+    for (const bf of bandFiles) {
+      expect(bf.maxChannels).toBe(99);
+      const dataLines = bf.csvContent.trim().split("\n").slice(1);
+      expect(dataLines.length).toBe(bf.channelCount);
+      expect(dataLines[0].startsWith("1,")).toBe(true);
+    }
 
     await apiJson("POST", "/api/codeplug/update", { radio_id: "icom_ic9700_chirp", radio_changed: true });
     await apiJson("PATCH", "/api/codeplug/channels/1", {

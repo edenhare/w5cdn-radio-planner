@@ -383,6 +383,27 @@ export function validateRadioSpec(raw: Record<string, unknown>, sourceLabel?: st
     }
   }
 
+  let bandMemoryBanks: Record<string, number> | undefined;
+  if (raw.bandMemoryBanks !== undefined && raw.bandMemoryBanks !== null) {
+    if (typeof raw.bandMemoryBanks !== "object" || Array.isArray(raw.bandMemoryBanks)) {
+      issues.push("Field 'bandMemoryBanks' must be a mapping of band names to integer slot limits (e.g. { 2m: 99, 70cm: 99 }).");
+    } else {
+      const parsedBanks: Record<string, number> = {};
+      for (const [bKey, bVal] of Object.entries(raw.bandMemoryBanks as Record<string, unknown>)) {
+        const cleanBand = asString(bKey);
+        const limit = asNumber(bVal);
+        if (!cleanBand || limit === null || !Number.isInteger(limit) || limit < 1 || limit > 100000) {
+          issues.push(`bandMemoryBanks['${bKey}'] must be an integer between 1 and 100000.`);
+        } else {
+          parsedBanks[cleanBand] = limit;
+        }
+      }
+      if (Object.keys(parsedBanks).length > 0) {
+        bandMemoryBanks = parsedBanks;
+      }
+    }
+  }
+
   if (issues.length > 0) {
     throw new YamlDiagnosticError({
       message: "Radio profile YAML failed schema validation.",
@@ -410,6 +431,9 @@ export function validateRadioSpec(raw: Record<string, unknown>, sourceLabel?: st
   };
   if (columnMappings && columnMappings.length > 0) {
     validated.columnMappings = columnMappings;
+  }
+  if (bandMemoryBanks && Object.keys(bandMemoryBanks).length > 0) {
+    validated.bandMemoryBanks = bandMemoryBanks;
   }
   return validated;
 }

@@ -74,7 +74,7 @@ import { AviationEngine } from "./engines/aviation";
 import { ProximityEngine } from "./engines/proximity";
 import { RouteCorridorEngine } from "./engines/routeCorridor";
 import { SequenceOrganizer } from "./engines/sequence";
-import { exportCodeplugCsv } from "./exporters";
+import { exportCodeplugCsv, exportCodeplugCsvByBand } from "./exporters";
 import { getExportsDir } from "./paths";
 import { CallsignLookupService } from "./providers/callsignLookup";
 import { haversineMiles } from "./providers/geocoding";
@@ -1245,6 +1245,10 @@ export class ApiRouter {
 
       if (method === "POST" && p === "/api/codeplug/export") {
         return this.handleCodeplugExport(parseJsonBody(req.bodyText));
+      }
+
+      if (method === "POST" && p === "/api/codeplug/export-by-band") {
+        return jsonResponse(this.handleCodeplugExportByBand(parseJsonBody(req.bodyText)));
       }
 
       // ─── Recipes API (+ Export YAML) ──────────────────────────────────────
@@ -2512,6 +2516,48 @@ export class ApiRouter {
   }
 
   /**
+   * Exports one consecutively numbered CSV per RF band for multi-band-bank radios.
+   * @param body — body input parameter.
+   */
+  private handleCodeplugExportByBand(body: Record<string, unknown>): Record<string, unknown> {
+    const sess = this.workspace.session;
+    if (!sess.codeplug || !sess.radio_spec) {
+      throw new ApiError(400, "No active codeplug to export.");
+    }
+    let rawName = cleanSingleLine(body.filename ?? "codeplug.csv", 140) || "codeplug.csv";
+    if (!rawName.toLowerCase().endsWith(".csv")) rawName += ".csv";
+    const safeName = sanitizeFilename(rawName, "codeplug.csv");
+
+    const programmer = cleanSingleLine(body.programmer_type ?? "RT_SYSTEMS", 32).toUpperCase() || "RT_SYSTEMS";
+    const files = exportCodeplugCsvByBand(sess.codeplug.channels, sess.radio_spec, programmer, safeName);
+    if (files.length === 0) {
+      throw new ApiError(400, "Active codeplug has no channels to export.");
+    }
+
+    let savedDir = "";
+    try {
+      const configuredOut = (this.workspace.prefsMgr.preferences.defaultExportsDir || "").trim();
+      const outDir = configuredOut ? path.resolve(configuredOut) : getExportsDir();
+      fs.mkdirSync(outDir, { recursive: true });
+      for (const file of files) {
+        const dest = safeChildPath(outDir, file.filename);
+        fs.writeFileSync(dest, file.csvContent, "utf-8");
+      }
+      savedDir = outDir;
+    } catch {
+      // Best-effort archive only
+    }
+
+    const summary = files.map((f) => `${f.band}: ${f.channelCount} ch`).join(", ");
+    return {
+      files,
+      saved_dir: savedDir,
+      programmer_type: programmer,
+      message: `Exported ${files.length} band CSV${files.length === 1 ? "" : "s"} (${summary})`,
+    };
+  }
+
+  /**
    * Handles save template.
    * @param body — body input parameter.
    */
@@ -2733,6 +2779,9 @@ export class ApiRouter {
       supportedModes: modes.length > 0 ? modes : ["FM"],
       columns: columnMappings && columnMappings.length > 0 ? columnMappings.map((m) => m.header) : existingCols,
       ...(columnMappings && columnMappings.length > 0 ? { columnMappings } : {}),
+      ...(existingRadio?.bandMemoryBanks && body.bandMemoryBanks === undefined
+        ? { bandMemoryBanks: existingRadio.bandMemoryBanks }
+        : {}),
     };
 
     this.workspace.radioMgr.saveUserRadio(spec);

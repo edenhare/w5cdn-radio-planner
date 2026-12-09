@@ -13,6 +13,10 @@ supportedBands:
   - "2m"
   - "70cm"
   - "23cm"
+bandMemoryBanks:
+  "2m": 99
+  "70cm": 99
+  "23cm": 99
 supportedModes:
   - "FM"
   - "AM"
@@ -25,19 +29,20 @@ columns:
   - "Receive Frequency"
   - "Transmit Frequency"
   - "Offset Frequency"
-  - "Offset direction"
+  - "Offset Direction"
   - "Operating Mode"
+  - "Data Mode"
+  - "Filter"
   - "Name"
   - "Tone Mode"
   - "CTCSS"
   - "Rx CTCSS"
   - "DCS"
-  - "Rx DCS"
   - "DCS Polarity"
-  - "Tx Power"
-  - "Your Call Sign"
-  - "RPT1 Call Sign"
-  - "RPT2 Call Sign"
+  - "Scan Select"
   - "Digital Squelch"
   - "Digital Code"
+  - "Your Callsign"
+  - "Rpt-1 CallSign"
+  - "Rpt-2 CallSign"
   - "Comment"

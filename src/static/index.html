@@ -315,6 +315,10 @@
                         <option value="GENERIC_CSV">Generic CSV</option>
                       </select>
                       <input type="text" id="exportFilenameInput" class="input input-sm mono export-file-input" aria-label="Export CSV filename" />
+                      <label class="export-split-toggle" id="exportSplitBandWrap" title="Export one consecutively numbered (1..N) CSV per RF band for radios with separate per-band memory tabs (e.g. Icom IC-9700 144/430/1200 MHz)">
+                        <input type="checkbox" id="chkExportSplitByBand" />
+                        <span>Split by Band</span>
+                      </label>
                       <button type="button" class="btn btn-success btn-sm" id="btnPlanExportCsv" title="Download CSV &amp; save to ./exports/">⬇ Export CSV</button>
                     </div>
                   </div>

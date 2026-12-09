@@ -87,6 +87,7 @@ describe("UI Integrity & Offline Assets", () => {
       "targetRadioSelect",
       "targetModesRow",
       "memoryChannelPill",
+      "chkExportSplitByBand",
       "channelsTbody",
       "planLeafletMap",
     ];
