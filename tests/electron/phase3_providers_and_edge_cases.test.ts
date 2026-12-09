@@ -203,6 +203,10 @@ describe("Phase 3: Online Providers (Mocked Fetch), Session Persistence & Router
                 Lat: "32.35",
                 Long: "-95.30",
                 PL: "136.5",
+                "FM Analog": "Yes",
+                DMR: "No",
+                "DMR Color Code": "",
+                "D-Star": "No",
                 Use: "OPEN",
               },
               {
@@ -213,6 +217,8 @@ describe("Phase 3: Online Providers (Mocked Fetch), Session Persistence & Router
                 State: "TX",
                 Lat: "32.35",
                 Long: "-95.30",
+                DMR: "No",
+                "DMR Color Code": null,
                 "D-Star": "Yes",
                 "FM Analog": "No",
                 Use: "OPEN",
@@ -227,6 +233,9 @@ describe("Phase 3: Online Providers (Mocked Fetch), Session Persistence & Router
       const live = await rb.getRepeatersForStates(["TX"], { allowedUse: ["OPEN"], includeGmrs: false });
       expect(live.sources).toContain("live:TX");
       expect(live.channels.length).toBe(2);
+      const fmLive = live.channels.find((c) => c.rxFreq === 147.2);
+      expect(fmLive?.mode).toBe("FM");
+      expect(fmLive?.colorCode).toBeNull();
       const dstarLive = live.channels.find((c) => c.mode === "DV");
       expect(dstarLive).toBeDefined();
       expect(dstarLive?.urcall).toBe("CQCQCQ");

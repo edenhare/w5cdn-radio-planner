@@ -319,13 +319,18 @@ function normalizeRepeaterRecord(raw: RawRepeaterRecord, index: number, allowedU
     }
   }
 
-  const isDmr =
-    String(raw.DMR ?? "").toUpperCase() === "YES" ||
-    String(raw.mode ?? "").toUpperCase() === "DMR" ||
-    raw["DMR Color Code"] !== undefined;
+  const rawDmrFlag = String(raw.DMR ?? "").trim().toUpperCase();
+  const dmrCcRaw = raw["DMR Color Code"];
+  const dmrCcText = dmrCcRaw !== undefined && dmrCcRaw !== null ? String(dmrCcRaw).trim() : "";
+  const hasDmrColorCode =
+    rawDmrFlag !== "NO" &&
+    dmrCcText !== "" &&
+    dmrCcText.toUpperCase() !== "NONE" &&
+    !Number.isNaN(Number(dmrCcText));
+  const rawModeUp = String(raw.mode ?? "").trim().toUpperCase();
+  const isDmr = rawDmrFlag === "YES" || rawModeUp === "DMR" || hasDmrColorCode;
   const rawDstar = String(raw["D-Star"] ?? raw.DStar ?? raw.dstar ?? "").trim().toUpperCase();
   const rawFmAnalog = String(raw["FM Analog"] ?? "").trim().toUpperCase();
-  const rawModeUp = String(raw.mode ?? "").trim().toUpperCase();
   const isExplicitDv = rawModeUp === "DV" || rawModeUp === "D-STAR" || rawModeUp === "DSTAR";
   const isDstar = !isDmr && (isExplicitDv || (rawDstar === "YES" && rawFmAnalog !== "YES"));
 
@@ -335,7 +340,8 @@ function normalizeRepeaterRecord(raw: RawRepeaterRecord, index: number, allowedU
       ? "DV"
       : String(raw.mode ?? "FM").trim().toUpperCase() || "FM";
   const colorCodeRaw = raw["DMR Color Code"] ?? raw.colorCode;
-  const colorCode = colorCodeRaw !== undefined && colorCodeRaw !== null && colorCodeRaw !== "" ? Number(colorCodeRaw) : null;
+  const colorCodeText = colorCodeRaw !== undefined && colorCodeRaw !== null ? String(colorCodeRaw).trim() : "";
+  const colorCode = isDmr && colorCodeText !== "" && Number.isFinite(Number(colorCodeText)) ? Number(colorCodeText) : null;
 
   let urcall: string | null = null;
   let rpt1Call: string | null = null;
