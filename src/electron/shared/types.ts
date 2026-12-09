@@ -379,6 +379,7 @@ export interface UserPreferences {
   repeaterMaxAgeDays: number;
   defaultCorridorWidthMiles?: number;
   defaultProximityRadiusMiles?: number;
+  lastProximityLocation?: string;
   defaultDmrTalkgroups?: string;
   defaultExportsDir?: string;
   webPort: number;

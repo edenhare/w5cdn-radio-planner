@@ -697,6 +697,7 @@ export function defaultUserPreferences(): UserPreferences {
     repeaterMaxAgeDays: 30,
     defaultCorridorWidthMiles: 25,
     defaultProximityRadiusMiles: 50,
+    lastProximityLocation: "",
     defaultDmrTalkgroups: "Local 9=9:2,Parrot=9990:2,Statewide=3148:1,USA Nationwide=3100:1,TAC 310=310:1",
     defaultExportsDir: "",
     webPort: 8000,
@@ -815,6 +816,7 @@ export function normalizeUserPreferences(raw: Record<string, unknown>): UserPref
 
   const proxNum = asNumber(raw.defaultProximityRadiusMiles);
   const defaultProximityRadiusMiles = proxNum !== null && proxNum >= 5 && proxNum <= 300 ? Math.round(proxNum) : 50;
+  const lastProximityLocation = asString(raw.lastProximityLocation ?? base.lastProximityLocation);
 
   const defaultDmrTalkgroups =
     asString(raw.defaultDmrTalkgroups ?? base.defaultDmrTalkgroups) || base.defaultDmrTalkgroups!;
@@ -853,6 +855,7 @@ export function normalizeUserPreferences(raw: Record<string, unknown>): UserPref
     repeaterMaxAgeDays,
     defaultCorridorWidthMiles,
     defaultProximityRadiusMiles,
+    lastProximityLocation,
     defaultDmrTalkgroups,
     defaultExportsDir,
     webPort,

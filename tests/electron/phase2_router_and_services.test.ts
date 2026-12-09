@@ -289,12 +289,14 @@ describe("Phase 2: ApiRouter Full Parity, Hand-Edit YAML & Backup/Restore", () =
     // 2. Proximity Search
     const prox = await apiJson("POST", "/api/plan/generate", {
       mode: "PROXIMITY_SEARCH",
-      center_location: "Dallas, TX",
+      center_location: "Tyler, TX",
       radius_miles: 50,
       radio_id: "baofeng_5rm",
     });
     expect(prox.status).toBe(200);
     expect(Array.isArray((prox.data.map_data as { rings: unknown[] }).rings)).toBe(true);
+    const savedPrefsAfterProx = await apiJson("GET", "/api/preferences");
+    expect((savedPrefsAfterProx.data.preferences as { lastProximityLocation: string }).lastProximityLocation).toBe("Tyler, TX");
 
     // 3. Aviation Planner
     const air = await apiJson("POST", "/api/plan/generate", {

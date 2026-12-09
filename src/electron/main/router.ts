@@ -739,6 +739,7 @@ export class ApiRouter {
       repeaterMaxAgeDays: prefs.repeaterMaxAgeDays,
       defaultCorridorWidthMiles: prefs.defaultCorridorWidthMiles || 25,
       defaultProximityRadiusMiles: prefs.defaultProximityRadiusMiles || 50,
+      lastProximityLocation: prefs.lastProximityLocation || "",
       defaultDmrTalkgroups:
         prefs.defaultDmrTalkgroups ||
         "Local 9=9:2,Parrot=9990:2,Statewide=3148:1,USA Nationwide=3100:1,TAC 310=310:1",
@@ -1002,6 +1003,9 @@ export class ApiRouter {
         if (body.defaultProximityRadiusMiles !== undefined && body.defaultProximityRadiusMiles !== null) {
           const n = Number(body.defaultProximityRadiusMiles);
           if (Number.isFinite(n) && n >= 5 && n <= 300) nextPrefs.defaultProximityRadiusMiles = Math.round(n);
+        }
+        if (body.lastProximityLocation !== undefined && body.lastProximityLocation !== null) {
+          nextPrefs.lastProximityLocation = cleanSingleLine(body.lastProximityLocation, 120);
         }
         if (body.defaultDmrTalkgroups !== undefined && body.defaultDmrTalkgroups !== null) {
           nextPrefs.defaultDmrTalkgroups = cleanSingleLine(body.defaultDmrTalkgroups, 400);
@@ -1591,6 +1595,9 @@ export class ApiRouter {
         allowedUse: repeaterAccess,
         includeGmrs: true,
       });
+      for (const w of rbRes.warnings) {
+        notices.push({ level: "warning", message: w });
+      }
       const candidateChannels = includeSimplex
         ? rbRes.channels
         : rbRes.channels.filter((ch) => !channelIsSimplex(ch));
@@ -1669,16 +1676,34 @@ export class ApiRouter {
         throw new ApiError(400, `Could not geocode center location '${centerLoc}'.`);
       }
 
+      // Remember the user's chosen proximity center location for future sessions
+      if (centerLoc && this.workspace.prefsMgr.preferences.lastProximityLocation !== centerLoc) {
+        this.workspace.prefsMgr.savePreferences({
+          ...this.workspace.prefsMgr.preferences,
+          lastProximityLocation: centerLoc,
+        });
+      }
+
       const proxStates = identifyStatesForProximity(centerCoords[0], centerCoords[1], radiusMiles, centerLoc);
       const rbRes = await this.workspace.repeaterProvider.getRepeatersForStates(proxStates, {
         allowedUse: repeaterAccess,
         includeGmrs: true,
       });
+      for (const w of rbRes.warnings) {
+        notices.push({ level: "warning", message: w });
+      }
       const candidateChannels = includeSimplex
         ? rbRes.channels
         : rbRes.channels.filter((ch) => !channelIsSimplex(ch));
 
       const matches = ProximityEngine.filterAndOrder(candidateChannels, centerCoords[0], centerCoords[1], radiusMiles);
+      if (matches.length === 0) {
+        const srcLabel = rbRes.sources.length ? rbRes.sources.join(", ") : "none";
+        notices.push({
+          level: "warning",
+          message: `No repeaters found within ${Math.round(radiusMiles)} miles of '${centerLoc}' (${centerCoords[0].toFixed(3)}, ${centerCoords[1].toFixed(3)}; states: ${proxStates.join(", ") || "none"}; sources: ${srcLabel}). Try increasing the radius or verify your RepeaterBook API Key & User-Agent in Preferences.`,
+        });
+      }
       const wxMatches = ProximityEngine.filterAndOrder(
         getOfflineWxStations(),
         centerCoords[0],

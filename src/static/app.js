@@ -517,15 +517,24 @@
     }
 
     $("operatorCallBadge").textContent = `OP: ${state.prefs.callsign || "N0CALL"}`;
-    if (!state.loadedRecipeFile && !state.activePlan?.active) {
-      if ($("inCorridorWidth") && state.prefs.defaultCorridorWidthMiles) {
-        $("inCorridorWidth").value = String(state.prefs.defaultCorridorWidthMiles);
+    let storedProxLoc = "";
+    try {
+      storedProxLoc = (localStorage.getItem("rp_last_proximity_location") || "").trim();
+    } catch {
+      // ignore storage errors
+    }
+    const preferredProxLoc = (state.prefs.lastProximityLocation || "").trim() || storedProxLoc || (state.prefs.operatorQth || "").trim() || "Dallas, TX";
+    if (!state.loadedRecipeFile) {
+      if ($("inCenterLocation") && (!$("inCenterLocation").value.trim() || $("inCenterLocation").value.trim() === "Dallas, TX")) {
+        $("inCenterLocation").value = preferredProxLoc;
       }
-      if ($("inRadiusMiles") && state.prefs.defaultProximityRadiusMiles) {
-        $("inRadiusMiles").value = String(state.prefs.defaultProximityRadiusMiles);
-      }
-      if ($("inCenterLocation") && !$("inCenterLocation").value.trim() && state.prefs.operatorQth) {
-        $("inCenterLocation").value = state.prefs.operatorQth;
+      if (!state.activePlan?.active) {
+        if ($("inCorridorWidth") && state.prefs.defaultCorridorWidthMiles) {
+          $("inCorridorWidth").value = String(state.prefs.defaultCorridorWidthMiles);
+        }
+        if ($("inRadiusMiles") && state.prefs.defaultProximityRadiusMiles) {
+          $("inRadiusMiles").value = String(state.prefs.defaultProximityRadiusMiles);
+        }
       }
     }
     const apiPill = $("apiStatusPill");
@@ -721,6 +730,11 @@
         const res = await api(url);
         if (res && res.ok && res.location) {
           $("inCenterLocation").value = res.location;
+          try {
+            localStorage.setItem("rp_last_proximity_location", res.location);
+          } catch {
+            // ignore
+          }
           toast(`Detected location: ${res.location}`, "success");
           return true;
         }
@@ -791,6 +805,14 @@
         method: "POST",
         body: JSON.stringify(payload),
       });
+      if (state.builderMode === "PROXIMITY_SEARCH" && payload.center_location) {
+        state.prefs.lastProximityLocation = payload.center_location;
+        try {
+          localStorage.setItem("rp_last_proximity_location", payload.center_location);
+        } catch {
+          // ignore
+        }
+      }
       state.checkedSlots.clear();
       state.selectedSlot = null;
       state.channelFilter = "ALL";
@@ -3128,15 +3150,25 @@
     document.querySelectorAll("[data-builder-mode]").forEach((btn) => {
       btn.addEventListener("click", () => setBuilderMode(btn.dataset.builderMode, false));
     });
+    $("inCenterLocation")?.addEventListener("change", () => {
+      const val = $("inCenterLocation").value.trim();
+      if (val && state.builderMode === "PROXIMITY_SEARCH") {
+        try {
+          localStorage.setItem("rp_last_proximity_location", val);
+        } catch {
+          // ignore
+        }
+      }
+    });
     $("btnResetBuilderDefaults").addEventListener("click", () => {
       state.loadedRecipeFile = null;
       state.loadedRecipeName = "";
       state.loadedRecipeDescription = "";
       $("loadedRecipeBanner").classList.add("hidden");
       state.waypoints = ["Tyler, TX", "Shreveport, LA", "Jackson, MS"];
-      $("inCorridorWidth").value = "25";
-      $("inCenterLocation").value = "Dallas, TX";
-      $("inRadiusMiles").value = "50";
+      $("inCorridorWidth").value = String(state.prefs.defaultCorridorWidthMiles || 25);
+      $("inCenterLocation").value = state.prefs.lastProximityLocation || state.prefs.operatorQth || "Dallas, TX";
+      $("inRadiusMiles").value = String(state.prefs.defaultProximityRadiusMiles || 50);
       state.sequenceOrder = defaultSequenceForMode(state.builderMode);
       renderWaypointsList();
       renderSequenceList();

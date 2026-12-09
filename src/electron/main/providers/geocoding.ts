@@ -77,12 +77,15 @@ export class GeocodingProvider {
       if (kNorm === norm) return coords;
     }
 
-    // Try city-name prefix match (e.g., "Tyler" matches "tyler, tx")
-    const firstToken = cleaned.split(",")[0].trim();
-    if (firstToken.length >= 3) {
-      for (const [k, coords] of Object.entries(cities)) {
-        if (k.toLowerCase().split(",")[0].trim() === firstToken) {
-          return coords;
+    // Try city-name-only match ONLY when no state/region qualifier was supplied (e.g. "Tyler" -> "tyler, tx").
+    // When a comma/state is present (e.g. "Springfield, MO"), let online geocoding resolve the exact state.
+    if (!cleaned.includes(",")) {
+      const firstToken = cleaned.trim();
+      if (firstToken.length >= 3) {
+        for (const [k, coords] of Object.entries(cities)) {
+          if (k.toLowerCase().split(",")[0].trim() === firstToken) {
+            return coords;
+          }
         }
       }
     }

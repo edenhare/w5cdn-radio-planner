@@ -107,6 +107,9 @@ export function filterChannelsForRadio(
       if ((modeUp === "DMR" || modeUp === "DIGITAL") && (set.has("DMR") || set.has("DIGITAL"))) {
         return true;
       }
+      if ((modeUp === "DV" || modeUp === "D-STAR" || modeUp === "DSTAR") && (set.has("DV") || set.has("D-STAR") || set.has("DSTAR"))) {
+        return true;
+      }
       return false;
     };
 

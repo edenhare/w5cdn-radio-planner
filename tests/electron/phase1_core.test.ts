@@ -52,6 +52,7 @@ import { RadioIdProvider } from "../../src/electron/main/providers/radioId";
 import {
   RepeaterBookProvider,
   extractStateFromText,
+  identifyStatesForPointAndRadius,
   identifyStatesForProximity,
   identifyStatesForRoute,
   resolveStateCode,
@@ -289,6 +290,18 @@ describe("Phase 1: NameCondenser, Engines, Providers & Exporters", () => {
 
     const proxStates = identifyStatesForProximity(tyler![0], tyler![1], 50, "Tyler, TX");
     expect(proxStates).toContain("TX");
+
+    // Verify coordinate-only state lookup (e.g. ZIP codes or lat/lon without state text) and border overlap
+    const coordOnlyStates = identifyStatesForPointAndRadius(tyler![0], tyler![1], 50);
+    expect(coordOnlyStates).toContain("TX");
+    const zipOnlyStates = identifyStatesForProximity(tyler![0], tyler![1], 50, "75701");
+    expect(zipOnlyStates).toContain("TX");
+    const borderStates = identifyStatesForPointAndRadius(32.5, -94.0, 50);
+    expect(borderStates).toContain("TX");
+    expect(borderStates).toContain("LA");
+
+    // Offline city lookup must not silently match a same-named city in a different state
+    expect(await geo.geocode("Tyler, ZZ")).toBeNull();
   });
 
   it("runs RouteCorridor, Proximity, Aviation, and SequenceOrganizer engines offline", async () => {

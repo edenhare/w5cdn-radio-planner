@@ -34,7 +34,7 @@ interface StateGeoData {
   US_STATE_ABBR: Record<string, string>;
   FIPS_STATE_ABBR: Record<string, string>;
   STATE_TO_FIPS: Record<string, string>;
-  US_STATE_REGIONS: Record<string, [number, number, number, number]>;
+  US_STATE_REGIONS: Record<string, Array<[number, number, number, number]> | [number, number, number, number]>;
 }
 
 /**
@@ -195,11 +195,17 @@ export function identifyStatesForPointAndRadius(lat: number, lon: number, radius
   const maxLon = lon + degLon;
 
   const states: string[] = [];
-  for (const [abbr, [sMinLat, sMaxLat, sMinLon, sMaxLon]] of Object.entries(geo.US_STATE_REGIONS)) {
-    const latOverlap = maxLat >= sMinLat && minLat <= sMaxLat;
-    const lonOverlap = maxLon >= sMinLon && minLon <= sMaxLon;
-    if (latOverlap && lonOverlap) {
-      states.push(abbr);
+  for (const [abbr, rawRegion] of Object.entries(geo.US_STATE_REGIONS)) {
+    const boxes: Array<[number, number, number, number]> = Array.isArray(rawRegion[0])
+      ? (rawRegion as Array<[number, number, number, number]>)
+      : [rawRegion as [number, number, number, number]];
+    for (const [sMinLat, sMaxLat, sMinLon, sMaxLon] of boxes) {
+      const latOverlap = maxLat >= sMinLat && minLat <= sMaxLat;
+      const lonOverlap = maxLon >= sMinLon && minLon <= sMaxLon;
+      if (latOverlap && lonOverlap) {
+        states.push(abbr);
+        break;
+      }
     }
   }
   return states.sort();
@@ -255,8 +261,15 @@ export function identifyStatesForProximity(
  * @param index — index input parameter.
  * @param allowedUseSet — allowed use set input parameter.
  */
+function parseCoord(val: unknown): number | null {
+  if (val === undefined || val === null) return null;
+  if (typeof val === "string" && !val.trim()) return null;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : null;
+}
+
 function normalizeRepeaterRecord(raw: RawRepeaterRecord, index: number, allowedUseSet: Set<string>): RadioChannel | null {
-  const useVal = String(raw.Use ?? raw.use ?? "OPEN").trim().toUpperCase();
+  const useVal = String(raw.Use || raw.use || "OPEN").trim().toUpperCase();
   if (allowedUseSet.size > 0 && !allowedUseSet.has(useVal)) {
     return null;
   }
@@ -277,8 +290,8 @@ function normalizeRepeaterRecord(raw: RawRepeaterRecord, index: number, allowedU
   const callsign = String(raw.Callsign ?? raw.callsign ?? "").trim() || null;
   const city = String(raw["Nearest City"] ?? raw.city ?? "").trim() || null;
   const state = String(raw.State ?? raw.state ?? "").trim() || null;
-  const lat = raw.Lat !== undefined ? Number(raw.Lat) : raw.lat !== undefined ? Number(raw.lat) : null;
-  const lon = raw.Long !== undefined ? Number(raw.Long) : raw.lon !== undefined ? Number(raw.lon) : null;
+  const lat = parseCoord(raw.Lat ?? raw.lat);
+  const lon = parseCoord(raw.Long ?? raw.lon ?? raw.Lon);
 
   const pl = String(raw.PL ?? raw.ctcss ?? "").trim();
   const tsq = String(raw.TSQ ?? raw.rxCtcss ?? "").trim();
@@ -664,10 +677,11 @@ export class RepeaterBookProvider {
   }
 
   /**
-   * Finds fresh cache file.
+   * Finds the most recent cached state file (fresh or stale fallback).
    * @param stateAbbr — state abbr input parameter.
+   * @param allowStale — when true, returns the newest cache file even if older than maxAgeDays.
    */
-  private findFreshCacheFile(stateAbbr: string): string | null {
+  private findCacheFile(stateAbbr: string, allowStale = false): string | null {
     if (!fs.existsSync(this.cacheDir)) return null;
     const prefix = `rb_${stateAbbr.toUpperCase()}_`;
     const files = fs
@@ -678,6 +692,7 @@ export class RepeaterBookProvider {
 
     if (files.length === 0) return null;
     const latest = path.join(this.cacheDir, files[0]);
+    if (allowStale) return latest;
     try {
       const stat = fs.statSync(latest);
       const ageDays = (Date.now() - stat.mtimeMs) / (1000 * 60 * 60 * 24);
@@ -694,11 +709,13 @@ export class RepeaterBookProvider {
    * Handles download state repeaters asynchronously.
    * @param stateAbbr — state abbr input parameter.
    */
-  private async downloadStateRepeaters(stateAbbr: string): Promise<RawRepeaterRecord[] | null> {
-    if (this.offlineOnly) return null;
+  private async downloadStateRepeaters(
+    stateAbbr: string,
+  ): Promise<{ records: RawRepeaterRecord[] | null; error?: string }> {
+    if (this.offlineOnly) return { records: null };
     const geo = loadStateGeo();
     const fips = geo.STATE_TO_FIPS[stateAbbr.toUpperCase()];
-    if (!fips) return null;
+    if (!fips) return { records: null };
 
     const headers: Record<string, string> = {
       "User-Agent": this.effectiveUserAgent(),
@@ -709,19 +726,33 @@ export class RepeaterBookProvider {
     }
 
     try {
-      const url = `https://www.repeaterbook.com/api/export.php?state_id=${encodeURIComponent(fips)}`;
-      const res = await fetch(url, { headers, signal: AbortSignal.timeout(8000) });
-      if (!res.ok) return null;
+      const url = fips.startsWith("CA")
+        ? `https://www.repeaterbook.com/api/export.php?state_id=${encodeURIComponent(fips)}&country=Canada`
+        : `https://www.repeaterbook.com/api/export.php?state_id=${encodeURIComponent(fips)}`;
+      const res = await fetch(url, { headers, signal: AbortSignal.timeout(20000) });
+      if (!res.ok) {
+        const errText = await res.text().catch(() => "");
+        const parsedErr = extractHttpErrorDetails(errText);
+        const detail =
+          parsedErr.errorCode && parsedErr.detail
+            ? `[${parsedErr.errorCode}] ${parsedErr.detail}`
+            : parsedErr.errorCode
+              ? `[${parsedErr.errorCode}]`
+              : parsedErr.detail || res.statusText || "request rejected";
+        return { records: null, error: `HTTP ${res.status} (${detail})` };
+      }
       const body = (await res.json()) as { results?: RawRepeaterRecord[] };
-      if (!body || !Array.isArray(body.results)) return null;
+      if (!body || !Array.isArray(body.results)) {
+        return { records: null, error: "unexpected response format" };
+      }
 
       fs.mkdirSync(this.cacheDir, { recursive: true });
       const dateStr = new Date().toISOString().slice(0, 10);
       const outPath = path.join(this.cacheDir, `rb_${stateAbbr.toUpperCase()}_${dateStr}.json`);
       fs.writeFileSync(outPath, JSON.stringify(body.results), "utf-8");
-      return body.results;
-    } catch {
-      return null;
+      return { records: body.results };
+    } catch (err) {
+      return { records: null, error: err instanceof Error ? err.message : "network error" };
     }
   }
 
@@ -741,8 +772,9 @@ export class RepeaterBookProvider {
     );
 
     let gotLiveOrCache = false;
+    const failedStates: string[] = [];
     for (const st of normalizedStates) {
-      const cacheFile = this.findFreshCacheFile(st);
+      const cacheFile = this.findCacheFile(st, false);
       if (cacheFile) {
         try {
           const parsed = JSON.parse(fs.readFileSync(cacheFile, "utf-8")) as RawRepeaterRecord[];
@@ -758,11 +790,37 @@ export class RepeaterBookProvider {
       }
 
       const live = await this.downloadStateRepeaters(st);
-      if (live && live.length > 0) {
-        rawRecords.push(...live);
+      if (live.records && live.records.length > 0) {
+        rawRecords.push(...live.records);
         sources.push(`live:${st}`);
         gotLiveOrCache = true;
+        continue;
       }
+
+      // Fall back to stale disk cache for this state if live download failed
+      const staleFile = this.findCacheFile(st, true);
+      if (staleFile) {
+        try {
+          const parsed = JSON.parse(fs.readFileSync(staleFile, "utf-8")) as RawRepeaterRecord[];
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            rawRecords.push(...parsed);
+            sources.push(`stale_cache:${st}`);
+            gotLiveOrCache = true;
+            warnings.push(`Using older cached RepeaterBook dataset for ${st}${live.error ? ` (live refresh failed: ${live.error})` : ""}.`);
+            continue;
+          }
+        } catch {
+          // Ignore corrupt stale cache
+        }
+      }
+
+      if (live.error) {
+        failedStates.push(`${st}: ${live.error}`);
+      }
+    }
+
+    if (failedStates.length > 0 && !this.offlineOnly) {
+      warnings.push(`RepeaterBook live download failed for ${failedStates.join("; ")}.`);
     }
 
     // Always merge offline dataset when live/cache wasn't available for all requested states
