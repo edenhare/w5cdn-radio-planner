@@ -29,10 +29,14 @@ import {
   BandModeChangeHint,
   channelBand,
   channelIsSimplex,
+  DEFAULT_DSTAR_PRESETS,
+  DstarDefaultsConfig,
   cleanSingleLine,
   defaultModesForRadio,
   dstarBandModule,
   formatDstarCall8,
+  formatDstarUrcall,
+  parseDstarPresets,
   reconcileBandsAndModes,
   safeChildPath,
   sanitizeFilename,
@@ -746,6 +750,12 @@ export class ApiRouter {
       defaultDmrTalkgroups:
         prefs.defaultDmrTalkgroups ||
         "Local 9=9:2,Parrot=9990:2,Statewide=3148:1,USA Nationwide=3100:1,TAC 310=310:1",
+      defaultDstarUrcall: prefs.defaultDstarUrcall || "CQCQCQ",
+      defaultDstarRpt2Mode: prefs.defaultDstarRpt2Mode || "GATEWAY",
+      defaultDstarDigitalSquelch: prefs.defaultDstarDigitalSquelch || "Off",
+      defaultDstarDvCode: prefs.defaultDstarDvCode ?? 0,
+      defaultDstarPresets: prefs.defaultDstarPresets || DEFAULT_DSTAR_PRESETS,
+      dstarPresets: parseDstarPresets(prefs.defaultDstarPresets),
       defaultExportsDir: prefs.defaultExportsDir || "",
       webPort: prefs.webPort,
       theme: resolveCockpitTheme(prefs.colorTheme),
@@ -1013,6 +1023,26 @@ export class ApiRouter {
         if (body.defaultDmrTalkgroups !== undefined && body.defaultDmrTalkgroups !== null) {
           nextPrefs.defaultDmrTalkgroups = cleanSingleLine(body.defaultDmrTalkgroups, 400);
         }
+        if (body.defaultDstarUrcall !== undefined && body.defaultDstarUrcall !== null) {
+          const ur = formatDstarUrcall(String(body.defaultDstarUrcall));
+          nextPrefs.defaultDstarUrcall = ur || "CQCQCQ";
+        }
+        if (body.defaultDstarRpt2Mode !== undefined && body.defaultDstarRpt2Mode !== null) {
+          nextPrefs.defaultDstarRpt2Mode =
+            String(body.defaultDstarRpt2Mode).toUpperCase() === "LOCAL" ? "LOCAL" : "GATEWAY";
+        }
+        if (body.defaultDstarDigitalSquelch !== undefined && body.defaultDstarDigitalSquelch !== null) {
+          nextPrefs.defaultDstarDigitalSquelch =
+            String(body.defaultDstarDigitalSquelch).toLowerCase() === "code" ? "Code" : "Off";
+        }
+        if (body.defaultDstarDvCode !== undefined && body.defaultDstarDvCode !== null) {
+          const n = Number(body.defaultDstarDvCode);
+          if (Number.isFinite(n) && n >= 0 && n <= 99) nextPrefs.defaultDstarDvCode = Math.round(n);
+        }
+        if (body.defaultDstarPresets !== undefined && body.defaultDstarPresets !== null) {
+          const rawPresets = String(body.defaultDstarPresets).replace(/[\r\n]+/g, " ").slice(0, 600);
+          nextPrefs.defaultDstarPresets = rawPresets.trim() ? rawPresets : DEFAULT_DSTAR_PRESETS;
+        }
         if (body.defaultExportsDir !== undefined && body.defaultExportsDir !== null) {
           nextPrefs.defaultExportsDir = cleanSingleLine(body.defaultExportsDir, 400);
         }
@@ -1237,6 +1267,10 @@ export class ApiRouter {
 
       if (method === "POST" && p === "/api/codeplug/expand-dmr") {
         return jsonResponse(this.handleExpandDmr());
+      }
+
+      if (method === "POST" && p === "/api/codeplug/expand-dstar") {
+        return jsonResponse(this.handleExpandDstar());
       }
 
       if (method === "GET" && p === "/api/codeplug/report") {
@@ -1866,6 +1900,7 @@ export class ApiRouter {
       allowSpaces: true,
     };
 
+    const dstarDefaults = this.getDstarDefaults();
     const rawAssembled = SequenceOrganizer.assemble({
       codeplugName: recipe.name,
       sequenceKeys: recipe.sequence_order,
@@ -1875,6 +1910,7 @@ export class ApiRouter {
       allowedBands: bands,
       allowedModes: recipe.radio_target.modes,
       namingFormat: "STANDARD",
+      dstarDefaults,
     });
 
     const codeplug = SequenceOrganizer.assemble({
@@ -1886,6 +1922,7 @@ export class ApiRouter {
       allowedBands: bands,
       allowedModes: recipe.radio_target.modes,
       namingFormat,
+      dstarDefaults,
     });
 
     if (codeplug.channels.length > radioSpec.maxChannels) {
@@ -2026,6 +2063,7 @@ export class ApiRouter {
           }
         : spec;
 
+    const dstarDefaults = this.getDstarDefaults();
     let assembled = SequenceOrganizer.assemble({
       codeplugName: updatedRecipe.name,
       sequenceKeys: updatedRecipe.sequence_order,
@@ -2035,6 +2073,7 @@ export class ApiRouter {
       allowedBands: activeBands,
       allowedModes: updatedRecipe.radio_target.modes,
       namingFormat: activeNaming,
+      dstarDefaults,
     });
 
     if (sess.deleted_keys.size > 0) {
@@ -2051,6 +2090,7 @@ export class ApiRouter {
       allowedBands: activeBands,
       allowedModes: updatedRecipe.radio_target.modes,
       namingFormat: "STANDARD",
+      dstarDefaults,
     });
 
     const notices: Array<{ level: string; message: string }> = [];
@@ -2277,9 +2317,10 @@ export class ApiRouter {
     const isDvMode = modeVal === "DV" || modeVal === "D-STAR" || modeVal === "DSTAR";
     const normalizedMode = isDvMode ? "DV" : modeVal;
 
+    const dstarDefaults = this.getDstarDefaults();
     let urcall =
       body.urcall !== undefined
-        ? cleanSingleLine(body.urcall, 8).toUpperCase() || null
+        ? formatDstarUrcall(String(body.urcall ?? "")) || null
         : cur.urcall;
     let rpt1Call =
       body.rpt1Call !== undefined
@@ -2289,6 +2330,11 @@ export class ApiRouter {
       body.rpt2Call !== undefined
         ? formatDstarCall8(String(body.rpt2Call ?? ""))
         : cur.rpt2Call;
+    let dvSquelch: string | null = cur.dvSquelch ?? null;
+    if (body.dvSquelch !== undefined) {
+      const sqRaw = String(body.dvSquelch ?? "").trim().toLowerCase();
+      dvSquelch = sqRaw === "code" ? "Code" : sqRaw === "off" ? "Off" : null;
+    }
     let dvCode = cur.dvCode;
     if (body.dvCode !== undefined) {
       if (body.dvCode === null || body.dvCode === "") {
@@ -2299,15 +2345,19 @@ export class ApiRouter {
       }
     }
     if (isDvMode) {
-      if (!urcall) urcall = "CQCQCQ";
+      if (!urcall) urcall = dstarDefaults.urcall || "CQCQCQ";
       if (!rpt1Call && nextCallsign) rpt1Call = formatDstarCall8(nextCallsign, dstarBandModule(rx));
-      if (!rpt2Call && nextCallsign) rpt2Call = formatDstarCall8(nextCallsign, "G");
-      if (dvCode === null) dvCode = 0;
+      if (body.rpt2Call === undefined && !rpt2Call && nextCallsign && dstarDefaults.rpt2Mode !== "LOCAL") {
+        rpt2Call = formatDstarCall8(nextCallsign, "G");
+      }
+      if (!dvSquelch) dvSquelch = dstarDefaults.digitalSquelch || "Off";
+      if (dvCode === null) dvCode = dstarDefaults.dvCode ?? 0;
     } else if (body.mode !== undefined && cur.mode === "DV") {
       // Clear D-STAR routing if switching off DV mode unless explicitly provided
       if (body.urcall === undefined) urcall = null;
       if (body.rpt1Call === undefined) rpt1Call = null;
       if (body.rpt2Call === undefined) rpt2Call = null;
+      if (body.dvSquelch === undefined) dvSquelch = null;
       if (body.dvCode === undefined) dvCode = null;
     }
 
@@ -2329,6 +2379,7 @@ export class ApiRouter {
       urcall,
       rpt1Call,
       rpt2Call,
+      dvSquelch,
       dvCode,
       city: body.city !== undefined ? cleanSingleLine(body.city, 64) || null : cur.city,
       state: body.state !== undefined ? cleanSingleLine(body.state, 8).toUpperCase() || null : cur.state,
@@ -2424,6 +2475,67 @@ export class ApiRouter {
       sess.map_data.channels = mapChannels;
       this.workspace.saveSession();
       msg = `Expanded ${dmrCount} DMR channel(s) across standard Talkgroups (${renumbered.length} total).`;
+    }
+    return this.serializeActivePlan(msg);
+  }
+
+  /**
+   * Returns normalized D-STAR / DV defaults from UserPreferences.
+   */
+  private getDstarDefaults(): DstarDefaultsConfig {
+    const prefs = this.workspace.prefsMgr.preferences;
+    return {
+      urcall: prefs.defaultDstarUrcall || "CQCQCQ",
+      rpt2Mode: prefs.defaultDstarRpt2Mode || "GATEWAY",
+      digitalSquelch: prefs.defaultDstarDigitalSquelch || "Off",
+      dvCode: prefs.defaultDstarDvCode ?? 0,
+    };
+  }
+
+  /**
+   * Expands each D-STAR (DV) channel across the operator's configured D-STAR reflector/command presets.
+   */
+  private handleExpandDstar(): Record<string, unknown> {
+    const sess = this.workspace.session;
+    if (!sess.codeplug || !sess.recipe || !sess.radio_spec) {
+      throw new ApiError(400, "No active codeplug session.");
+    }
+    const presets = parseDstarPresets(this.workspace.prefsMgr.preferences.defaultDstarPresets);
+    const expanded: RadioChannel[] = [];
+    let dvCount = 0;
+
+    for (const ch of sess.codeplug.channels) {
+      if (ch.mode.toUpperCase() === "DV") {
+        dvCount++;
+        const baseName = ch.name || ch.callsign || "DSTAR";
+        for (const preset of presets) {
+          const isPrimaryCq = preset.urcall === "CQCQCQ" && presets[0] === preset;
+          const rawName = isPrimaryCq ? baseName : `${baseName} ${preset.label}`;
+          const condensedName = NameCondenser.condense(rawName, sess.radio_spec, false);
+          const tag = `[D-STAR: ${preset.label}]`;
+          const comment = ch.comment && !ch.comment.includes(tag) ? `${ch.comment} ${tag}` : ch.comment || tag;
+          expanded.push({
+            ...ch,
+            name: condensedName,
+            urcall: preset.urcall,
+            comment,
+          });
+        }
+      } else {
+        expanded.push(ch);
+      }
+    }
+
+    let msg = "No D-STAR (DV) channels present in current codeplug.";
+    if (dvCount > 0) {
+      sess.pushUndo(`Expand ${dvCount} D-STAR channel(s)`);
+      const renumbered = renumberChannels(expanded, sess.radio_spec.startChannel);
+      sess.codeplug = { name: sess.codeplug.name, channels: renumbered };
+      const { bandCounts, mapChannels } = computeBandCountsAndMapChannels(renumbered, sess.recipe.radio_target.bands);
+      sess.summary_data.band_counts = bandCounts;
+      sess.map_data.channels = mapChannels;
+      this.workspace.saveSession();
+      msg = `Expanded ${dvCount} D-STAR channel(s) across ${presets.length} presets (${renumbered.length} total).`;
     }
     return this.serializeActivePlan(msg);
   }

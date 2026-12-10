@@ -1785,6 +1785,30 @@ button, input, select, textarea {
   cursor: pointer;
 }
 
+.dstar-preset-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.dstar-preset-chip {
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.12s ease, color 0.12s ease, background 0.12s ease;
+}
+
+.dstar-preset-chip:hover {
+  border-color: var(--accent-cyan, var(--accent-blue));
+  color: var(--text-primary);
+}
+
 /* Form Controls */
 .field {
   display: flex;

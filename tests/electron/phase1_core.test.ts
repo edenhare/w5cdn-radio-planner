@@ -59,6 +59,7 @@ import {
   resolveStateCode,
 } from "../../src/electron/main/providers/repeaterbook";
 import {
+  applyDstarDefaultsToChannel,
   channelBand,
   channelIsSimplex,
   cleanSingleLine,
@@ -66,7 +67,9 @@ import {
   defaultModesForRadio,
   dstarBandModule,
   formatDstarCall8,
+  formatDstarUrcall,
   normalizeSupportedModes,
+  parseDstarPresets,
   reconcileBandsAndModes,
   safeChildPath,
   sanitizeChannelsForRadio,
@@ -473,6 +476,53 @@ describe("Phase 1: NameCondenser, Engines, Providers & Exporters", () => {
     expect(() => validateRadioSpec({ ...SAMPLE_SPEC, bandMemoryBanks: { "2m": 0 } }, "bad_bank_num.yaml")).toThrow(
       YamlDiagnosticError,
     );
+
+    // D-STAR URCALL alignment, preset parsing, and defaults application
+    expect(formatDstarUrcall("i")).toBe("       I");
+    expect(formatDstarUrcall("       u")).toBe("       U");
+    expect(formatDstarUrcall("ref030cl")).toBe("REF030CL");
+    const dstarPresets = parseDstarPresets("CQ=CQCQCQ,Info=I,Unlink=       U,REF030C=REF030CL");
+    expect(dstarPresets).toEqual([
+      { label: "CQ", urcall: "CQCQCQ" },
+      { label: "Info", urcall: "       I" },
+      { label: "Unlink", urcall: "       U" },
+      { label: "REF030C", urcall: "REF030CL" },
+    ]);
+    const dvBase = createRadioChannel({
+      name: "Tyler DV",
+      callsign: "W5ETX",
+      rxFreq: 147.12,
+      txFreq: 147.87,
+      offset: 0.75,
+      offsetDir: "+",
+      mode: "DV",
+      urcall: "CQCQCQ",
+      rpt1Call: "W5ETX  C",
+      rpt2Call: "W5ETX  G",
+    });
+    const dvLocal = applyDstarDefaultsToChannel(dvBase, {
+      urcall: "REF030CL",
+      rpt2Mode: "LOCAL",
+      digitalSquelch: "Code",
+      dvCode: 42,
+    });
+    expect(dvLocal.urcall).toBe("REF030CL");
+    expect(dvLocal.rpt1Call).toBe("W5ETX  C");
+    expect(dvLocal.rpt2Call).toBeNull();
+    expect(dvLocal.dvSquelch).toBe("Code");
+    expect(dvLocal.dvCode).toBe(42);
+    const dvPrefsNorm = normalizeUserPreferences({
+      defaultDstarUrcall: "e",
+      defaultDstarRpt2Mode: "LOCAL",
+      defaultDstarDigitalSquelch: "Code",
+      defaultDstarDvCode: 12,
+      defaultDstarPresets: "Echo=E,Unlink=U",
+    });
+    expect(dvPrefsNorm.defaultDstarUrcall).toBe("       E");
+    expect(dvPrefsNorm.defaultDstarRpt2Mode).toBe("LOCAL");
+    expect(dvPrefsNorm.defaultDstarDigitalSquelch).toBe("Code");
+    expect(dvPrefsNorm.defaultDstarDvCode).toBe(12);
+    expect(dvPrefsNorm.defaultDstarPresets).toBe("Echo=E,Unlink=U");
 
     const expanded = RadioIdProvider.duplicateChannelForTalkgroups(ch2);
     expect(expanded.length).toBe(5);

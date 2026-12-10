@@ -263,6 +263,44 @@ describe("Phase 2: ApiRouter Full Parity, Hand-Edit YAML & Backup/Restore", () =
       expect(dataLines[0].startsWith("1,")).toBe(true);
     }
 
+    // Update D-STAR preferences, verify 8-char URCALL alignment preservation, and expand D-STAR presets
+    const dstarPrefSave = await apiJson("PUT", "/api/preferences", {
+      defaultDstarUrcall: "CQCQCQ",
+      defaultDstarRpt2Mode: "LOCAL",
+      defaultDstarDigitalSquelch: "Code",
+      defaultDstarDvCode: 17,
+      defaultDstarPresets: "Use Reflector=CQCQCQ,Info=       I,Unlink=       U,REF030C=REF030CL",
+    });
+    expect(dstarPrefSave.status).toBe(200);
+    const savedPrefs = dstarPrefSave.data.preferences as Record<string, unknown>;
+    expect(savedPrefs.defaultDstarRpt2Mode).toBe("LOCAL");
+    expect(savedPrefs.defaultDstarDigitalSquelch).toBe("Code");
+    expect(savedPrefs.defaultDstarDvCode).toBe(17);
+
+    const dstarCmdEdit = await apiJson("PATCH", "/api/codeplug/channels/1", {
+      urcall: "       I",
+      dvSquelch: "Code",
+      dvCode: 17,
+    });
+    expect(dstarCmdEdit.status).toBe(200);
+    const cmdCh = ((dstarCmdEdit.data.codeplug as { channels: Array<Record<string, unknown>> }).channels)[0];
+    expect(cmdCh.urcall).toBe("       I");
+    expect(cmdCh.dvSquelch).toBe("Code");
+    expect(cmdCh.dvCode).toBe(17);
+
+    const expDstar = await apiJson("POST", "/api/codeplug/expand-dstar");
+    expect(expDstar.status).toBe(200);
+    const expChannels = (expDstar.data.codeplug as { channels: Array<Record<string, unknown>> }).channels;
+    expect(expChannels.some((c) => c.urcall === "REF030CL")).toBe(true);
+    expect(expChannels.some((c) => c.urcall === "       U")).toBe(true);
+
+    // Restore default GATEWAY D-STAR prefs so subsequent assertions start clean
+    await apiJson("PUT", "/api/preferences", {
+      defaultDstarRpt2Mode: "GATEWAY",
+      defaultDstarDigitalSquelch: "Off",
+      defaultDstarDvCode: 0,
+    });
+
     await apiJson("POST", "/api/codeplug/update", { radio_id: "icom_ic9700_chirp", radio_changed: true });
     await apiJson("PATCH", "/api/codeplug/channels/1", {
       callsign: "W5ETX",

@@ -24,6 +24,7 @@
 
 import fs from "node:fs";
 import YAML from "yaml";
+import { DEFAULT_DSTAR_PRESETS, formatDstarUrcall } from "./sanitize";
 import {
   ApiTokens,
   CIR_EXPORT_FIELDS,
@@ -723,6 +724,11 @@ export function defaultUserPreferences(): UserPreferences {
     defaultProximityRadiusMiles: 50,
     lastProximityLocation: "",
     defaultDmrTalkgroups: "Local 9=9:2,Parrot=9990:2,Statewide=3148:1,USA Nationwide=3100:1,TAC 310=310:1",
+    defaultDstarUrcall: "CQCQCQ",
+    defaultDstarRpt2Mode: "GATEWAY",
+    defaultDstarDigitalSquelch: "Off",
+    defaultDstarDvCode: 0,
+    defaultDstarPresets: DEFAULT_DSTAR_PRESETS,
     defaultExportsDir: "",
     webPort: 8000,
   };
@@ -844,6 +850,18 @@ export function normalizeUserPreferences(raw: Record<string, unknown>): UserPref
 
   const defaultDmrTalkgroups =
     asString(raw.defaultDmrTalkgroups ?? base.defaultDmrTalkgroups) || base.defaultDmrTalkgroups!;
+  const defaultDstarUrcall =
+    formatDstarUrcall(raw.defaultDstarUrcall !== undefined ? String(raw.defaultDstarUrcall ?? "") : base.defaultDstarUrcall) ||
+    "CQCQCQ";
+  const rpt2Raw = asString(raw.defaultDstarRpt2Mode ?? base.defaultDstarRpt2Mode).toUpperCase();
+  const defaultDstarRpt2Mode: "GATEWAY" | "LOCAL" = rpt2Raw === "LOCAL" ? "LOCAL" : "GATEWAY";
+  const sqRaw = asString(raw.defaultDstarDigitalSquelch ?? base.defaultDstarDigitalSquelch).toLowerCase();
+  const defaultDstarDigitalSquelch: "Off" | "Code" = sqRaw === "code" ? "Code" : "Off";
+  const dvCodeNum = asNumber(raw.defaultDstarDvCode);
+  const defaultDstarDvCode =
+    dvCodeNum !== null && dvCodeNum >= 0 && dvCodeNum <= 99 ? Math.round(dvCodeNum) : 0;
+  const rawPresetsStr = typeof raw.defaultDstarPresets === "string" ? raw.defaultDstarPresets.replace(/[\r\n]+/g, " ") : "";
+  const defaultDstarPresets = rawPresetsStr.trim() ? rawPresetsStr : base.defaultDstarPresets!;
   const defaultExportsDir = asString(raw.defaultExportsDir ?? "");
 
   const operatorQth = asString(raw.operatorQth ?? base.operatorQth);
@@ -881,6 +899,11 @@ export function normalizeUserPreferences(raw: Record<string, unknown>): UserPref
     defaultProximityRadiusMiles,
     lastProximityLocation,
     defaultDmrTalkgroups,
+    defaultDstarUrcall,
+    defaultDstarRpt2Mode,
+    defaultDstarDigitalSquelch,
+    defaultDstarDvCode,
+    defaultDstarPresets,
     defaultExportsDir,
     webPort,
   };

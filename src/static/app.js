@@ -842,6 +842,13 @@
     // Header
     $("planTitle").textContent = codeplug.name;
     $("planModePill").textContent = recipe.mode;
+    const expandDstarBtn = $("btnPlanExpandDstar");
+    if (expandDstarBtn) {
+      const supportsDv =
+        (spec.supportedModes || []).some((m) => String(m).toUpperCase() === "DV") ||
+        (codeplug.channels || []).some((c) => String(c.mode || "").toUpperCase() === "DV");
+      expandDstarBtn.classList.toggle("hidden", !supportsDv);
+    }
 
     // Export controls
     $("exportProgrammerSelect").value = recipe.radio_target.programmer_format || spec.programmerType || "CHIRP";
@@ -1372,6 +1379,20 @@
   }
 
   /**
+   * Expands D-STAR (DV) channels across the operator's configured reflector/command presets.
+   */
+  async function expandDstarPresets() {
+    if (!state.activePlan) return;
+    try {
+      const updated = await api("/api/codeplug/expand-dstar", { method: "POST" });
+      renderActivePlan(updated);
+      toast(updated.message || "D-STAR presets expanded", "success");
+    } catch (err) {
+      toast(`D-STAR expansion failed: ${err.message}`, "error");
+    }
+  }
+
+  /**
    * Syncs Export button label/tooltip with the Split by Band toggle.
    */
   function syncExportSplitByBandUi() {
@@ -1503,8 +1524,10 @@
       const isDv = String($("editChMode").value || "").toUpperCase() === "DV";
       dstarSection.classList.toggle("hidden", !isDv);
       if (isDv) {
+        const prefUr = (state.prefs && state.prefs.defaultDstarUrcall) || "CQCQCQ";
+        const prefRpt2Mode = (state.prefs && state.prefs.defaultDstarRpt2Mode) || "GATEWAY";
         if ($("editChUrcall") && !$("editChUrcall").value.trim()) {
-          $("editChUrcall").value = "CQCQCQ";
+          $("editChUrcall").value = prefUr;
         }
         const rawCall = ($("editChCallsign").value || "").trim().toUpperCase().split(/[\s/]+/)[0] || "";
         const base = rawCall.replace(/[^A-Z0-9-]/g, "").slice(0, 7);
@@ -1514,12 +1537,38 @@
           if ($("editChRpt1") && !$("editChRpt1").value.trim()) {
             $("editChRpt1").value = `${base.padEnd(7, " ")}${mod}`;
           }
-          if ($("editChRpt2") && !$("editChRpt2").value.trim()) {
+          if ($("editChRpt2") && !$("editChRpt2").value.trim() && prefRpt2Mode !== "LOCAL") {
             $("editChRpt2").value = `${base.padEnd(7, " ")}G`;
           }
         }
+        renderEditDstarPresetChips();
       }
     }
+  }
+
+  /**
+   * Renders clickable D-STAR URCALL quick-preset chips inside the Edit Channel modal.
+   */
+  function renderEditDstarPresetChips() {
+    const wrap = $("editChDstarPresetChips");
+    if (!wrap) return;
+    const presets =
+      Array.isArray(state.prefs?.dstarPresets) && state.prefs.dstarPresets.length
+        ? state.prefs.dstarPresets
+        : [
+            { label: "Use Reflector", urcall: "CQCQCQ" },
+            { label: "Info", urcall: "       I" },
+            { label: "Echo", urcall: "       E" },
+            { label: "Unlink", urcall: "       U" },
+            { label: "REF030C", urcall: "REF030CL" },
+            { label: "REF001C", urcall: "REF001CL" },
+          ];
+    wrap.innerHTML = presets
+      .map(
+        (p) =>
+          `<button type="button" class="dstar-preset-chip mono" data-dstar-urcall="${escHtml(p.urcall)}" title="Set URCALL to '${escHtml(p.urcall)}'">${escHtml(p.label)} (${escHtml(p.urcall.trim())})</button>`
+      )
+      .join("");
   }
 
   /**
@@ -1554,7 +1603,20 @@
     if ($("editChUrcall")) $("editChUrcall").value = ch.urcall || "";
     if ($("editChRpt1")) $("editChRpt1").value = ch.rpt1Call || "";
     if ($("editChRpt2")) $("editChRpt2").value = ch.rpt2Call || "";
-    if ($("editChDvCode")) $("editChDvCode").value = ch.dvCode !== null && ch.dvCode !== undefined ? String(ch.dvCode) : "0";
+    if ($("editChDvSquelch")) {
+      $("editChDvSquelch").value =
+        ch.dvSquelch === "Code" || ch.dvSquelch === "Off"
+          ? ch.dvSquelch
+          : ch.dvCode && ch.dvCode > 0
+            ? "Code"
+            : state.prefs?.defaultDstarDigitalSquelch || "Off";
+    }
+    if ($("editChDvCode")) {
+      $("editChDvCode").value =
+        ch.dvCode !== null && ch.dvCode !== undefined
+          ? String(ch.dvCode)
+          : String(state.prefs?.defaultDstarDvCode ?? 0);
+    }
     $("editChComment").value = ch.comment || "";
 
     updateEditChannelNameCounter();
@@ -2574,6 +2636,15 @@
     if ($("prefDefaultCorridorWidth")) $("prefDefaultCorridorWidth").value = String(state.prefs.defaultCorridorWidthMiles || 25);
     if ($("prefDefaultProximityRadius")) $("prefDefaultProximityRadius").value = String(state.prefs.defaultProximityRadiusMiles || 50);
     if ($("prefDefaultDmrTgs")) $("prefDefaultDmrTgs").value = state.prefs.defaultDmrTalkgroups || "Local 9=9:2,Parrot=9990:2,Statewide=3148:1,USA Nationwide=3100:1,TAC 310=310:1";
+    if ($("prefDstarUrcall")) $("prefDstarUrcall").value = state.prefs.defaultDstarUrcall || "CQCQCQ";
+    if ($("prefDstarRpt2Mode")) $("prefDstarRpt2Mode").value = state.prefs.defaultDstarRpt2Mode || "GATEWAY";
+    if ($("prefDstarDigitalSquelch")) $("prefDstarDigitalSquelch").value = state.prefs.defaultDstarDigitalSquelch || "Off";
+    if ($("prefDstarDvCode")) $("prefDstarDvCode").value = String(state.prefs.defaultDstarDvCode ?? 0);
+    if ($("prefDefaultDstarPresets")) {
+      $("prefDefaultDstarPresets").value =
+        state.prefs.defaultDstarPresets ||
+        "Use Reflector=CQCQCQ,Info=       I,Echo=       E,Unlink=       U,REF030C=REF030CL,REF001C=REF001CL";
+    }
     if ($("prefDefaultExportsDir")) $("prefDefaultExportsDir").value = state.prefs.defaultExportsDir || "";
     $("prefWebPort").value = String(state.prefs.webPort || 8000);
 
@@ -3388,6 +3459,13 @@
     // Active Plan Actions
     $("btnPlanWeather")?.addEventListener("click", openNwsWeatherModal);
     $("btnPlanExpandDmr").addEventListener("click", expandDmrTalkgroups);
+    $("btnPlanExpandDstar")?.addEventListener("click", expandDstarPresets);
+    $("editChDstarPresetChips")?.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-dstar-urcall]");
+      if (!btn || !$("editChUrcall")) return;
+      $("editChUrcall").value = btn.dataset.dstarUrcall || "CQCQCQ";
+      $("editChUrcall").focus();
+    });
     $("btnPlanReport").addEventListener("click", openPlanReportModal);
     $("btnPlanExportCsv").addEventListener("click", exportActiveCsv);
     $("chkExportSplitByBand")?.addEventListener("change", syncExportSplitByBandUi);
@@ -3552,9 +3630,10 @@
             dcs: toneMode === "DCS" ? toneVal : "None",
             city: $("editChCity").value.trim(),
             state: $("editChState").value.trim().toUpperCase(),
-            urcall: $("editChUrcall") ? $("editChUrcall").value.trim().toUpperCase() : undefined,
+            urcall: $("editChUrcall") ? $("editChUrcall").value.toUpperCase() : undefined,
             rpt1Call: $("editChRpt1") ? $("editChRpt1").value.toUpperCase() : undefined,
             rpt2Call: $("editChRpt2") ? $("editChRpt2").value.toUpperCase() : undefined,
+            dvSquelch: $("editChDvSquelch") && $("editChMode").value === "DV" ? $("editChDvSquelch").value : undefined,
             dvCode: $("editChDvCode") && $("editChMode").value === "DV" ? Number($("editChDvCode").value || 0) : undefined,
             comment: $("editChComment").value.trim(),
           }),
@@ -4094,6 +4173,11 @@
             defaultCorridorWidthMiles: $("prefDefaultCorridorWidth") ? (Number($("prefDefaultCorridorWidth").value) || 25) : 25,
             defaultProximityRadiusMiles: $("prefDefaultProximityRadius") ? (Number($("prefDefaultProximityRadius").value) || 50) : 50,
             defaultDmrTalkgroups: $("prefDefaultDmrTgs") ? $("prefDefaultDmrTgs").value.trim() : undefined,
+            defaultDstarUrcall: $("prefDstarUrcall") ? $("prefDstarUrcall").value.toUpperCase() : undefined,
+            defaultDstarRpt2Mode: $("prefDstarRpt2Mode") ? $("prefDstarRpt2Mode").value : undefined,
+            defaultDstarDigitalSquelch: $("prefDstarDigitalSquelch") ? $("prefDstarDigitalSquelch").value : undefined,
+            defaultDstarDvCode: $("prefDstarDvCode") ? Number($("prefDstarDvCode").value || 0) : undefined,
+            defaultDstarPresets: $("prefDefaultDstarPresets") ? $("prefDefaultDstarPresets").value : undefined,
             defaultExportsDir: $("prefDefaultExportsDir") ? $("prefDefaultExportsDir").value.trim() : undefined,
             webPort: Number($("prefWebPort").value) || 8000,
             repeaterBookApiKey: $("prefRbKey").value.trim() || null,

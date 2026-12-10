@@ -344,7 +344,15 @@ export function exportRtSystemsCsv(channels: RadioChannel[], spec: TargetRadioSp
       "Rpt-1 CallSign": rpt1,
       "RPT2 Call Sign": rpt2,
       "Rpt-2 CallSign": rpt2,
-      "Digital Squelch": isDv ? (ch.dvCode && ch.dvCode > 0 ? "Code" : "Off") : "Off",
+      "Digital Squelch": isDv
+        ? ch.dvSquelch === "Code"
+          ? "Code"
+          : ch.dvSquelch === "Off"
+            ? "Off"
+            : ch.dvCode && ch.dvCode > 0
+              ? "Code"
+              : "Off"
+        : "Off",
       "Digital Code": isDv ? String(ch.dvCode ?? 0) : "0",
       Comment: rtSystemsSafeText(ch.comment),
     };

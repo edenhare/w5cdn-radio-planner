@@ -142,6 +142,7 @@ export interface RadioChannel {
   urcall: string | null;
   rpt1Call: string | null;
   rpt2Call: string | null;
+  dvSquelch?: string | null;
   dvCode: number | null;
   comment: string;
 }
@@ -381,6 +382,11 @@ export interface UserPreferences {
   defaultProximityRadiusMiles?: number;
   lastProximityLocation?: string;
   defaultDmrTalkgroups?: string;
+  defaultDstarUrcall?: string;
+  defaultDstarRpt2Mode?: "GATEWAY" | "LOCAL";
+  defaultDstarDigitalSquelch?: "Off" | "Code";
+  defaultDstarDvCode?: number;
+  defaultDstarPresets?: string;
   defaultExportsDir?: string;
   webPort: number;
 }
@@ -487,6 +493,7 @@ export function createRadioChannel(partial: Partial<RadioChannel> & { name: stri
     urcall: partial.urcall ?? null,
     rpt1Call: partial.rpt1Call ?? null,
     rpt2Call: partial.rpt2Call ?? null,
+    dvSquelch: partial.dvSquelch ?? null,
     dvCode:
       partial.dvCode !== undefined && partial.dvCode !== null && Number.isFinite(Number(partial.dvCode))
         ? Math.max(0, Math.min(99, Math.round(Number(partial.dvCode))))

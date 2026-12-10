@@ -144,6 +144,105 @@ export function formatDstarCall8(callsign: string | null | undefined, moduleChar
   return raw.trim().slice(0, 8) || null;
 }
 
+export const DEFAULT_DSTAR_PRESETS =
+  "Use Reflector=CQCQCQ,Info=       I,Echo=       E,Unlink=       U,REF030C=REF030CL,REF001C=REF001CL";
+
+export interface DstarPresetItem {
+  label: string;
+  urcall: string;
+}
+
+export interface DstarDefaultsConfig {
+  urcall?: string;
+  rpt2Mode?: string;
+  digitalSquelch?: string;
+  dvCode?: number;
+}
+
+/**
+ * Formats an 8-character D-STAR URCALL field while preserving leading spaces for
+ * single-character reflector/gateway commands (e.g. "       I", "       E", "       U").
+ */
+export function formatDstarUrcall(raw: string | null | undefined): string {
+  const cleaned = String(raw ?? "")
+    .replace(CONTROL_CHARS_RE, "")
+    .toUpperCase()
+    .replace(/[^A-Z0-9 /-]/g, "");
+  const trimmed = cleaned.trim();
+  if (!trimmed) return "";
+  if (trimmed.length === 1 && /^[A-Z]$/.test(trimmed)) {
+    return trimmed.padStart(8, " ");
+  }
+  if (cleaned.length === 8 && /^\s{7}[A-Z]$/.test(cleaned)) {
+    return cleaned;
+  }
+  return trimmed.slice(0, 8);
+}
+
+/**
+ * Parses a comma-separated list of D-STAR URCALL presets ("Label=URCALL,...")
+ * while preserving 8-character D-STAR command alignment.
+ */
+export function parseDstarPresets(spec?: string | null): DstarPresetItem[] {
+  const source = typeof spec === "string" && spec.trim() ? spec : DEFAULT_DSTAR_PRESETS;
+  const out: DstarPresetItem[] = [];
+  const seen = new Set<string>();
+  for (const part of source.split(",")) {
+    if (!part || !part.trim()) continue;
+    const eqIdx = part.indexOf("=");
+    let label = "";
+    let rawUr = "";
+    if (eqIdx >= 0) {
+      label = part.slice(0, eqIdx).trim();
+      rawUr = part.slice(eqIdx + 1);
+    } else {
+      rawUr = part;
+      label = part.trim();
+    }
+    const urcall = formatDstarUrcall(rawUr);
+    if (!urcall) continue;
+    const finalLabel = (label || urcall.trim()).slice(0, 24);
+    const key = `${finalLabel.toLowerCase()}|${urcall}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push({ label: finalLabel, urcall });
+    }
+  }
+  return out.length > 0 ? out : parseDstarPresets(DEFAULT_DSTAR_PRESETS);
+}
+
+/**
+ * Applies user D-STAR / DV defaults to a DV-mode RadioChannel during codeplug assembly.
+ */
+export function applyDstarDefaultsToChannel(ch: RadioChannel, defaults?: DstarDefaultsConfig | null): RadioChannel {
+  if (!defaults || (ch.mode || "").toUpperCase() !== "DV") return ch;
+  const prefUrcall = formatDstarUrcall(defaults.urcall || "CQCQCQ") || "CQCQCQ";
+  const rpt2Mode = String(defaults.rpt2Mode || "GATEWAY").toUpperCase() === "LOCAL" ? "LOCAL" : "GATEWAY";
+  const squelch = String(defaults.digitalSquelch || "Off").toLowerCase() === "code" ? "Code" : "Off";
+  const dvCode =
+    defaults.dvCode !== undefined && Number.isFinite(Number(defaults.dvCode))
+      ? Math.max(0, Math.min(99, Math.round(Number(defaults.dvCode))))
+      : 0;
+
+  const nextUrcall = !ch.urcall || ch.urcall === "CQCQCQ" ? prefUrcall : ch.urcall;
+  const nextRpt1 = ch.rpt1Call || (ch.callsign ? formatDstarCall8(ch.callsign, dstarBandModule(ch.rxFreq)) : null);
+  const nextRpt2 =
+    rpt2Mode === "LOCAL"
+      ? null
+      : ch.rpt2Call || (ch.callsign ? formatDstarCall8(ch.callsign, "G") : null);
+  const nextDvSquelch = ch.dvSquelch || squelch;
+  const nextDvCode = ch.dvCode === null || ch.dvCode === 0 ? dvCode : ch.dvCode;
+
+  return {
+    ...ch,
+    urcall: nextUrcall,
+    rpt1Call: nextRpt1,
+    rpt2Call: nextRpt2,
+    dvSquelch: nextDvSquelch,
+    dvCode: nextDvCode,
+  };
+}
+
 /**
  * Cleans freq display.
  * @param freq — freq input parameter.
