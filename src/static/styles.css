@@ -606,7 +606,7 @@ button, input, select, textarea {
    ========================================================================= */
 .app-shell {
   display: grid;
-  grid-template-rows: auto 1fr;
+  grid-template-rows: auto 1fr auto;
   height: 100vh;
   width: 100vw;
   overflow: hidden;
