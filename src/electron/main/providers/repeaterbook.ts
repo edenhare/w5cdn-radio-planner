@@ -428,7 +428,7 @@ export interface CachedStateFileInfo {
   count: number;
 }
 
-export const DEFAULT_REPEATERBOOK_USER_AGENT = "W5CDN-RadioPlanner/0.6.0 (Amateur Radio Codeplug Studio)";
+export const DEFAULT_REPEATERBOOK_USER_AGENT = "W5CDN-RadioPlanner/0.6.1 (Amateur Radio Codeplug Studio)";
 
 function extractHttpErrorDetails(rawText: string): { errorCode?: string; detail?: string } {
   const trimmed = (rawText || "").trim();

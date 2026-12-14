@@ -1,6 +1,6 @@
 {
   "name": "w5cdn-radio-planner",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "W5CDN RadioPlanner — Offline Travel Corridor, Proximity & Aviation Radio Codeplug Studio (Electron + TypeScript)",
   "author": "W5CDN / Eden Hare",
   "main": "dist/main/main.js",
@@ -23,7 +23,7 @@
   },
   "dependencies": {
     "jszip": "^3.10.1",
-    "w5cdn-suite-core": "github:edenhare/w5cdn-suite-core#v0.7.1",
+    "w5cdn-suite-core": "github:edenhare/w5cdn-suite-core#v0.7.2",
     "yaml": "^2.7.0"
   },
   "devDependencies": {
