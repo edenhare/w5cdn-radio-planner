@@ -50,6 +50,15 @@ async function run() {
 
     const title = await page.title();
     assert.ok(title.includes("RadioPlanner"), `Unexpected title: ${title}`);
+    assert.equal(
+      await page.evaluate(() => ({
+        builderActive: document.getElementById("btnToggleBuilder")?.classList.contains("active"),
+        mapActive: document.getElementById("btnToggleMap")?.classList.contains("active"),
+        summaryActive: document.getElementById("btnToggleSummary")?.classList.contains("active"),
+      })).then((r) => r.builderActive || r.mapActive || r.summaryActive),
+      false,
+      "Builder, Map, and Summary rail buttons should not appear selected (blue/active) on startup",
+    );
 
     // 1. Assemble Route Corridor plan via builder button
     await page.click("#btnAssemblePlan");
@@ -211,6 +220,18 @@ async function run() {
     await page.waitForSelector("#templateEditorBackdrop:not(.hidden)");
     assert.ok(await page.locator("#templatesList").isVisible(), "Templates list pane missing in window");
     assert.ok(await page.locator("#templateEditorForm").isVisible(), "Template editor pane missing in window");
+    const tplCardCount = await page.locator("#templatesList .mgr-card").count();
+    assert.ok(tplCardCount >= 3, `Expected >=3 template cards, got ${tplCardCount}`);
+    assert.equal(
+      await page.locator('#templatesList [data-tpl-action="export"]').count(),
+      0,
+      "Template cards should not render YAML export buttons",
+    );
+    assert.equal(
+      await page.locator('#templatesList [data-tpl-action="delete"]').count(),
+      tplCardCount,
+      "Every template card should have a Delete button",
+    );
     await page.click('#templateEditorBackdrop .modal-header [data-close-modal="templateEditorBackdrop"]');
     await page.waitForSelector("#templateEditorBackdrop", { state: "hidden" });
 
@@ -221,8 +242,8 @@ async function run() {
     assert.ok(radioCardCount >= 8, `Expected >=8 radio cards, got ${radioCardCount}`);
     assert.equal(
       await page.locator('#radiosList [data-radio-action="export"]').count(),
-      radioCardCount,
-      "Every radio card should have a YAML export button",
+      0,
+      "Radio cards should not render YAML export buttons",
     );
     assert.equal(
       await page.locator('#radiosList [data-radio-action="delete"]').count(),
@@ -247,12 +268,33 @@ async function run() {
     await page.click('#radioEditorBackdrop .modal-header [data-close-modal="radioEditorBackdrop"]');
     await page.waitForSelector("#radioEditorBackdrop", { state: "hidden" });
 
-    // 5. Switch theme via Preferences modal, test RepeaterBook API Key button & verify hand-edit config section
+    // 5. Switch theme via Preferences modal, test RepeaterBook API Key button, DMR & D-STAR/DV views, QRZ Configuration Required pill & hand-edit config section
+    assert.equal(await page.locator("#apiStatusPill").count(), 0, "RepeaterBook pill should be removed from main display");
+    assert.equal(await page.isVisible("#lookupSourcePill"), true, "Expected Configuration Required pill when QRZ is unconfigured");
+    assert.equal((await page.locator("#lookupSourcePill").textContent()).trim(), "Configuration Required");
+    await page.click("#lookupSourcePill");
+    await page.waitForSelector("#prefsModalBackdrop:not(.hidden)");
     assert.equal(
-      (await page.locator("#apiStatusPill").textContent()).trim(),
-      "REPEATERBOOK LIMITED",
-      "Expected apiStatusPill to show REPEATERBOOK LIMITED before configuring API key",
+      await page.evaluate(() => !document.getElementById("prefTabQrz").classList.contains("hidden")),
+      true,
+      "Clicking Configuration Required pill should open Preferences on the dedicated QRZ Lookup view",
     );
+    assert.equal(await page.isVisible("#prefLookupCacheTtl"), true, "Lookup Cache TTL should be in the QRZ Lookup view");
+    assert.equal((await page.locator("#qrzStatusPill").textContent()).trim(), "Unverified");
+    const qrzModalRect = await page.$eval("#prefsModalBackdrop .modal", (el) => {
+      const r = el.getBoundingClientRect();
+      return { width: Math.round(r.width), height: Math.round(r.height) };
+    });
+    await page.click('[data-pref-tab="appearance"]');
+    const appearanceModalRect = await page.$eval("#prefsModalBackdrop .modal", (el) => {
+      const r = el.getBoundingClientRect();
+      return { width: Math.round(r.width), height: Math.round(r.height) };
+    });
+    assert.equal(appearanceModalRect.width, qrzModalRect.width, "Preferences modal width must stay constant across views");
+    assert.equal(appearanceModalRect.height, qrzModalRect.height, "Preferences modal height must stay constant across views");
+    await page.click("#btnCancelPrefs");
+    await page.waitForSelector("#prefsModalBackdrop", { state: "hidden" });
+
     await page.click("#btnOpenPrefs");
     await page.waitForSelector("#prefsModalBackdrop:not(.hidden)");
     const prefScrollCheck = await page.evaluate(() => {
@@ -263,28 +305,29 @@ async function run() {
     assert.equal(prefScrollCheck.overflowY, "scroll", "Expected Preferences modal-body overflow-y: scroll");
     assert.ok(prefScrollCheck.clientHeight > 0, "Expected Preferences modal-body bounded height");
     await page.click('[data-theme-pick="amber-crt"]');
+    await page.click('[data-pref-tab="dmr"]');
+    assert.equal(await page.isVisible("#prefDmrId"), true, "DMR view should display Primary 7-Digit DMR ID");
+    assert.equal(await page.isVisible("#prefRadioIdUser"), true, "DMR view should display RadioID.net Username");
+    await page.click('[data-pref-tab="dstar"]');
+    assert.equal(await page.isVisible("#prefDstarUrcall"), true, "D-STAR / DV view should display Default URCALL");
     await page.click('[data-pref-tab="api"]');
+    assert.equal((await page.locator('[data-pref-tab="api"]').textContent()).trim(), "RepeaterBook");
     await page.waitForSelector("#btnTestRbKey");
     await page.fill("#prefRbKey", "test-repeaterbook-token");
     await page.click("#btnTestRbKey");
     await page.waitForSelector("#rbTestBanner.ok");
-    await page.click('[data-pref-tab="system"]');
+    await page.click('[data-pref-tab="backup"]');
     await page.waitForSelector("#btnReloadConfigs");
     await page.click('#prefsForm button[type="submit"]');
     await page.waitForSelector("#prefsModalBackdrop", { state: "hidden" });
-    assert.equal(
-      (await page.locator("#apiStatusPill").textContent()).trim(),
-      "REPEATERBOOK API",
-      "Expected apiStatusPill to show REPEATERBOOK API after configuring API key",
-    );
 
-    // Verify clicking #rpVersionPill opens Preferences directly to the Backup & Updates tab
+    // Verify clicking #rpVersionPill opens Preferences directly to the Updates view
     await page.click("#rpVersionPill");
     await page.waitForSelector("#prefsModalBackdrop:not(.hidden)");
-    const systemTabVisible = await page.evaluate(
-      () => !document.getElementById("prefTabSystem").classList.contains("hidden"),
+    const updatesTabVisible = await page.evaluate(
+      () => !document.getElementById("prefTabUpdates").classList.contains("hidden"),
     );
-    assert.ok(systemTabVisible, "Clicking #rpVersionPill should open Preferences directly to Backup & Updates");
+    assert.ok(updatesTabVisible, "Clicking #rpVersionPill should open Preferences directly to Updates");
     await page.click("#btnCancelPrefs");
     await page.waitForSelector("#prefsModalBackdrop", { state: "hidden" });
 
@@ -489,6 +532,7 @@ async function run() {
     await page.fill("#prefHomeGrid", "EM22");
     await page.fill("#prefHomeCounty", "Smith");
     await page.fill("#prefHomeState", "TX");
+    await page.click('[data-pref-tab="planner"]');
     await page.fill("#prefDefaultCorridorWidth", "30");
     await page.fill("#prefDefaultProximityRadius", "45");
     await page.click('#prefsForm button[type="submit"]');
@@ -503,10 +547,41 @@ async function run() {
     // Keyboard shortcuts modal
     await page.click("#btnShortcuts");
     await page.waitForSelector("#shortcutsBackdrop:not(.hidden)");
+    assert.equal(await page.isVisible("#btnHelpReportBug"), true, "Help modal should include Report Bug on GitHub button");
     await page.keyboard.press("Escape");
     await page.waitForSelector("#shortcutsBackdrop", { state: "hidden" });
 
-    // 12. Verify Smart Suite App Switcher (0, 1, and 2 installed sibling apps) (STE-01, STE-02)
+    // Persistent error acknowledgement dialog
+    await page.evaluate(() => window.showErrorDialog("Planner Error", "RadioPlanner error detail for copy test", "Codeplug"));
+    await page.waitForSelector("#errorAlertBackdrop:not(.hidden)");
+    assert.equal((await page.textContent("#errorAlertMessage"))?.trim(), "RadioPlanner error detail for copy test");
+    assert.equal(await page.isVisible("#btnErrorCopy"), true, "Error dialog should show Copy Error button");
+    assert.equal(await page.isVisible("#btnErrorReportBug"), true, "Error dialog should show Report Bug on GitHub button");
+    await page.click("#btnErrorDismiss");
+    await page.waitForSelector("#errorAlertBackdrop", { state: "hidden" });
+
+    // 12. Verify Left-Rail Sibling Tools Launcher (0, 1, and 2 installed sibling apps) (STE-01, STE-02)
+    assert.equal(
+      await page.evaluate(() => Boolean(document.querySelector(".topbar #suiteAppSwitcher, .topbar .suite-switcher"))),
+      false,
+      "Topbar must not contain any suite switcher",
+    );
+    assert.equal(
+      await page.evaluate(() => {
+        const sw = document.getElementById("suiteAppSwitcher");
+        const nav = document.querySelector(".nav-rail");
+        const helpBtn = document.getElementById("btnShortcuts");
+        return Boolean(
+          sw &&
+          nav &&
+          helpBtn &&
+          nav.contains(sw) &&
+          (sw.compareDocumentPosition(helpBtn) & Node.DOCUMENT_POSITION_FOLLOWING),
+        );
+      }),
+      true,
+      "Sibling tools launcher must live in the left rail just above Help/Prefs",
+    );
     const emptySuiteRoot = path.join(tmpDir, "empty-suite");
     fs.mkdirSync(emptySuiteRoot, { recursive: true });
     srv.router.setSuiteDiscoveryOptions({
@@ -537,7 +612,11 @@ async function run() {
     const twoAppIds = await page.locator("#suiteAppSwitcher [data-suite-launch]").evaluateAll((els) =>
       els.map((e) => e.getAttribute("data-suite-launch")),
     );
-    assert.deepEqual(twoAppIds, ["Net-Logger", "NTS"], "Suite switcher must show both installed sibling apps");
+    const twoAppLabels = await page.locator("#suiteAppSwitcher [data-suite-launch] .rail-label").evaluateAll((els) =>
+      els.map((e) => (e.textContent || "").trim()),
+    );
+    assert.deepEqual(twoAppIds, ["Net-Logger", "NTS"], "Planner left rail must order sibling apps as Logger, NTS");
+    assert.deepEqual(twoAppLabels, ["Logger", "NTS"], "Planner left rail labels must be Logger, NTS");
 
     // 13. Exhaustive UI Element & Interactive Control Audit (every [id] in index.html & every $(...) in app.js)
     const htmlSource = fs.readFileSync(path.resolve("src", "static", "index.html"), "utf8");
@@ -572,16 +651,24 @@ async function run() {
     assert.ok(uiAudit.interactiveCount >= 180, `Expected >= 180 interactive UI controls, found ${uiAudit.interactiveCount}`);
     assert.deepEqual(uiAudit.unlabeledButtons, [], `Unlabeled buttons found: ${uiAudit.unlabeledButtons.join(", ")}`);
 
-    // Exercise secret show/hide toggles across API Keys tab
+    // Exercise secret show/hide toggles across RepeaterBook, DMR & QRZ views
     await page.click("#btnOpenPrefs");
     await page.waitForSelector("#prefsModalBackdrop:not(.hidden)");
     await page.click('[data-pref-tab="api"]');
-    for (const secretId of ["prefRbKey", "prefRadioIdKey", "prefQrzPass"]) {
-      await page.click(`[data-toggle-secret="${secretId}"]`);
-      assert.equal(await page.getAttribute(`#${secretId}`, "type"), "text", `Secret toggle should reveal #${secretId}`);
-      await page.click(`[data-toggle-secret="${secretId}"]`);
-      assert.equal(await page.getAttribute(`#${secretId}`, "type"), "password", `Secret toggle should hide #${secretId}`);
-    }
+    await page.click('[data-toggle-secret="prefRbKey"]');
+    assert.equal(await page.getAttribute("#prefRbKey", "type"), "text", "Secret toggle should reveal #prefRbKey");
+    await page.click('[data-toggle-secret="prefRbKey"]');
+    assert.equal(await page.getAttribute("#prefRbKey", "type"), "password", "Secret toggle should hide #prefRbKey");
+    await page.click('[data-pref-tab="dmr"]');
+    await page.click('[data-toggle-secret="prefRadioIdKey"]');
+    assert.equal(await page.getAttribute("#prefRadioIdKey", "type"), "text", "Secret toggle should reveal #prefRadioIdKey");
+    await page.click('[data-toggle-secret="prefRadioIdKey"]');
+    assert.equal(await page.getAttribute("#prefRadioIdKey", "type"), "password", "Secret toggle should hide #prefRadioIdKey");
+    await page.click('[data-pref-tab="qrz"]');
+    await page.click('[data-toggle-secret="prefQrzPass"]');
+    assert.equal(await page.getAttribute("#prefQrzPass", "type"), "text", "Secret toggle should reveal #prefQrzPass");
+    await page.click('[data-toggle-secret="prefQrzPass"]');
+    assert.equal(await page.getAttribute("#prefQrzPass", "type"), "password", "Secret toggle should hide #prefQrzPass");
     await page.click("#btnCancelPrefs");
     await page.waitForSelector("#prefsModalBackdrop", { state: "hidden" });
 

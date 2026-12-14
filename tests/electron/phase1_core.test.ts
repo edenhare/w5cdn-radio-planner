@@ -39,8 +39,11 @@ import {
 } from "../../src/electron/main/exporters";
 import {
   getConfigDir,
+  getRadioPlannerCacheDir,
   getSharedSuiteDir,
+  getW5cdnDataRoot,
   getW5cdnSuiteRoot,
+  migrateLegacyRadioPlannerData,
   readSharedSuiteConfig,
 } from "../../src/electron/main/paths";
 import {
@@ -162,21 +165,37 @@ describe("Phase 1: Core Sanitization, Paths & YAML Diagnostics", () => {
     expect(() => safeChildPath(base, "sub/file.yaml")).toThrow();
   });
 
-  it("resolves unified W5CDN Suite directories and shared config.txt", () => {
+  it("resolves unified W5CDN/data directories, migrates legacy data non-destructively, and loads shared config.txt", () => {
     const tmpSuite = fs.mkdtempSync(path.join(os.tmpdir(), "rp_suite_"));
     try {
       delete process.env.RADIOPLANNER_HOME;
       process.env.W5CDN_SUITE_DIR = tmpSuite;
-      expect(getW5cdnSuiteRoot()).toBe(path.resolve(tmpSuite));
-      expect(getConfigDir()).toBe(path.join(path.resolve(tmpSuite), "RadioPlanner"));
-      expect(getSharedSuiteDir()).toBe(path.join(path.resolve(tmpSuite), "shared"));
 
-      fs.mkdirSync(getSharedSuiteDir(), { recursive: true });
+      // Seed legacy RadioPlanner user files + disposable Chromium Cache folder
+      const legacyRpDir = path.join(tmpSuite, "RadioPlanner");
+      const legacySharedDir = path.join(tmpSuite, "shared");
+      fs.mkdirSync(path.join(legacyRpDir, "Cache"), { recursive: true });
+      fs.mkdirSync(legacySharedDir, { recursive: true });
+      fs.writeFileSync(path.join(legacyRpDir, "preferences.yaml"), "callsign: W5CDN\n", "utf-8");
+      fs.writeFileSync(path.join(legacyRpDir, "Cache", "junk.bin"), "DISPOSABLE");
       fs.writeFileSync(
-        path.join(getSharedSuiteDir(), "config.txt"),
+        path.join(legacySharedDir, "config.txt"),
         "# Shared W5CDN config\nOPERATOR_CALL=W5CDN\nQRZ_USER=W5CDN\n",
         "utf-8",
       );
+
+      expect(getW5cdnSuiteRoot()).toBe(path.resolve(tmpSuite));
+      expect(getW5cdnDataRoot()).toBe(path.join(path.resolve(tmpSuite), "data"));
+      expect(getRadioPlannerCacheDir()).toBe(path.join(path.resolve(tmpSuite), "cache", "RadioPlanner"));
+      expect(getConfigDir()).toBe(path.join(path.resolve(tmpSuite), "data", "radioplanner"));
+      expect(getSharedSuiteDir()).toBe(path.join(path.resolve(tmpSuite), "data", "shared"));
+
+      migrateLegacyRadioPlannerData();
+      expect(fs.readFileSync(path.join(getConfigDir(), "preferences.yaml"), "utf-8")).toContain("callsign: W5CDN");
+      expect(fs.existsSync(path.join(getConfigDir(), "Cache"))).toBe(false);
+      // Original legacy file remains untouched
+      expect(fs.existsSync(path.join(legacyRpDir, "preferences.yaml"))).toBe(true);
+
       const shared = readSharedSuiteConfig();
       expect(shared.OPERATOR_CALL).toBe("W5CDN");
       expect(shared.QRZ_USER).toBe("W5CDN");

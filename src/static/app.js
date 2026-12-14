@@ -189,11 +189,13 @@
       panel_layout: sanitizePanelLayout(DEFAULT_PANEL_LAYOUT),
       repeaterBookApiKeySet: false,
       repeaterBookUserAgent: "",
-      defaultRepeaterBookUserAgent: "W5CDN-RadioPlanner/0.5.1 (Amateur Radio Codeplug Studio)",
+      defaultRepeaterBookUserAgent: "W5CDN-RadioPlanner/0.6.0 (Amateur Radio Codeplug Studio)",
       radioIdUsername: "",
       radioIdApiKeySet: false,
       qrzUsername: "",
       qrzConfigured: false,
+      qrzStatus: "unverified",
+      qrzVerified: false,
       has_api_key: false,
     },
     appVersion: "0.2.0",
@@ -270,12 +272,59 @@
       .replace(/'/g, "&#39;");
   }
 
+  let lastErrorDialogState = { title: "Error", message: "", context: "" };
+
   /**
-   * Handles toast.
+   * Shows a persistent error dialog requiring user acknowledgement, with Copy and GitHub Bug Report actions.
+   */
+  function showErrorDialog(title, message, context = "") {
+    const cleanMsg = String(message ?? "An unexpected error occurred.").trim();
+    lastErrorDialogState = {
+      title: String(title || "Error"),
+      message: cleanMsg,
+      context: String(context || ""),
+    };
+    if ($("errorAlertTitle")) $("errorAlertTitle").textContent = lastErrorDialogState.title;
+    if ($("errorAlertMessage")) $("errorAlertMessage").textContent = cleanMsg;
+    if ($("btnErrorCopy")) $("btnErrorCopy").textContent = "Copy Error";
+    $("errorAlertBackdrop")?.classList.remove("hidden");
+    $("btnErrorDismiss")?.focus();
+  }
+
+  function dismissErrorDialog() {
+    $("errorAlertBackdrop")?.classList.add("hidden");
+  }
+
+  async function openGitHubBugReport(opts = {}) {
+    try {
+      const res = await api("/api/diagnostics/bug-report", {
+        method: "POST",
+        body: JSON.stringify({
+          title: opts.title || "",
+          error: opts.error || "",
+          context: opts.context || "",
+        }),
+      });
+      if (res?.url && /^https?:\/\/\S+$/i.test(res.url)) {
+        window.open(res.url, "_blank", "noopener,noreferrer");
+        return res;
+      }
+    } catch {
+      window.open("https://github.com/edenhare/w5cdn-radio-planner/issues/new", "_blank", "noopener,noreferrer");
+    }
+    return null;
+  }
+
+  /**
+   * Handles toast. Errors open the persistent error acknowledgement dialog instead of auto-dismissing.
    * @param message — message input parameter.
    * @param type — type input parameter.
    */
   function toast(message, type = "info") {
+    if (type === "error") {
+      showErrorDialog("Error", message);
+      return;
+    }
     const stack = $("toastStack");
     if (!stack) return;
     const el = document.createElement("div");
@@ -386,9 +435,12 @@
       if (clean[key]) btn.classList.toggle("active", clean[key].position === pos);
     });
 
-    $("btnToggleBuilder")?.classList.toggle("active", Boolean(clean.builder.visible));
-    $("btnToggleMap")?.classList.toggle("active", Boolean(clean.map.visible));
-    $("btnToggleSummary")?.classList.toggle("active", Boolean(clean.summary.visible));
+    $("btnToggleBuilder")?.classList.remove("active");
+    $("btnToggleMap")?.classList.remove("active");
+    $("btnToggleSummary")?.classList.remove("active");
+    $("btnToggleBuilder")?.setAttribute("aria-pressed", String(Boolean(clean.builder.visible)));
+    $("btnToggleMap")?.setAttribute("aria-pressed", String(Boolean(clean.map.visible)));
+    $("btnToggleSummary")?.setAttribute("aria-pressed", String(Boolean(clean.summary.visible)));
 
     $("shortcutFooter")?.classList.toggle("hidden", !clean.footer.visible);
 
@@ -508,7 +560,6 @@
       // ignore storage errors
     }
 
-    $("operatorCallBadge").textContent = `OP: ${state.prefs.callsign || "N0CALL"}`;
     let storedProxLoc = "";
     try {
       storedProxLoc = (localStorage.getItem("rp_last_proximity_location") || "").trim();
@@ -529,13 +580,43 @@
         }
       }
     }
-    const apiPill = $("apiStatusPill");
-    if (state.prefs.has_api_key) {
-      apiPill.textContent = "REPEATERBOOK API";
-      apiPill.classList.add("live");
+    updateLookupSourcePill();
+  }
+
+  /**
+   * Shows the red Configuration Required topbar pill whenever QRZ is unconfigured or invalid.
+   */
+  function updateLookupSourcePill() {
+    const pill = $("lookupSourcePill");
+    if (!pill) return;
+    const needsConfig = !state.prefs.qrzConfigured || state.prefs.qrzStatus === "invalid";
+    if (needsConfig) {
+      pill.textContent = "Configuration Required";
+      pill.classList.add("config-required");
+      pill.classList.remove("hidden");
     } else {
-      apiPill.textContent = "REPEATERBOOK LIMITED";
-      apiPill.classList.remove("live");
+      pill.classList.add("hidden");
+      pill.classList.remove("config-required");
+    }
+  }
+
+  /**
+   * Renders the QRZ verification status pill next to Test QRZ Login.
+   * @param status — "verified", "unverified", or "invalid".
+   */
+  function renderQrzStatusPill(status) {
+    const pill = $("qrzStatusPill");
+    if (!pill) return;
+    pill.classList.remove("verified", "unverified", "failed");
+    if (status === "verified") {
+      pill.textContent = "Verified";
+      pill.classList.add("verified");
+    } else if (status === "invalid" || status === "failed") {
+      pill.textContent = "Invalid";
+      pill.classList.add("failed");
+    } else {
+      pill.textContent = "Unverified";
+      pill.classList.add("unverified");
     }
   }
 
@@ -2127,9 +2208,8 @@
           <div class="recipe-card-actions">
             <button type="button" class="btn btn-primary btn-xs" data-tpl-action="edit">Edit Channels</button>
             <div class="plan-actions">
-              <button type="button" class="btn btn-xs" data-tpl-action="export" title="Export YAML copy for hand-editing">YAML</button>
-              <button type="button" class="btn btn-xs" data-tpl-action="insert">+ Sequence</button>
-              ${t.is_builtin ? "" : `<button type="button" class="btn btn-danger btn-xs" data-tpl-action="delete">Delete</button>`}
+              <button type="button" class="btn btn-xs" data-tpl-action="insert" title="Add this template block to the Plan Builder channel sequence">+ Sequence</button>
+              <button type="button" class="btn btn-danger btn-xs" data-tpl-action="delete" title="Delete this template">Delete</button>
             </div>
           </div>
         </div>`
@@ -2479,7 +2559,6 @@
           <div class="recipe-card-actions">
             <button type="button" class="btn btn-primary btn-xs" data-radio-action="edit">Edit Spec</button>
             <div class="plan-actions">
-              <button type="button" class="btn btn-xs" data-radio-action="export" title="Export YAML copy for hand-editing">YAML</button>
               ${state.activePlan ? `<button type="button" class="btn btn-xs" data-radio-action="target" title="Set this radio as the active codeplug target radio">Target</button>` : ""}
               <button type="button" class="btn btn-danger btn-xs" data-radio-action="delete" title="Delete this radio profile">Delete</button>
             </div>
@@ -2560,13 +2639,19 @@
   // Preferences Modal (9 Themes, Fonts, Operator, API Keys & State Cache)
   // -------------------------------------------------------------------------
   function setPrefTab(tabName) {
+    const resolved = tabName === "system" ? "updates" : tabName;
     document.querySelectorAll("[data-pref-tab]").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.prefTab === tabName);
+      btn.classList.toggle("active", btn.dataset.prefTab === resolved);
     });
-    $("prefTabAppearance").classList.toggle("hidden", tabName !== "appearance");
-    $("prefTabOperator").classList.toggle("hidden", tabName !== "operator");
-    $("prefTabApi").classList.toggle("hidden", tabName !== "api");
-    $("prefTabSystem").classList.toggle("hidden", tabName !== "system");
+    $("prefTabAppearance").classList.toggle("hidden", resolved !== "appearance");
+    $("prefTabOperator").classList.toggle("hidden", resolved !== "operator");
+    $("prefTabPlanner").classList.toggle("hidden", resolved !== "planner");
+    $("prefTabDmr").classList.toggle("hidden", resolved !== "dmr");
+    $("prefTabDstar").classList.toggle("hidden", resolved !== "dstar");
+    $("prefTabQrz").classList.toggle("hidden", resolved !== "qrz");
+    $("prefTabApi").classList.toggle("hidden", resolved !== "api");
+    $("prefTabBackup").classList.toggle("hidden", resolved !== "backup");
+    $("prefTabUpdates").classList.toggle("hidden", resolved !== "updates");
   }
 
   /**
@@ -2602,7 +2687,14 @@
    * Opens preferences modal.
    * @param tab — tab input parameter.
    */
-  function openPreferencesModal(tab = "appearance") {
+  async function openPreferencesModal(tab = "appearance") {
+    try {
+      const fresh = await api("/api/preferences");
+      if (fresh?.preferences) applySavedPrefs(fresh.preferences);
+      if (Array.isArray(fresh?.cached_states)) state.cachedStates = fresh.cached_states;
+    } catch {
+      // fall back to in-memory prefs
+    }
     state.draftTheme = state.prefs.theme || "shack-dark";
     document.querySelectorAll("[data-theme-pick]").forEach((card) => {
       card.classList.toggle("active", card.dataset.themePick === state.draftTheme);
@@ -2666,6 +2758,7 @@
     $("prefQrzPass").value = "";
     $("prefQrzStatus").textContent = state.prefs.qrzConfigured ? "Configured" : "Not Set";
     $("prefClearQrzPass").checked = false;
+    renderQrzStatusPill(state.prefs.qrzStatus || (state.prefs.qrzVerified ? "verified" : "unverified"));
     $("qrzTestBanner").classList.add("hidden");
     renderUpdateState(state.updateInfo);
     if ($("configDirPath")) {
@@ -2826,19 +2919,52 @@
     banner.className = "qrz-test-banner";
     banner.textContent = "Testing QRZ XML login...";
     banner.classList.remove("hidden");
+
+    const userVal = $("prefQrzUser").value.trim();
+    const passVal = $("prefQrzPass").value.trim();
+    const clearPass = $("prefClearQrzPass").checked;
+    if (userVal !== (state.prefs.qrzUsername || "") || passVal || clearPass) {
+      try {
+        const saved = await api("/api/preferences", {
+          method: "PUT",
+          body: JSON.stringify({
+            qrzUsername: userVal,
+            ...(passVal && !clearPass ? { qrzPassword: passVal } : {}),
+            clearQrzPassword: clearPass,
+          }),
+        });
+        if (saved?.preferences) {
+          applySavedPrefs(saved.preferences);
+          $("prefQrzPass").value = "";
+          $("prefQrzStatus").textContent = state.prefs.qrzConfigured ? "Configured" : "Not Set";
+          $("prefClearQrzPass").checked = false;
+        }
+      } catch (err) {
+        banner.className = "qrz-test-banner err";
+        banner.textContent = `Could not save credentials: ${err.message}`;
+        renderQrzStatusPill("invalid");
+        return;
+      }
+    }
+
     try {
       const res = await api("/api/preferences/test-qrz", {
         method: "POST",
-        body: JSON.stringify({
-          qrzUsername: $("prefQrzUser").value.trim() || null,
-          qrzPassword: $("prefQrzPass").value.trim() || null,
-        }),
+        body: JSON.stringify({}),
       });
       banner.className = `qrz-test-banner ${res.ok ? "ok" : "err"}`;
       banner.textContent = res.message || (res.ok ? "QRZ login OK" : "QRZ login failed");
+      state.prefs.qrzVerified = Boolean(res.ok);
+      state.prefs.qrzStatus = res.ok ? "verified" : "invalid";
+      renderQrzStatusPill(state.prefs.qrzStatus);
+      updateLookupSourcePill();
     } catch (err) {
       banner.className = "qrz-test-banner err";
       banner.textContent = `QRZ test failed: ${err.message}`;
+      state.prefs.qrzVerified = false;
+      state.prefs.qrzStatus = "invalid";
+      renderQrzStatusPill("invalid");
+      updateLookupSourcePill();
     }
   }
 
@@ -2921,7 +3047,6 @@
       }[mode] || String(mode).toUpperCase();
 
     if ($("updateVersionPill")) $("updateVersionPill").textContent = `v${curVer}`;
-    if ($("updateModePill")) $("updateModePill").textContent = modeLabel;
 
     const topVerEl = $("rpVersionPill");
     if (topVerEl) {
@@ -2969,8 +3094,8 @@
 
     const banner = $("btnUpdateBanner");
     if (banner) {
-      if (info.update_available) {
-        banner.textContent = `↑ v${info.latest_version} Available`;
+      if (info.update_available && info.latest_version) {
+        banner.textContent = `Update ${info.latest_version} is available`;
         banner.classList.remove("hidden");
       } else {
         banner.classList.add("hidden");
@@ -2982,7 +3107,7 @@
    * Opens updates in preferences.
    */
   function openUpdatesInPreferences() {
-    openPreferencesModal("system");
+    openPreferencesModal("updates");
     if (state.updateInfo) {
       renderUpdateState(state.updateInfo);
     } else {
@@ -3196,8 +3321,6 @@
         openUpdatesInPreferences();
       }
     });
-    $("operatorCallBadge").addEventListener("click", () => openPreferencesModal("operator"));
-    $("apiStatusPill").addEventListener("click", () => openPreferencesModal("api"));
     $("btnUpdateBanner").addEventListener("click", openUpdatesInPreferences);
 
     // Left Navigation Rail
@@ -3766,7 +3889,7 @@
           toast(`Inserted '${tpl.name}' into Plan Sequence`, "success");
         }
       } else if (action === "delete") {
-        if (!window.confirm(`Delete custom template '${tpl.name}'?`)) return;
+        if (!window.confirm(`Delete template '${tpl.name}'?`)) return;
         try {
           const res = await api(`/api/templates/${encodeURIComponent(tpl.id)}`, { method: "DELETE" });
           state.templates = res.templates || [];
@@ -4216,8 +4339,60 @@
         toast(res.error || `Callsign not found`, "error");
       }
     });
+    $("btnErrorDismiss")?.addEventListener("click", dismissErrorDialog);
+    $("btnErrorCloseTop")?.addEventListener("click", dismissErrorDialog);
+    $("btnErrorCopy")?.addEventListener("click", async () => {
+      try {
+        let textToCopy = lastErrorDialogState.message;
+        try {
+          const rep = await api("/api/diagnostics/bug-report", {
+            method: "POST",
+            body: JSON.stringify({
+              title: lastErrorDialogState.title,
+              error: lastErrorDialogState.message,
+              context: lastErrorDialogState.context,
+            }),
+          });
+          if (rep?.markdown) textToCopy = rep.markdown;
+        } catch {
+          // fall back to raw message
+        }
+        await navigator.clipboard.writeText(textToCopy);
+        $("btnErrorCopy").textContent = "Copied!";
+        setTimeout(() => {
+          if ($("btnErrorCopy")) $("btnErrorCopy").textContent = "Copy Error";
+        }, 1800);
+      } catch {
+        $("btnErrorCopy").textContent = "Copy Failed";
+      }
+    });
+    $("btnErrorReportBug")?.addEventListener("click", () => {
+      void openGitHubBugReport({
+        title: `Bug: ${lastErrorDialogState.message.split(/\r?\n/)[0].slice(0, 72)}`,
+        error: lastErrorDialogState.message,
+        context: lastErrorDialogState.context,
+      });
+    });
+    $("btnHelpReportBug")?.addEventListener("click", () => {
+      void openGitHubBugReport({ context: "Reported from Help dialog" });
+    });
+
     $("btnTestRbKey")?.addEventListener("click", testRepeaterBookKey);
     $("btnTestQrz").addEventListener("click", testQrzCredentials);
+    $("lookupSourcePill")?.addEventListener("click", () => openPreferencesModal("qrz"));
+    const markQrzUnverified = () => renderQrzStatusPill("unverified");
+    $("prefQrzUser")?.addEventListener("input", markQrzUnverified);
+    $("prefQrzPass")?.addEventListener("input", markQrzUnverified);
+    $("prefClearQrzPass")?.addEventListener("change", markQrzUnverified);
+    window.addEventListener("focus", async () => {
+      if (!$("prefsModalBackdrop")?.classList.contains("hidden")) return;
+      try {
+        const res = await api("/api/preferences");
+        if (res?.preferences) applySavedPrefs(res.preferences);
+      } catch {
+        // ignore transient focus refresh errors
+      }
+    });
     $("btnDownloadBackup").addEventListener("click", downloadConfigBackup);
     $("btnOpenConfigFolder")?.addEventListener("click", async () => {
       if (window.desktopApi && typeof window.desktopApi.openDataFolder === "function") {
@@ -4354,8 +4529,24 @@
     });
   }
 
+  const SUITE_RAIL_ORDER = ["Net-Logger", "NTS"];
+  const SUITE_RAIL_META = {
+    "Net-Logger": {
+      label: "Logger",
+      icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>',
+    },
+    NTS: {
+      label: "NTS",
+      icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4z"/><path d="M4 7l8 6 8-6"/></svg>',
+    },
+    RadioPlanner: {
+      label: "Planner",
+      icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4l-6 2v14l6-2 6 2 6-2V4l-6 2-6-2z"/><path d="M9 4v14M15 6v14"/></svg>',
+    },
+  };
+
   /**
-   * Refreshs suite app switcher asynchronously.
+   * Refreshes the left-rail sibling tools launcher asynchronously.
    */
   async function refreshSuiteAppSwitcher() {
     const switcher = $("suiteAppSwitcher");
@@ -4368,15 +4559,21 @@
         switcher.innerHTML = "";
         return;
       }
+      const orderedApps = [...otherApps].sort((a, b) => {
+        const ia = SUITE_RAIL_ORDER.indexOf(a.id);
+        const ib = SUITE_RAIL_ORDER.indexOf(b.id);
+        return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+      });
       switcher.classList.remove("hidden");
-      switcher.innerHTML =
-        `<span class="suite-switcher-label">SUITE</span>` +
-        otherApps
-          .map(
-            (app) =>
-              `<button type="button" class="suite-app-btn" data-suite-launch="${escHtml(app.id)}" title="Launch ${escHtml(app.name)}">${escHtml(app.shortLabel)} ↗</button>`,
-          )
-          .join("");
+      switcher.innerHTML = orderedApps
+        .map((app) => {
+          const meta = SUITE_RAIL_META[app.id] || {
+            label: app.shortLabel || app.id,
+            icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5h5v5M10 14L19 5M19 13v6H5V5h6"/></svg>',
+          };
+          return `<button type="button" class="rail-btn rail-suite-btn" data-suite-launch="${escHtml(app.id)}" title="Launch ${escHtml(app.name)}">${meta.icon}<span class="rail-label">${escHtml(meta.label)}</span><span class="rail-suite-ext" aria-hidden="true">↗</span></button>`;
+        })
+        .join("");
       switcher.querySelectorAll("[data-suite-launch]").forEach((btn) => {
         btn.addEventListener("click", async () => {
           const targetId = btn.dataset.suiteLaunch;
@@ -4398,6 +4595,7 @@
   }
 
   window.refreshSuiteAppSwitcher = refreshSuiteAppSwitcher;
+  window.showErrorDialog = showErrorDialog;
 
   // -------------------------------------------------------------------------
   // Boot
@@ -4412,7 +4610,7 @@
     try {
       await refreshSuiteAppSwitcher();
       const cfg = await api("/api/config");
-      state.appVersion = cfg.version || "0.5.1";
+      state.appVersion = cfg.version || "0.6.0";
       state.installMode = cfg.install_mode || "source";
       state.configDir = cfg.config_dir || "";
       if ($("rpVersionPill")) $("rpVersionPill").textContent = `v${state.appVersion}`;

@@ -920,6 +920,8 @@ export function defaultApiTokens(): ApiTokens {
     radioIdApiKey: null,
     qrzUsername: null,
     qrzPassword: null,
+    qrzStatus: "unverified",
+    qrzUpdatedAt: null,
   };
 }
 
@@ -932,6 +934,9 @@ export function normalizeApiTokens(raw: Record<string, unknown>): ApiTokens {
     const s = asString(v);
     return s ? s : null;
   };
+  const rawStatus = String(raw.qrzStatus || "").trim().toLowerCase();
+  const qrzStatus =
+    rawStatus === "verified" ? "verified" : rawStatus === "invalid" || rawStatus === "failed" ? "invalid" : "unverified";
   return {
     repeaterBookApiKey: norm(raw.repeaterBookApiKey),
     repeaterBookUserAgent: norm(raw.repeaterBookUserAgent),
@@ -939,5 +944,7 @@ export function normalizeApiTokens(raw: Record<string, unknown>): ApiTokens {
     radioIdApiKey: norm(raw.radioIdApiKey),
     qrzUsername: norm(raw.qrzUsername),
     qrzPassword: norm(raw.qrzPassword),
+    qrzStatus,
+    qrzUpdatedAt: norm(raw.qrzUpdatedAt),
   };
 }

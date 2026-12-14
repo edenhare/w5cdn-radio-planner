@@ -26,7 +26,7 @@ export const ROOT_DIR = path.resolve(__dirname, "..");
 
 const SEMVER_RE = /^(\d+)\.(\d+)\.(\d+)$/;
 const PKG_VER_RE = /^(\s*"version"\s*:\s*")(\d+\.\d+\.\d+)(")/m;
-const INDEX_TOP_PILL_RE = /(<span[^>]*id="rpVersionPill"[^>]*>v)(\d+\.\d+\.\d+)(<\/span>)/;
+const INDEX_TOP_PILL_RE = /(<(?:span|button)[^>]*id="rpVersionPill"[^>]*>v)(\d+\.\d+\.\d+)(<\/(?:span|button)>)/;
 const INDEX_UPD_PILL_RE = /(<span[^>]*id="updateVersionPill"[^>]*>v)(\d+\.\d+\.\d+)(<\/span>)/;
 const APP_JS_FALLBACK_RE = /(state\.appVersion\s*=\s*cfg\.version\s*\|\|\s*")(\d+\.\d+\.\d+)(")/;
 

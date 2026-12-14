@@ -391,6 +391,8 @@ export interface UserPreferences {
   webPort: number;
 }
 
+export type QrzVerificationStatus = "verified" | "invalid" | "unverified";
+
 /**
  * Data contract and TypeScript shape for API tokens.
  */
@@ -401,6 +403,8 @@ export interface ApiTokens {
   radioIdApiKey: string | null;
   qrzUsername: string | null;
   qrzPassword: string | null;
+  qrzStatus?: QrzVerificationStatus;
+  qrzUpdatedAt?: string | null;
 }
 
 /**

@@ -77,6 +77,9 @@ describe("UI Integrity & Offline Assets", () => {
 
     const requiredIds = [
       "rpVersionPill",
+      "lookupSourcePill",
+      "qrzStatusPill",
+      "btnUpdateBanner",
       "suiteAppSwitcher",
       "btnImportRadioYaml",
       "radioImportYamlFile",
@@ -102,6 +105,12 @@ describe("UI Integrity & Offline Assets", () => {
     for (const id of requiredIds) {
       expect(html).toContain(`id="${id}"`);
     }
+    expect(html).not.toContain('id="operatorCallBadge"');
+    expect(html).not.toContain('id="apiStatusPill"');
+    expect(html).not.toContain('id="updateModePill"');
+    expect(html).toContain('class="prefs-nav"');
+    expect(html).toContain('id="prefTabDmr"');
+    expect(html).toContain('id="prefTabDstar"');
     expect(html).toContain('id="templateEditorBackdrop"');
     expect(html).toContain('id="radioEditorBackdrop"');
     expect(html).not.toContain('id="panelTemplates"');
@@ -109,6 +118,18 @@ describe("UI Integrity & Offline Assets", () => {
     expect(html).not.toContain('id="vfoCluster"');
     expect(html).not.toContain('id="btnTopAssemble"');
     expect(html).not.toContain('id="btnOpenPanels"');
+
+    const topbarMatch = /<header class="topbar">([\s\S]*?)<\/header>/i.exec(html);
+    expect(topbarMatch).not.toBeNull();
+    expect(topbarMatch![1]).not.toContain("suiteAppSwitcher");
+    expect(topbarMatch![1]).not.toContain("suite-switcher");
+
+    const navRailMatch = /<nav class="nav-rail"[\s\S]*?<\/nav>/i.exec(html);
+    expect(navRailMatch).not.toBeNull();
+    const switcherIdx = navRailMatch![0].indexOf('id="suiteAppSwitcher"');
+    const helpIdx = navRailMatch![0].indexOf('id="btnShortcuts"');
+    expect(switcherIdx).toBeGreaterThan(-1);
+    expect(helpIdx).toBeGreaterThan(switcherIdx);
 
     const css = fs.readFileSync(path.join(staticDir, "styles.css"), "utf-8");
     for (const theme of [

@@ -64,6 +64,7 @@ import {
 } from "../shared/types";
 import { YamlDiagnosticError, parseYamlText, validateTemplateFile } from "../shared/yamlDiagnostics";
 import { createConfigBackupZipBytes, restoreConfigBackupZipBytes } from "./backup";
+import { buildGitHubBugReport } from "./bugReport";
 import { NameCondenser } from "./condenser";
 import {
   SUITE_PREFERENCE_GROUPS,
@@ -689,8 +690,10 @@ export class ApiRouter {
   constructor(workspace: WebWorkspace, appVersion = readAppVersion()) {
     this.workspace = workspace;
     this.appVersion = appVersion;
-    const projectRoot = path.resolve(__dirname, "..", "..", "..");
-    const sharedDir = path.resolve(workspace.baseDir, "..", "shared");
+    const distRoot = path.resolve(__dirname, "..", "..");
+    const srcRoot = path.resolve(__dirname, "..", "..", "..");
+    const projectRoot = fs.existsSync(path.join(distRoot, "package.json")) ? distRoot : srcRoot;
+    const sharedDir = path.dirname(workspace.prefsMgr.getSharedQrzConfigPath());
     this.suiteDiscoveryOpts = {
       currentAppId: "RadioPlanner",
       sharedDir,
@@ -729,7 +732,10 @@ export class ApiRouter {
    */
   private serializePreferences(): Record<string, unknown> {
     const prefs = this.workspace.prefsMgr.preferences;
-    const tokens = this.workspace.prefsMgr.tokens;
+    const tokens = this.workspace.prefsMgr.getEffectiveTokens();
+    const qrzConfigured = Boolean(tokens.qrzUsername && tokens.qrzPassword);
+    const rawQrzStatus = tokens.qrzStatus || "unverified";
+    const qrzStatus = rawQrzStatus === "verified" && !qrzConfigured ? "unverified" : rawQrzStatus;
     return {
       callsign: prefs.callsign,
       operatorName: prefs.operatorName,
@@ -770,7 +776,9 @@ export class ApiRouter {
       radioIdUsername: tokens.radioIdUsername || "",
       radioIdApiKeySet: Boolean(tokens.radioIdApiKey),
       qrzUsername: tokens.qrzUsername || "",
-      qrzConfigured: Boolean(tokens.qrzUsername && tokens.qrzPassword),
+      qrzConfigured,
+      qrzStatus,
+      qrzVerified: Boolean(qrzConfigured && qrzStatus === "verified"),
       has_api_key: this.workspace.repeaterProvider.hasApiKey(),
       config_dir: this.workspace.baseDir,
       preference_groups: SUITE_PREFERENCE_GROUPS,
@@ -925,6 +933,23 @@ export class ApiRouter {
       // ─── Client unload (no-op in Electron) ────────────────────────────────
       if (method === "POST" && p === "/api/client/unload") {
         return jsonResponse({ ok: true, shutdown_scheduled: false });
+      }
+
+      if (method === "POST" && p === "/api/diagnostics/bug-report") {
+        const body = parseJsonBody(req.bodyText);
+        const title = cleanSingleLine(body.title ?? "", 160);
+        const errorMessage = String(body.error ?? "").slice(0, 2000);
+        const context = cleanSingleLine(body.context ?? "", 400);
+        return jsonResponse(
+          buildGitHubBugReport({
+            appName: "W5CDN RadioPlanner",
+            appVersion: this.appVersion,
+            title,
+            errorMessage,
+            context,
+            logDirs: [this.workspace.baseDir],
+          }),
+        );
       }
 
       if (method === "GET" && p === "/api/suite/apps") {
@@ -1096,9 +1121,11 @@ export class ApiRouter {
 
         this.workspace.prefsMgr.savePreferences(nextPrefs);
 
-        const curTokens = this.workspace.prefsMgr.tokens;
+        const curTokens = this.workspace.prefsMgr.getEffectiveTokens();
         const nextTokens = { ...curTokens };
         let tokensChanged = false;
+        let qrzCredsChanged = false;
+        let qrzTouched = false;
 
         if (body.clearRepeaterBookApiKey === true) {
           nextTokens.repeaterBookApiKey = null;
@@ -1127,23 +1154,38 @@ export class ApiRouter {
         }
 
         if (body.qrzUsername !== undefined) {
-          nextTokens.qrzUsername = cleanSingleLine(body.qrzUsername, 120) || null;
+          const nextUser = cleanSingleLine(body.qrzUsername, 120) || null;
+          if (nextUser !== curTokens.qrzUsername) qrzCredsChanged = true;
+          nextTokens.qrzUsername = nextUser;
           tokensChanged = true;
+          qrzTouched = true;
         }
 
         if (body.clearQrzPassword === true) {
+          if (curTokens.qrzPassword) qrzCredsChanged = true;
           nextTokens.qrzPassword = null;
           tokensChanged = true;
+          qrzTouched = true;
         } else if (typeof body.qrzPassword === "string" && body.qrzPassword.trim()) {
           if (/[\x00\r\n]/.test(body.qrzPassword)) {
             throw new ApiError(400, "Password cannot contain newline or NUL characters.");
           }
-          nextTokens.qrzPassword = body.qrzPassword.trim().slice(0, 200);
+          const nextPass = body.qrzPassword.trim().slice(0, 200);
+          if (nextPass !== curTokens.qrzPassword) qrzCredsChanged = true;
+          nextTokens.qrzPassword = nextPass;
           tokensChanged = true;
+          qrzTouched = true;
+        }
+
+        if (qrzCredsChanged) {
+          nextTokens.qrzStatus = "unverified";
         }
 
         if (tokensChanged) {
-          this.workspace.prefsMgr.saveTokens(nextTokens);
+          const sharedQrzMissing = !fs.existsSync(this.workspace.prefsMgr.getSharedQrzConfigPath());
+          const shouldSyncQrz =
+            qrzCredsChanged || (qrzTouched && sharedQrzMissing && Boolean(nextTokens.qrzUsername || nextTokens.qrzPassword));
+          this.workspace.prefsMgr.saveTokens(nextTokens, { syncSharedQrz: shouldSyncQrz });
           this.workspace.repeaterProvider.apiKey = nextTokens.repeaterBookApiKey;
           this.workspace.repeaterProvider.userAgent = nextTokens.repeaterBookUserAgent;
           this.workspace.repeaterProvider.lastStatus = nextTokens.repeaterBookApiKey ? "CONFIGURED" : "NO_KEY";
@@ -1167,6 +1209,12 @@ export class ApiRouter {
         const callsign = decodeURIComponent(p.slice("/api/lookup/".length));
         const cleaned = cleanSingleLine(callsign, 24).toUpperCase();
         const ttlDays = this.workspace.prefsMgr.preferences.lookupCacheTtlDays || 30;
+        const effTokens = this.workspace.prefsMgr.getEffectiveTokens();
+        this.workspace.lookupService = new CallsignLookupService(
+          effTokens.qrzUsername,
+          effTokens.qrzPassword,
+          path.dirname(this.workspace.prefsMgr.getSharedQrzConfigPath()),
+        );
         const res = await this.workspace.lookupService.lookup(cleaned, ttlDays);
         if (!res) {
           return jsonResponse({ found: false, callsign: cleaned, error: "Callsign not found or offline." });
@@ -1176,7 +1224,7 @@ export class ApiRouter {
 
       if (method === "POST" && p === "/api/preferences/test-qrz") {
         const body = parseJsonBody(req.bodyText);
-        const tokens = this.workspace.prefsMgr.tokens;
+        const tokens = this.workspace.prefsMgr.getEffectiveTokens();
         const user =
           typeof body.qrzUsername === "string" && body.qrzUsername.trim()
             ? cleanSingleLine(body.qrzUsername, 120)
@@ -1186,7 +1234,16 @@ export class ApiRouter {
             ? body.qrzPassword.trim()
             : tokens.qrzPassword || "";
         const tester = new CallsignLookupService(user, pwd);
-        return jsonResponse(await tester.testQrzLogin());
+        const result = await tester.testQrzLogin();
+        const usingEffective =
+          user === (tokens.qrzUsername || "") &&
+          pwd === (tokens.qrzPassword || "") &&
+          Boolean(tokens.qrzUsername && tokens.qrzPassword);
+        let qrzStatus = result.ok ? "verified" : "invalid";
+        if (usingEffective || (!body.qrzUsername && !body.qrzPassword)) {
+          qrzStatus = this.workspace.prefsMgr.recordQrzVerificationResult(Boolean(result.ok));
+        }
+        return jsonResponse({ ...result, qrzVerified: Boolean(result.ok), qrzStatus });
       }
 
       if (method === "POST" && p === "/api/preferences/test-repeaterbook") {
@@ -1402,9 +1459,6 @@ export class ApiRouter {
       const tplDeleteMatch = p.match(/^\/api\/templates\/([^/]+)$/);
       if (method === "DELETE" && tplDeleteMatch) {
         const tplId = cleanSingleLine(decodeURIComponent(tplDeleteMatch[1]), 64);
-        if (tplId === "calling_channels" || tplId === "noaa_wx_channels" || tplId === "gmrs_channels") {
-          throw new ApiError(400, "Built-in system templates cannot be deleted.");
-        }
         const deleted = this.workspace.templateMgr.deleteTemplate(tplId);
         if (!deleted) throw new ApiError(404, `Template '${tplId}' not found.`);
         return jsonResponse({ deleted: true, id: tplId, templates: this.serializeTemplates() });

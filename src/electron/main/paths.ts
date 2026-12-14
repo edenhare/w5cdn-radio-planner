@@ -49,11 +49,79 @@ export function getW5cdnSuiteRoot(): string {
   return path.join(xdgConfig, "W5CDN");
 }
 
+const SHARED_FILES = [
+  "config.txt",
+  "qrz-credentials.json",
+  "digital-routing.json",
+  "operators-cache.json",
+  "installed-apps.json",
+];
+
+const RP_USER_FILES = ["preferences.yaml", "tokens", "session.json", "deleted_templates.json"];
+const RP_USER_DIRS = ["recipes", "radios", "templates", "exports"];
+
+function copyJsonFilesIfMissing(srcDir: string, destDir: string): void {
+  if (!fs.existsSync(srcDir)) return;
+  try {
+    const entries = fs.readdirSync(srcDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.toLowerCase().endsWith(".json")) continue;
+      copyFileIfMissing(path.join(srcDir, entry.name), path.join(destDir, entry.name));
+    }
+  } catch {
+    // non-fatal
+  }
+}
+
+function copyFileIfMissing(src: string, dest: string): boolean {
+  if (!fs.existsSync(src) || fs.existsSync(dest)) return false;
+  try {
+    if (!fs.statSync(src).isFile()) return false;
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(src, dest);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function copyDirRecursiveIfMissing(srcDir: string, destDir: string): void {
+  if (!fs.existsSync(srcDir)) return;
+  try {
+    fs.mkdirSync(destDir, { recursive: true });
+    for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+      const srcPath = path.join(srcDir, entry.name);
+      const destPath = path.join(destDir, entry.name);
+      if (entry.isDirectory()) {
+        copyDirRecursiveIfMissing(srcPath, destPath);
+      } else if (entry.isFile()) {
+        copyFileIfMissing(srcPath, destPath);
+      }
+    }
+  } catch {
+    // non-fatal
+  }
+}
+
 /**
- * Gets shared suite dir.
+ * Gets unified W5CDN/data root.
+ */
+export function getW5cdnDataRoot(): string {
+  return path.join(getW5cdnSuiteRoot(), "data");
+}
+
+/**
+ * Gets Electron runtime cache directory for RadioPlanner (separated from W5CDN/data).
+ */
+export function getRadioPlannerCacheDir(): string {
+  return path.join(getW5cdnSuiteRoot(), "cache", "RadioPlanner");
+}
+
+/**
+ * Gets shared suite dir (W5CDN/data/shared).
  */
 export function getSharedSuiteDir(): string {
-  return path.join(getW5cdnSuiteRoot(), "shared");
+  return path.join(getW5cdnDataRoot(), "shared");
 }
 
 /**
@@ -64,23 +132,67 @@ export function getSharedConfigFile(): string {
 }
 
 /**
- * Gets config dir.
+ * Non-destructively migrates legacy RadioPlanner user files & W5CDN/shared into W5CDN/data.
+ */
+export function migrateLegacyRadioPlannerData(suiteRoot = getW5cdnSuiteRoot()): void {
+  const dataRoot = path.join(suiteRoot, "data");
+  const targetRpDir = path.join(dataRoot, "radioplanner");
+  const targetSharedDir = path.join(dataRoot, "shared");
+  const legacySharedDir = path.join(suiteRoot, "shared");
+
+  if (fs.existsSync(legacySharedDir)) {
+    fs.mkdirSync(targetSharedDir, { recursive: true });
+    for (const fname of SHARED_FILES) {
+      copyFileIfMissing(path.join(legacySharedDir, fname), path.join(targetSharedDir, fname));
+    }
+    copyDirRecursiveIfMissing(path.join(legacySharedDir, "radiograms"), path.join(targetSharedDir, "radiograms"));
+    copyDirRecursiveIfMissing(path.join(legacySharedDir, "outbox"), path.join(targetSharedDir, "outbox"));
+  }
+
+  const legacyRpCandidates = [path.join(suiteRoot, "RadioPlanner")];
+  if (!process.env.W5CDN_SUITE_DIR?.trim()) {
+    legacyRpCandidates.push(path.join(os.homedir(), ".config", "radioplanner"));
+  }
+  for (const cand of legacyRpCandidates) {
+    if (!fs.existsSync(cand)) continue;
+    let hasAnyUserFile = false;
+    for (const f of RP_USER_FILES) {
+      if (fs.existsSync(path.join(cand, f))) {
+        hasAnyUserFile = true;
+        break;
+      }
+    }
+    if (!hasAnyUserFile) {
+      for (const d of RP_USER_DIRS) {
+        if (fs.existsSync(path.join(cand, d))) {
+          hasAnyUserFile = true;
+          break;
+        }
+      }
+    }
+    if (!hasAnyUserFile) continue;
+    fs.mkdirSync(targetRpDir, { recursive: true });
+    for (const f of RP_USER_FILES) {
+      copyFileIfMissing(path.join(cand, f), path.join(targetRpDir, f));
+    }
+    for (const d of RP_USER_DIRS) {
+      copyDirRecursiveIfMissing(path.join(cand, d), path.join(targetRpDir, d));
+    }
+    copyJsonFilesIfMissing(path.join(cand, "cache"), path.join(targetRpDir, "cache"));
+  }
+}
+
+/**
+ * Gets config dir (W5CDN/data/radioplanner, or RADIOPLANNER_HOME override).
  */
 export function getConfigDir(): string {
   const override = process.env.RADIOPLANNER_HOME?.trim();
   if (override) {
     return path.resolve(override);
   }
-  const suiteOverride = process.env.W5CDN_SUITE_DIR?.trim();
-  const unified = path.join(getW5cdnSuiteRoot(), "RadioPlanner");
-  if (suiteOverride) {
-    return unified;
-  }
-  const legacy = path.join(os.homedir(), ".config", "radioplanner");
-  if (!fs.existsSync(path.join(unified, "preferences.yaml")) && fs.existsSync(path.join(legacy, "preferences.yaml"))) {
-    return legacy;
-  }
-  return unified;
+  const suiteRoot = getW5cdnSuiteRoot();
+  migrateLegacyRadioPlannerData(suiteRoot);
+  return path.join(suiteRoot, "data", "radioplanner");
 }
 
 /**

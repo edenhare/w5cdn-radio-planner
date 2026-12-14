@@ -38,7 +38,7 @@ import {
   saveSuiteWindowState,
 } from "w5cdn-suite-core";
 import { safeChildPath, sanitizeFilename, sanitizeHttpUrl } from "../shared/sanitize";
-import { getConfigDir, resolveStaticDir } from "./paths";
+import { getConfigDir, getRadioPlannerCacheDir, resolveStaticDir } from "./paths";
 import { ApiRouter } from "./router";
 import { WebWorkspace } from "./workspace";
 
@@ -74,9 +74,13 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
-// Align Electron's own userData folder with the unified W5CDN\RadioPlanner config directory
+// Separate Electron's Chromium runtime cache from user data in W5CDN/data/radioplanner
 const resolvedConfigDir = getConfigDir();
-if (app.isPackaged || process.env.RADIOPLANNER_HOME || process.env.W5CDN_SUITE_DIR) {
+if (app.isPackaged || process.env.W5CDN_SUITE_DIR) {
+  const cacheDir = process.env.RADIOPLANNER_HOME ? resolvedConfigDir : getRadioPlannerCacheDir();
+  fs.mkdirSync(cacheDir, { recursive: true });
+  app.setPath("userData", cacheDir);
+} else if (process.env.RADIOPLANNER_HOME) {
   app.setPath("userData", resolvedConfigDir);
 }
 
@@ -322,6 +326,7 @@ function createMainWindow(isSmokeTest: boolean): BrowserWindow {
     minHeight: 700,
     title: "W5CDN RadioPlanner",
     show: !isSmokeTest,
+    autoHideMenuBar: true,
     icon: fs.existsSync(iconCandidate) ? iconCandidate : undefined,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
@@ -331,6 +336,11 @@ function createMainWindow(isSmokeTest: boolean): BrowserWindow {
       spellcheck: true,
     },
   });
+
+  if (process.platform !== "darwin") {
+    Menu.setApplicationMenu(null);
+    win.removeMenu();
+  }
 
   if (savedState.isMaximized && !isSmokeTest) {
     win.maximize();

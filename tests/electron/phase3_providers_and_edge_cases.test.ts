@@ -379,7 +379,7 @@ describe("Phase 3: Online Providers (Mocked Fetch), Session Persistence & Router
         content: "Name,RX Frequency,TX Frequency,Mode,Power,Comment\nSimplex1,146.520,146.520,FM,High,Test\n",
       });
       expect(impCsv.status).toBe(200);
-      expect((await call("DELETE", "/api/templates/calling_channels")).status).toBe(400);
+      expect((await call("DELETE", "/api/templates/calling_channels")).status).toBe(200);
       expect((await call("DELETE", "/api/templates/club_nets")).status).toBe(200);
 
       // Upload recipe YAML

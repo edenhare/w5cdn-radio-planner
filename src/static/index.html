@@ -38,17 +38,12 @@
           <span class="brand-call">W5CDN</span>
           <span class="brand-title">RADIO PLANNER</span>
         </div>
-        <span class="lookup-source-pill mono" id="rpVersionPill" role="button" tabindex="0" title="W5CDN RadioPlanner version — click to check for updates">v0.5.1</span>
-        <span class="lookup-source-pill" id="operatorCallBadge" title="Active Operator Callsign (click to edit preferences)">OP: N0CALL</span>
-        <span class="lookup-source-pill" id="apiStatusPill" title="Click to configure RepeaterBook API Key">REPEATERBOOK LIMITED</span>
-        <div class="suite-switcher hidden" id="suiteAppSwitcher" role="group" aria-label="W5CDN Suite App Switcher"></div>
+        <button type="button" class="app-version-pill mono" id="rpVersionPill" title="W5CDN RadioPlanner version — click to check for updates">v0.6.0</button>
+        <button type="button" class="lookup-source-pill config-required hidden" id="lookupSourcePill" title="Click to configure QRZ XML credentials in Preferences">Configuration Required</button>
+        <button type="button" class="lookup-source-pill update-available hidden" id="btnUpdateBanner" title="A newer version of W5CDN RadioPlanner is available — click to review and update">Update available</button>
       </div>
 
       <div class="topbar-right">
-        <button type="button" class="btn btn-amber btn-sm hidden" id="btnUpdateBanner" title="A newer version of W5CDN RadioPlanner is available">
-          ↑ Update Available
-        </button>
-
         <!-- Precision Instrument Clock Cluster -->
         <div class="clocks">
           <div class="clock-group">
@@ -69,24 +64,24 @@
       <!-- Slim Left Icon Rail -->
       <nav class="nav-rail" aria-label="Primary Navigation">
         <div class="rail-group">
+          <button type="button" class="rail-btn" id="btnNewPlan" title="Reset / Start New Plan (Alt+N)">
+            <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+            <span class="rail-label">New</span>
+          </button>
           <button type="button" class="rail-btn" id="btnToggleRecipes" title="Saved Configuration Recipes (Alt+S)">
             <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
             <span class="rail-label">Recipes</span>
             <span class="rail-badge" id="railRecipeBadge">0</span>
           </button>
-          <button type="button" class="rail-btn" id="btnNewPlan" title="Reset / Start New Plan (Alt+N)">
-            <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
-            <span class="rail-label">New</span>
-          </button>
-          <button type="button" class="rail-btn active" id="btnToggleBuilder" title="Toggle Plan Builder Panel (Alt+B)">
+          <button type="button" class="rail-btn" id="btnToggleBuilder" title="Toggle Plan Builder Panel (Alt+B)">
             <svg viewBox="0 0 24 24"><path d="M4 5h16v4H4zM4 12h10v7H4zM17 12h3v7h-3z"/></svg>
             <span class="rail-label">Builder</span>
           </button>
-          <button type="button" class="rail-btn active" id="btnToggleMap" title="Toggle Coverage Map Panel (Alt+M)">
+          <button type="button" class="rail-btn" id="btnToggleMap" title="Toggle Coverage Map Panel (Alt+M)">
             <svg viewBox="0 0 24 24"><path d="M9 4l-6 2v14l6-2 6 2 6-2V4l-6 2-6-2z"/><path d="M9 4v14M15 6v14"/></svg>
             <span class="rail-label">Map</span>
           </button>
-          <button type="button" class="rail-btn active" id="btnToggleSummary" title="Toggle Plan Summary Panel (Alt+U)">
+          <button type="button" class="rail-btn" id="btnToggleSummary" title="Toggle Plan Summary Panel (Alt+U)">
             <svg viewBox="0 0 24 24"><path d="M4 19h16M7 16V9M12 16V5M17 16v-4"/></svg>
             <span class="rail-label">Summary</span>
           </button>
@@ -106,15 +101,18 @@
           </button>
         </div>
 
-        <div class="rail-group">
-          <button type="button" class="rail-btn" id="btnShortcuts" title="Keyboard Shortcuts (?)">
-            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 0 1 5 .5c0 2-2.5 2-2.5 4"/><circle cx="12" cy="17.2" r="0.6" fill="currentColor"/></svg>
-            <span class="rail-label">Help</span>
-          </button>
-          <button type="button" class="rail-btn" id="btnOpenPrefs" title="Preferences: Themes, Fonts, Operator, API Keys (Alt+,)">
-            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-            <span class="rail-label">Prefs</span>
-          </button>
+        <div class="rail-bottom">
+          <div class="rail-group rail-suite-group hidden" id="suiteAppSwitcher" role="group" aria-label="Other W5CDN Tools"></div>
+          <div class="rail-group">
+            <button type="button" class="rail-btn" id="btnShortcuts" title="Keyboard Shortcuts (?)">
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 0 1 5 .5c0 2-2.5 2-2.5 4"/><circle cx="12" cy="17.2" r="0.6" fill="currentColor"/></svg>
+              <span class="rail-label">Help</span>
+            </button>
+            <button type="button" class="rail-btn" id="btnOpenPrefs" title="Preferences: Themes, Fonts, Operator, API Keys (Alt+,)">
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              <span class="rail-label">Prefs</span>
+            </button>
+          </div>
         </div>
       </nav>
 
@@ -580,21 +578,27 @@
     </div>
   </div>
 
-  <!-- Modal: Tabbed Preferences (Appearance & 9 Themes, Operator & Defaults, API Keys & State Cache) -->
+  <!-- Modal: Preferences (Vertical Navigation, Fixed Size, Dedicated Views) -->
   <div class="modal-backdrop hidden" id="prefsModalBackdrop">
-    <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="prefsModalTitle">
+    <div class="modal modal-lg modal-prefs" role="dialog" aria-modal="true" aria-labelledby="prefsModalTitle">
       <div class="modal-header">
         <h2 id="prefsModalTitle">Preferences</h2>
         <button type="button" class="btn btn-ghost btn-sm" id="btnCancelPrefsTop">✕</button>
       </div>
-      <div class="tabs-bar" role="tablist">
-        <button type="button" role="tab" class="tab-btn active" data-pref-tab="appearance">Appearance &amp; Fonts</button>
-        <button type="button" role="tab" class="tab-btn" data-pref-tab="operator">Operator &amp; Defaults</button>
-        <button type="button" role="tab" class="tab-btn" data-pref-tab="api">API Keys &amp; State Cache</button>
-        <button type="button" role="tab" class="tab-btn" data-pref-tab="system">Backup &amp; Updates</button>
-      </div>
       <form id="prefsForm">
-        <div class="modal-body">
+        <div class="prefs-layout">
+          <nav class="prefs-nav" role="tablist" aria-orientation="vertical" aria-label="Preference Categories">
+            <button type="button" role="tab" class="prefs-nav-btn active" data-pref-tab="appearance">Appearance &amp; Fonts</button>
+            <button type="button" role="tab" class="prefs-nav-btn" data-pref-tab="operator">Operator/Station</button>
+            <button type="button" role="tab" class="prefs-nav-btn" data-pref-tab="planner">Planner Defaults</button>
+            <button type="button" role="tab" class="prefs-nav-btn" data-pref-tab="dmr">DMR</button>
+            <button type="button" role="tab" class="prefs-nav-btn" data-pref-tab="dstar">D-STAR / DV</button>
+            <button type="button" role="tab" class="prefs-nav-btn" data-pref-tab="qrz">QRZ Lookup</button>
+            <button type="button" role="tab" class="prefs-nav-btn" data-pref-tab="api">RepeaterBook</button>
+            <button type="button" role="tab" class="prefs-nav-btn" data-pref-tab="backup">Backup &amp; Restore</button>
+            <button type="button" role="tab" class="prefs-nav-btn" data-pref-tab="updates">Updates</button>
+          </nav>
+          <div class="modal-body prefs-body">
           <!-- Tab 1: Appearance & Fonts (9 Themes) -->
           <div id="prefTabAppearance" class="builder-list">
             <div class="field">
@@ -764,16 +768,12 @@
             </div>
           </div>
 
-          <!-- Tab 2: Operator & Default Codeplug Settings -->
+          <!-- Tab 2: Operator/Station -->
           <div id="prefTabOperator" class="builder-list hidden">
-            <!-- Group 1: Shared Suite Profile (All 3 Apps) -->
             <div class="system-card" style="display:flex; flex-direction:column; gap:9px;">
-              <div class="plan-header-row">
-                <div>
-                  <div class="mgr-card-title">1. W5CDN Suite Shared Station &amp; Lookup Profile</div>
-                  <div class="mgr-card-sub">Synchronized across Net Logger, NTS Traffic Manager, and RadioPlanner via <code class="mono">W5CDN/shared/config.txt</code>.</div>
-                </div>
-                <span class="pill pill-blue mono">ALL 3 APPS • Net Logger • NTS • RadioPlanner</span>
+              <div>
+                <div class="mgr-card-title">Operator/Station</div>
+                <div class="mgr-card-sub">Default operator identity, station location, and home grid square used for channel planning and lookups.</div>
               </div>
               <div class="form-grid-3">
                 <div class="field">
@@ -792,40 +792,31 @@
                   <input type="text" id="prefOperatorQth" class="input" placeholder="TYLER, TX" />
                 </div>
               </div>
-              <div class="form-grid-4">
+              <div class="form-grid-3">
                 <div class="field">
                   <label for="prefHomeGrid">Home Grid Square</label>
                   <input type="text" id="prefHomeGrid" class="input mono" placeholder="EM22" />
                 </div>
                 <div class="field">
-                  <label for="prefHomeCounty">Home County (Skywarn / NWS)</label>
+                  <label for="prefHomeCounty">Home County</label>
                   <input type="text" id="prefHomeCounty" class="input" placeholder="Smith" />
                 </div>
                 <div class="field">
                   <label for="prefHomeState">Home State (2-Letter)</label>
                   <input type="text" id="prefHomeState" class="input mono" maxlength="2" placeholder="TX" />
                 </div>
-                <div class="field">
-                  <label for="prefLookupCacheTtl">Callsign Lookup Cache TTL (Days)</label>
-                  <input type="number" id="prefLookupCacheTtl" class="input mono" min="1" max="365" value="30" />
-                </div>
               </div>
             </div>
+          </div>
 
-            <!-- Group 2: RadioPlanner Only (Corridor, Proximity, DMR & Codeplug Defaults) -->
+          <!-- Tab 3: Planner Defaults -->
+          <div id="prefTabPlanner" class="builder-list hidden">
             <div class="system-card" style="display:flex; flex-direction:column; gap:9px;">
-              <div class="plan-header-row">
-                <div>
-                  <div class="mgr-card-title">2. RadioPlanner (Corridor, Proximity, DMR &amp; Codeplug Defaults)</div>
-                  <div class="mgr-card-sub">Applies to W5CDN RadioPlanner travel corridors, proximity searches, DMR talkgroup expansion, and CSV exports.</div>
-                </div>
-                <span class="pill pill-emerald mono">RadioPlanner Only</span>
+              <div>
+                <div class="mgr-card-title">Planner &amp; Codeplug Defaults</div>
+                <div class="mgr-card-sub">Default target radio, channel naming format, travel corridor width, proximity radius, distance units, and CSV export folder.</div>
               </div>
-              <div class="form-grid-3">
-                <div class="field">
-                  <label for="prefDmrId">Primary 7-Digit DMR ID</label>
-                  <input type="text" id="prefDmrId" class="input mono" placeholder="Optional" />
-                </div>
+              <div class="form-grid-2">
                 <div class="field">
                   <label for="prefDefaultRadio">Default Target Radio</label>
                   <select id="prefDefaultRadio" class="select"></select>
@@ -842,7 +833,7 @@
                 </div>
               </div>
 
-              <div class="form-grid-4">
+              <div class="form-grid-3">
                 <div class="field">
                   <label for="prefDefaultCorridorWidth">Default Corridor Width (mi)</label>
                   <input type="number" id="prefDefaultCorridorWidth" class="input mono" min="5" max="250" value="25" />
@@ -858,25 +849,61 @@
                     <option value="KILOMETERS">KILOMETERS</option>
                   </select>
                 </div>
-                <div class="field">
-                  <label for="prefCacheAge">RepeaterBook Cache TTL (Days)</label>
-                  <input type="number" id="prefCacheAge" class="input mono" min="1" max="365" value="30" />
-                </div>
               </div>
 
+              <div class="field">
+                <label for="prefDefaultExportsDir">Default CSV Export Archive Folder</label>
+                <input type="text" id="prefDefaultExportsDir" class="input mono" placeholder="exports (relative or full folder path)" />
+              </div>
+              <input type="hidden" id="prefWebPort" value="8000" />
+            </div>
+          </div>
+
+          <!-- Tab 4: DMR & RadioID.net -->
+          <div id="prefTabDmr" class="builder-list hidden">
+            <div class="system-card" style="display:flex; flex-direction:column; gap:9px;">
+              <div>
+                <div class="mgr-card-title">DMR &amp; RadioID.net</div>
+                <div class="mgr-card-sub">Configure your DMR subscriber ID, default talkgroups for channel expansion, and RadioID.net credentials.</div>
+              </div>
               <div class="form-grid-2">
                 <div class="field">
-                  <label for="prefDefaultDmrTgs">Default DMR Talkgroups for Expansion (Name=TG:TS)</label>
-                  <input type="text" id="prefDefaultDmrTgs" class="input mono" placeholder="Local 9=9:2,Parrot=9990:2,Statewide=3148:1,USA Nationwide=3100:1,TAC 310=310:1" />
+                  <label for="prefDmrId">Primary 7-Digit DMR ID</label>
+                  <input type="text" id="prefDmrId" class="input mono" placeholder="Optional" />
                 </div>
                 <div class="field">
-                  <label for="prefDefaultExportsDir">Default CSV Export Archive Folder</label>
-                  <input type="text" id="prefDefaultExportsDir" class="input mono" placeholder="exports (relative or full folder path)" />
+                  <label for="prefRadioIdUser">RadioID.net Username / Callsign</label>
+                  <input type="text" id="prefRadioIdUser" class="input mono" autocomplete="off" />
                 </div>
               </div>
+              <div class="field">
+                <label for="prefRadioIdKey">
+                  <span>RadioID.net API Key</span>
+                  <span class="mono" id="prefRadioIdKeyStatus">Not Set</span>
+                </label>
+                <div class="secret-input-wrap">
+                  <input type="password" id="prefRadioIdKey" class="input mono" autocomplete="new-password" placeholder="Enter new key to save" />
+                  <button type="button" class="btn btn-sm secret-toggle-btn" data-toggle-secret="prefRadioIdKey" aria-pressed="false">Show</button>
+                </div>
+              </div>
+              <label class="panel-toggle-switch" style="font-size:0.82em;">
+                <input type="checkbox" id="prefClearRadioIdKey" /> Clear saved RadioID.net API Key
+              </label>
+              <div class="field">
+                <label for="prefDefaultDmrTgs">Default DMR Talkgroups for Expansion (Name=TG:TS)</label>
+                <input type="text" id="prefDefaultDmrTgs" class="input mono" placeholder="Local 9=9:2,Parrot=9990:2,Statewide=3148:1,USA Nationwide=3100:1,TAC 310=310:1" />
+              </div>
+            </div>
+          </div>
 
-              <div class="section-label" style="margin-top:4px;">D-STAR / DV Defaults (Icom IC-9700, ID-5100, CHIRP &amp; RT Systems)</div>
-              <div class="form-grid-4">
+          <!-- Tab 5: D-STAR / DV -->
+          <div id="prefTabDstar" class="builder-list hidden">
+            <div class="system-card" style="display:flex; flex-direction:column; gap:9px;">
+              <div>
+                <div class="mgr-card-title">D-STAR / DV Defaults</div>
+                <div class="mgr-card-sub">Default D-STAR routing, squelch, and favorite reflector presets for Icom IC-9700, ID-5100, CHIRP, and RT Systems.</div>
+              </div>
+              <div class="form-grid-2">
                 <div class="field">
                   <label for="prefDstarUrcall">Default URCALL</label>
                   <input type="text" id="prefDstarUrcall" class="input mono" maxlength="8" placeholder="CQCQCQ" style="text-transform:uppercase;" />
@@ -888,6 +915,8 @@
                     <option value="LOCAL">Local RF Only (Blank)</option>
                   </select>
                 </div>
+              </div>
+              <div class="form-grid-2">
                 <div class="field">
                   <label for="prefDstarDigitalSquelch">Digital Squelch</label>
                   <select id="prefDstarDigitalSquelch" class="select">
@@ -904,85 +933,94 @@
                 <label for="prefDefaultDstarPresets">Favorite D-STAR Reflectors &amp; URCALL Commands (Label=URCALL — single letters auto-pad to column 8)</label>
                 <input type="text" id="prefDefaultDstarPresets" class="input mono" placeholder="Use Reflector=CQCQCQ,Info=       I,Echo=       E,Unlink=       U,REF030C=REF030CL,REF001C=REF001CL" />
               </div>
-              <input type="hidden" id="prefWebPort" value="8000" />
             </div>
           </div>
 
-          <!-- Tab 3: API Keys & State Cache -->
-          <div id="prefTabApi" class="builder-list hidden">
-            <div class="field">
-              <label for="prefRbKey">
-                <span>RepeaterBook REST API Key</span>
-                <span class="mono" id="prefRbKeyStatus">Not Set</span>
-              </label>
-              <div class="secret-input-wrap">
-                <input type="password" id="prefRbKey" class="input mono" autocomplete="new-password" placeholder="Enter new key to save or update (e.g. rbuapp_...)" />
-                <button type="button" class="btn btn-sm secret-toggle-btn" data-toggle-secret="prefRbKey" aria-pressed="false">Show</button>
+          <!-- Tab 6: QRZ Lookup -->
+          <div id="prefTabQrz" class="builder-list hidden">
+            <div class="system-card" style="display:flex; flex-direction:column; gap:9px;">
+              <div>
+                <div class="mgr-card-title">QRZ.com XML Callsign Lookup</div>
+                <div class="mgr-card-sub">Configure QRZ.com XML credentials for operator lookups (Callook.info fallback built-in).</div>
               </div>
-              <label for="prefRbUserAgent" style="margin-top:8px;">
-                <span>RepeaterBook User-Agent (Optional — must match your registered RepeaterBook API app)</span>
-              </label>
-              <input type="text" id="prefRbUserAgent" class="input mono" autocomplete="off" placeholder="Default: W5CDN-RadioPlanner/0.5.1 (Amateur Radio Codeplug Studio)" />
-              <div class="plan-header-row" style="margin-top:6px;">
+              <div class="form-grid-2">
+                <div class="field">
+                  <label for="prefQrzUser">QRZ.com Username / Callsign</label>
+                  <input type="text" id="prefQrzUser" class="input mono" autocomplete="off" placeholder="Optional" />
+                </div>
+                <div class="field">
+                  <label for="prefQrzPass">
+                    <span>QRZ.com XML Password</span>
+                    <span class="mono" id="prefQrzStatus">Not Set</span>
+                  </label>
+                  <div class="secret-input-wrap">
+                    <input type="password" id="prefQrzPass" class="input mono" autocomplete="new-password" placeholder="Enter password to save" />
+                    <button type="button" class="btn btn-sm secret-toggle-btn" data-toggle-secret="prefQrzPass" aria-pressed="false">Show</button>
+                  </div>
+                </div>
+              </div>
+              <div class="plan-header-row">
                 <label class="panel-toggle-switch" style="font-size:0.82em;">
-                  <input type="checkbox" id="prefClearRbKey" /> Clear saved RepeaterBook API Key
+                  <input type="checkbox" id="prefClearQrzPass" /> Clear saved QRZ password
                 </label>
-                <button type="button" class="btn btn-xs" id="btnTestRbKey">Test RepeaterBook Key</button>
+                <div style="display:flex; align-items:center; gap:8px;">
+                  <button type="button" class="btn btn-xs" id="btnTestQrz">Test QRZ Login</button>
+                  <span class="qrz-status-pill unverified" id="qrzStatusPill">Unverified</span>
+                </div>
               </div>
-              <div id="rbTestBanner" class="qrz-test-banner hidden"></div>
-            </div>
-
-            <div class="form-grid-2">
-              <div class="field">
-                <label for="prefRadioIdUser">RadioID.net Username / Callsign</label>
-                <input type="text" id="prefRadioIdUser" class="input mono" autocomplete="off" />
-              </div>
-              <div class="field">
-                <label for="prefRadioIdKey">
-                  <span>RadioID.net API Key</span>
-                  <span class="mono" id="prefRadioIdKeyStatus">Not Set</span>
-                </label>
-                <div class="secret-input-wrap">
-                  <input type="password" id="prefRadioIdKey" class="input mono" autocomplete="new-password" placeholder="Enter new key to save" />
-                  <button type="button" class="btn btn-sm secret-toggle-btn" data-toggle-secret="prefRadioIdKey" aria-pressed="false">Show</button>
+              <div id="qrzTestBanner" class="qrz-test-banner hidden"></div>
+              <div class="form-grid-2">
+                <div class="field">
+                  <label for="prefLookupCacheTtl">Callsign Lookup Cache TTL (Days)</label>
+                  <input type="number" id="prefLookupCacheTtl" class="input mono" min="1" max="365" value="30" />
                 </div>
               </div>
             </div>
-            <label class="panel-toggle-switch" style="font-size:0.82em;">
-              <input type="checkbox" id="prefClearRadioIdKey" /> Clear saved RadioID.net API Key
-            </label>
-
-            <div class="section-label">QRZ.com XML Callsign Lookup (Optional — Callook.info fallback built-in)</div>
-            <div class="form-grid-2">
-              <div class="field">
-                <label for="prefQrzUser">QRZ.com Username / Callsign</label>
-                <input type="text" id="prefQrzUser" class="input mono" autocomplete="off" placeholder="Optional" />
-              </div>
-              <div class="field">
-                <label for="prefQrzPass">
-                  <span>QRZ.com XML Password</span>
-                  <span class="mono" id="prefQrzStatus">Not Set</span>
-                </label>
-                <div class="secret-input-wrap">
-                  <input type="password" id="prefQrzPass" class="input mono" autocomplete="new-password" placeholder="Enter password to save" />
-                  <button type="button" class="btn btn-sm secret-toggle-btn" data-toggle-secret="prefQrzPass" aria-pressed="false">Show</button>
-                </div>
-              </div>
-            </div>
-            <div class="plan-header-row">
-              <label class="panel-toggle-switch" style="font-size:0.82em;">
-                <input type="checkbox" id="prefClearQrzPass" /> Clear saved QRZ password
-              </label>
-              <button type="button" class="btn btn-xs" id="btnTestQrz">Test QRZ Login</button>
-            </div>
-            <div id="qrzTestBanner" class="qrz-test-banner hidden"></div>
-
-            <div class="section-label">Cached State RepeaterBook Datasets (<span id="cachedStatesCount">0</span>)</div>
-            <div id="cachedStatesList" class="builder-list" style="max-height:170px; overflow:auto;"></div>
           </div>
 
-          <!-- Tab 4: Backup, Restore & Application Updates -->
-          <div id="prefTabSystem" class="builder-list hidden">
+          <!-- Tab 7: RepeaterBook -->
+          <div id="prefTabApi" class="builder-list hidden">
+            <div class="system-card" style="display:flex; flex-direction:column; gap:9px;">
+              <div>
+                <div class="mgr-card-title">RepeaterBook</div>
+                <div class="mgr-card-sub">Configure your RepeaterBook REST API key, custom User-Agent, cache expiration, and locally cached state datasets.</div>
+              </div>
+              <div class="field">
+                <label for="prefRbKey">
+                  <span>RepeaterBook REST API Key</span>
+                  <span class="mono" id="prefRbKeyStatus">Not Set</span>
+                </label>
+                <div class="secret-input-wrap">
+                  <input type="password" id="prefRbKey" class="input mono" autocomplete="new-password" placeholder="Enter new key to save or update (e.g. rbuapp_...)" />
+                  <button type="button" class="btn btn-sm secret-toggle-btn" data-toggle-secret="prefRbKey" aria-pressed="false">Show</button>
+                </div>
+                <label for="prefRbUserAgent" style="margin-top:8px;">
+                  <span>RepeaterBook User-Agent (Optional — must match your registered RepeaterBook API app)</span>
+                </label>
+                <input type="text" id="prefRbUserAgent" class="input mono" autocomplete="off" placeholder="Default: W5CDN-RadioPlanner/0.5.1 (Amateur Radio Codeplug Studio)" />
+                <div class="plan-header-row" style="margin-top:6px;">
+                  <label class="panel-toggle-switch" style="font-size:0.82em;">
+                    <input type="checkbox" id="prefClearRbKey" /> Clear saved RepeaterBook API Key
+                  </label>
+                  <button type="button" class="btn btn-xs" id="btnTestRbKey">Test RepeaterBook Key</button>
+                </div>
+                <div id="rbTestBanner" class="qrz-test-banner hidden"></div>
+              </div>
+
+              <div class="form-grid-2">
+                <div class="field">
+                  <label for="prefCacheAge">RepeaterBook Cache TTL (Days)</label>
+                  <input type="number" id="prefCacheAge" class="input mono" min="1" max="365" value="30" />
+                </div>
+              </div>
+
+              <div class="section-label">Cached State RepeaterBook Datasets (<span id="cachedStatesCount">0</span>)</div>
+              <div id="cachedStatesList" class="builder-list" style="max-height:170px; overflow:auto;"></div>
+            </div>
+          </div>
+
+          <!-- Tab 6: Backup & Restore -->
+          <div id="prefTabBackup" class="builder-list hidden">
             <div class="section-label">Hand-Editable Configuration Files (YAML)</div>
             <div class="system-card">
               <p class="mgr-card-sub">
@@ -1011,13 +1049,15 @@
                 <input type="file" id="restoreBackupFile" accept=".zip" class="hidden" />
               </div>
             </div>
+          </div>
 
+          <!-- Tab 7: Updates -->
+          <div id="prefTabUpdates" class="builder-list hidden">
             <div class="section-label">Application Updates</div>
             <div class="system-card" id="updateSectionCard">
               <div class="plan-header-row">
                 <div class="plan-actions">
-                  <span class="pill pill-blue mono" id="updateVersionPill">v0.5.1</span>
-                  <span class="pill mono" id="updateModePill">source</span>
+                  <span class="pill pill-blue mono" id="updateVersionPill">v0.6.0</span>
                 </div>
                 <div class="plan-actions">
                   <button type="button" class="btn btn-sm" id="btnCheckUpdate">Check for Updates</button>
@@ -1028,6 +1068,7 @@
               <div id="updateStatusText" class="mgr-card-sub">Click "Check for Updates" to query GitHub Releases (offline-safe).</div>
               <pre id="updateReleaseNotes" class="update-notes-box hidden"></pre>
             </div>
+          </div>
           </div>
         </div>
         <div class="modal-footer">
@@ -1561,8 +1602,32 @@
           <div class="shortcut-item"><span>Show This Help</span><span><span class="kbd">?</span> or <span class="kbd">F1</span></span></div>
         </div>
       </div>
-      <div class="modal-footer">
+      <div class="modal-footer" style="justify-content:space-between; flex-wrap:wrap; gap:8px;">
+        <button type="button" class="btn btn-sm" id="btnHelpReportBug">Report a Bug on GitHub ↗</button>
         <button type="button" class="btn btn-primary" data-close-modal="shortcutsBackdrop">Got It</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Persistent Error Acknowledgement & GitHub Bug Report -->
+  <div class="modal-backdrop error-alert-backdrop hidden" id="errorAlertBackdrop">
+    <div class="modal error-alert-modal" role="alertdialog" aria-modal="true" aria-labelledby="errorAlertTitle" aria-describedby="errorAlertMessage">
+      <div class="modal-header error-alert-header">
+        <h2 id="errorAlertTitle">Error</h2>
+        <button type="button" class="btn btn-ghost btn-sm" id="btnErrorCloseTop" aria-label="Dismiss error">✕</button>
+      </div>
+      <div class="modal-body">
+        <pre class="error-detail-box mono" id="errorAlertMessage"></pre>
+        <div class="mgr-card-sub">
+          Copy the error details above or open a pre-filled GitHub issue (passwords and API keys are automatically redacted).
+        </div>
+      </div>
+      <div class="modal-footer" style="justify-content:space-between; flex-wrap:wrap; gap:8px;">
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-sm" id="btnErrorCopy">Copy Error</button>
+          <button type="button" class="btn btn-sm" id="btnErrorReportBug">Report Bug on GitHub ↗</button>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" id="btnErrorDismiss">OK</button>
       </div>
     </div>
   </div>

@@ -674,4 +674,63 @@ describe("Phase 2: ApiRouter Full Parity, Hand-Edit YAML & Backup/Restore", () =
       await srv.close();
     }
   });
+
+  it("synchronizes QRZ credentials and invalid/verified status two-way via shared qrz-credentials.json", async () => {
+    const saveRes = await apiJson("PUT", "/api/preferences", {
+      qrzUsername: "W5CDN",
+      qrzPassword: "bad-password",
+    });
+    expect(saveRes.status).toBe(200);
+    const sharedQrzPath = workspace.prefsMgr.getSharedQrzConfigPath();
+    expect(fs.existsSync(sharedQrzPath)).toBe(true);
+    let written = JSON.parse(fs.readFileSync(sharedQrzPath, "utf-8")) as Record<string, unknown>;
+    expect(written.qrz_user).toBe("W5CDN");
+    expect(written.qrz_pass).toBe("bad-password");
+    expect(written.qrz_status).toBe("unverified");
+
+    // Mark invalid locally -> synced to shared qrz-credentials.json
+    workspace.prefsMgr.recordQrzVerificationResult(false);
+    written = JSON.parse(fs.readFileSync(sharedQrzPath, "utf-8")) as Record<string, unknown>;
+    expect(written.qrz_status).toBe("invalid");
+    const afterInvalid = await apiJson("GET", "/api/preferences");
+    expect((afterInvalid.data.preferences as { qrzStatus: string }).qrzStatus).toBe("invalid");
+
+    // External update from Net Logger / NTS marking verified is immediately read by RadioPlanner
+    fs.writeFileSync(
+      sharedQrzPath,
+      JSON.stringify({
+        qrz_user: "W5CDN",
+        qrz_pass: "good-password",
+        qrz_status: "verified",
+        updated_at: "2099-01-01T00:00:00.000Z",
+      }),
+      "utf-8",
+    );
+    const reloaded = await apiJson("GET", "/api/preferences");
+    const prefs = reloaded.data.preferences as {
+      qrzUsername: string;
+      qrzConfigured: boolean;
+      qrzStatus: string;
+      qrzVerified: boolean;
+    };
+    expect(prefs.qrzUsername).toBe("W5CDN");
+    expect(prefs.qrzConfigured).toBe(true);
+    expect(prefs.qrzStatus).toBe("verified");
+    expect(prefs.qrzVerified).toBe(true);
+  });
+
+  it("builds a sanitized GitHub bug report URL via POST /api/diagnostics/bug-report", async () => {
+    const res = await apiJson("POST", "/api/diagnostics/bug-report", {
+      title: "Planner Issue",
+      error: "RepeaterBook failed api_key=rpsecret123 password=pw999",
+      context: "Plan Assembly",
+    });
+    expect(res.status).toBe(200);
+    expect(res.data.ok).toBe(true);
+    expect(res.data.repo).toBe("edenhare/w5cdn-radio-planner");
+    expect(String(res.data.url)).toContain("https://github.com/edenhare/w5cdn-radio-planner/issues/new?");
+    expect(String(res.data.markdown)).not.toContain("rpsecret123");
+    expect(String(res.data.markdown)).not.toContain("pw999");
+    expect(String(res.data.markdown)).toContain("[REDACTED]");
+  });
 });
