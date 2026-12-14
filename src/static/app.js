@@ -189,7 +189,7 @@
       panel_layout: sanitizePanelLayout(DEFAULT_PANEL_LAYOUT),
       repeaterBookApiKeySet: false,
       repeaterBookUserAgent: "",
-      defaultRepeaterBookUserAgent: "W5CDN-RadioPlanner/0.6.0 (Amateur Radio Codeplug Studio)",
+      defaultRepeaterBookUserAgent: "W5CDN-RadioPlanner/0.6.1 (Amateur Radio Codeplug Studio)",
       radioIdUsername: "",
       radioIdApiKeySet: false,
       qrzUsername: "",
@@ -4610,7 +4610,7 @@
     try {
       await refreshSuiteAppSwitcher();
       const cfg = await api("/api/config");
-      state.appVersion = cfg.version || "0.6.0";
+      state.appVersion = cfg.version || "0.6.1";
       state.installMode = cfg.install_mode || "source";
       state.configDir = cfg.config_dir || "";
       if ($("rpVersionPill")) $("rpVersionPill").textContent = `v${state.appVersion}`;
