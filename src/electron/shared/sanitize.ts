@@ -93,7 +93,154 @@ export function channelBand(rxFreq: number): string {
   if (rxFreq >= 222.0 && rxFreq <= 225.0) return "1.25m";
   if (rxFreq >= 420.0 && rxFreq <= 450.0) return "70cm";
   if (rxFreq >= 462.0 && rxFreq <= 468.0) return "GMRS";
+  if (rxFreq >= 1240.0 && rxFreq <= 1300.0) return "23cm";
   return "Other";
+}
+
+/**
+ * Returns the conventional D-STAR repeater module letter for an RF band:
+ * A = 23cm (1.2 GHz), B = 70cm (440 MHz), C = 2m (144 MHz).
+ */
+export function dstarBandModule(rxFreq: number): "A" | "B" | "C" {
+  if (rxFreq >= 1240.0 && rxFreq <= 1300.0) return "A";
+  if (rxFreq >= 420.0 && rxFreq <= 450.0) return "B";
+  return "C";
+}
+
+/**
+ * Formats an 8-character fixed-width D-STAR callsign field (e.g. "W5ETX  B", "W5ETX  G").
+ * When `moduleChar` is provided, right-pads the base callsign (up to 7 chars) with spaces
+ * so the module letter sits in column 8.
+ */
+export function formatDstarCall8(callsign: string | null | undefined, moduleChar?: string | null): string | null {
+  const raw = String(callsign ?? "")
+    .replace(CONTROL_CHARS_RE, "")
+    .toUpperCase();
+  if (!raw.trim()) return null;
+
+  const mod = String(moduleChar ?? "")
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "")
+    .slice(0, 1);
+
+  if (mod) {
+    // Strip any trailing module token or slash suffix to isolate the base repeater callsign
+    const firstToken = raw.trim().split(/[\s/]+/)[0] || "";
+    const base = firstToken.replace(/[^A-Z0-9-]/g, "").slice(0, 7);
+    if (!base) return null;
+    return `${base.padEnd(7, " ")}${mod}`;
+  }
+
+  // Preserve explicit 8-char D-STAR callsign spacing if already formatted (e.g. "W5ETX  B")
+  if (raw.length === 8 && /^[A-Z0-9-]{3,7}\s*[A-Z0-9]$/.test(raw)) {
+    return raw;
+  }
+  const tokens = raw.trim().split(/\s+/);
+  if (tokens.length === 2 && tokens[1].length === 1 && /^[A-Z0-9]$/.test(tokens[1])) {
+    const base = tokens[0].replace(/[^A-Z0-9-]/g, "").slice(0, 7);
+    return base ? `${base.padEnd(7, " ")}${tokens[1]}` : null;
+  }
+  return raw.trim().slice(0, 8) || null;
+}
+
+export const DEFAULT_DSTAR_PRESETS =
+  "Use Reflector=CQCQCQ,Info=       I,Echo=       E,Unlink=       U,REF030C=REF030CL,REF001C=REF001CL";
+
+export interface DstarPresetItem {
+  label: string;
+  urcall: string;
+}
+
+export interface DstarDefaultsConfig {
+  urcall?: string;
+  rpt2Mode?: string;
+  digitalSquelch?: string;
+  dvCode?: number;
+}
+
+/**
+ * Formats an 8-character D-STAR URCALL field while preserving leading spaces for
+ * single-character reflector/gateway commands (e.g. "       I", "       E", "       U").
+ */
+export function formatDstarUrcall(raw: string | null | undefined): string {
+  const cleaned = String(raw ?? "")
+    .replace(CONTROL_CHARS_RE, "")
+    .toUpperCase()
+    .replace(/[^A-Z0-9 /-]/g, "");
+  const trimmed = cleaned.trim();
+  if (!trimmed) return "";
+  if (trimmed.length === 1 && /^[A-Z]$/.test(trimmed)) {
+    return trimmed.padStart(8, " ");
+  }
+  if (cleaned.length === 8 && /^\s{7}[A-Z]$/.test(cleaned)) {
+    return cleaned;
+  }
+  return trimmed.slice(0, 8);
+}
+
+/**
+ * Parses a comma-separated list of D-STAR URCALL presets ("Label=URCALL,...")
+ * while preserving 8-character D-STAR command alignment.
+ */
+export function parseDstarPresets(spec?: string | null): DstarPresetItem[] {
+  const source = typeof spec === "string" && spec.trim() ? spec : DEFAULT_DSTAR_PRESETS;
+  const out: DstarPresetItem[] = [];
+  const seen = new Set<string>();
+  for (const part of source.split(",")) {
+    if (!part || !part.trim()) continue;
+    const eqIdx = part.indexOf("=");
+    let label = "";
+    let rawUr = "";
+    if (eqIdx >= 0) {
+      label = part.slice(0, eqIdx).trim();
+      rawUr = part.slice(eqIdx + 1);
+    } else {
+      rawUr = part;
+      label = part.trim();
+    }
+    const urcall = formatDstarUrcall(rawUr);
+    if (!urcall) continue;
+    const finalLabel = (label || urcall.trim()).slice(0, 24);
+    const key = `${finalLabel.toLowerCase()}|${urcall}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push({ label: finalLabel, urcall });
+    }
+  }
+  return out.length > 0 ? out : parseDstarPresets(DEFAULT_DSTAR_PRESETS);
+}
+
+/**
+ * Applies user D-STAR / DV defaults to a DV-mode RadioChannel during codeplug assembly.
+ */
+export function applyDstarDefaultsToChannel(ch: RadioChannel, defaults?: DstarDefaultsConfig | null): RadioChannel {
+  if (!defaults || (ch.mode || "").toUpperCase() !== "DV") return ch;
+  const prefUrcall = formatDstarUrcall(defaults.urcall || "CQCQCQ") || "CQCQCQ";
+  const rpt2Mode = String(defaults.rpt2Mode || "GATEWAY").toUpperCase() === "LOCAL" ? "LOCAL" : "GATEWAY";
+  const squelch = String(defaults.digitalSquelch || "Off").toLowerCase() === "code" ? "Code" : "Off";
+  const dvCode =
+    defaults.dvCode !== undefined && Number.isFinite(Number(defaults.dvCode))
+      ? Math.max(0, Math.min(99, Math.round(Number(defaults.dvCode))))
+      : 0;
+
+  const nextUrcall = !ch.urcall || ch.urcall === "CQCQCQ" ? prefUrcall : ch.urcall;
+  const nextRpt1 = ch.rpt1Call || (ch.callsign ? formatDstarCall8(ch.callsign, dstarBandModule(ch.rxFreq)) : null);
+  const nextRpt2 =
+    rpt2Mode === "LOCAL"
+      ? null
+      : ch.rpt2Call || (ch.callsign ? formatDstarCall8(ch.callsign, "G") : null);
+  const nextDvSquelch = ch.dvSquelch || squelch;
+  const nextDvCode = ch.dvCode === null || ch.dvCode === 0 ? dvCode : ch.dvCode;
+
+  return {
+    ...ch,
+    urcall: nextUrcall,
+    rpt1Call: nextRpt1,
+    rpt2Call: nextRpt2,
+    dvSquelch: nextDvSquelch,
+    dvCode: nextDvCode,
+  };
 }
 
 /**
@@ -145,11 +292,15 @@ export function sanitizeChannelsForRadio(
     const modeUp = (ch.mode || "FM").toUpperCase();
     const isAnalog = modeUp === "FM" || modeUp === "NFM" || modeUp === "AM" || modeUp === "ANALOG";
     const isDigital = modeUp === "DMR" || modeUp === "DIGITAL";
+    const isDstar = modeUp === "DV" || modeUp === "D-STAR" || modeUp === "DSTAR";
     let modeAllowed = supportedModes.size === 0 || supportedModes.has(modeUp);
     if (!modeAllowed && isAnalog && (supportedModes.has("ANALOG") || supportedModes.has("FM"))) {
       modeAllowed = modeUp !== "AM" || supportedModes.has("AM");
     }
     if (!modeAllowed && isDigital && (supportedModes.has("DMR") || supportedModes.has("DIGITAL"))) {
+      modeAllowed = true;
+    }
+    if (!modeAllowed && isDstar && (supportedModes.has("DV") || supportedModes.has("D-STAR") || supportedModes.has("DSTAR"))) {
       modeAllowed = true;
     }
     if (!modeAllowed) {
@@ -175,4 +326,256 @@ export function sanitizeChannelsForRadio(
     droppedDetails,
     truncatedCount,
   };
+}
+
+const AMATEUR_BANDS_LOWER = new Set(["10m", "6m", "2m", "1.25m", "70cm", "23cm"]);
+const DSTAR_BANDS_LOWER = new Set(["2m", "70cm", "23cm"]);
+const DMR_BANDS_LOWER = new Set(["2m", "1.25m", "70cm", "23cm"]);
+const FM_BANDS_LOWER = new Set(["10m", "6m", "2m", "1.25m", "70cm", "23cm", "wx", "gmrs"]);
+const MODE_DISPLAY_ORDER = ["FM", "DV", "DMR", "AM", "SSB", "CW"];
+
+/**
+ * Normalizes a radio's supportedModes into clean, deduplicated mode tokens for UI & filtering.
+ * Collapses redundant "ANALOG" into "FM" when "FM" is present.
+ */
+export function normalizeSupportedModes(modes: string[] | undefined, isAviationMode = false): string[] {
+  const raw = [...(modes || []), ...(isAviationMode ? ["AM"] : [])]
+    .map((m) => String(m || "").trim().toUpperCase())
+    .filter(Boolean);
+  const mapped = new Set<string>();
+  for (const m of raw) {
+    if (m === "ANALOG") {
+      mapped.add("FM");
+    } else if (m === "D-STAR" || m === "DSTAR") {
+      mapped.add("DV");
+    } else {
+      mapped.add(m);
+    }
+  }
+  if (mapped.size === 0) mapped.add("FM");
+
+  const ordered: string[] = [];
+  for (const canonical of MODE_DISPLAY_ORDER) {
+    if (mapped.has(canonical)) {
+      ordered.push(canonical);
+      mapped.delete(canonical);
+    }
+  }
+  for (const extra of mapped) ordered.push(extra);
+  return ordered;
+}
+
+/**
+ * Computes sensible default active modes for a radio given its active bands and planner mode.
+ */
+export function defaultModesForRadio(
+  spec: TargetRadioSpec,
+  activeBands: string[],
+  planMode = "ROUTE_CORRIDOR",
+): string[] {
+  const isAviation = planMode.toUpperCase() === "AVIATION_PLANNER";
+  const supported = normalizeSupportedModes(spec.supportedModes, isAviation);
+  const activeBandsLow = new Set(activeBands.map((b) => b.toLowerCase()));
+  const specHasAirband = (spec.supportedBands || []).some((b) => b.toLowerCase() === "airband");
+  const isAllMode = supported.includes("SSB") || supported.includes("CW");
+
+  if (isAviation) {
+    const out = new Set<string>(["AM"]);
+    const hasNonAirband = Array.from(activeBandsLow).some((b) => b !== "airband");
+    if (hasNonAirband && supported.includes("FM")) out.add("FM");
+    return supported.filter((m) => out.has(m));
+  }
+
+  let out = [...supported];
+  // On FM/AM radios where Airband is the AM band, only enable AM when Airband is selected
+  if (specHasAirband && !isAllMode && !activeBandsLow.has("airband")) {
+    out = out.filter((m) => m !== "AM");
+  }
+  const hasAnyAmateur = Array.from(activeBandsLow).some((b) => AMATEUR_BANDS_LOWER.has(b));
+  if (!hasAnyAmateur) {
+    out = out.filter((m) => !["DMR", "DV", "SSB", "CW"].includes(m));
+  }
+  if (out.length === 0) {
+    out = activeBandsLow.has("airband") && supported.includes("AM") ? ["AM"] : [supported[0]];
+  }
+  return out;
+}
+
+export interface BandModeChangeHint {
+  kind: "band" | "mode";
+  value: string;
+  checked: boolean;
+}
+
+/**
+ * Reconciles active bands and modes bidirectionally so incompatible combinations are avoided:
+ * - Airband <-> AM (Airband requires AM; on FM+AM radios, Airband and AM toggle together)
+ * - WX / GMRS <-> FM (both are FM-only)
+ * - DMR / DV / SSB / CW <-> Amateur VHF/UHF/SHF bands
+ */
+export function reconcileBandsAndModes(opts: {
+  spec: TargetRadioSpec;
+  bands: string[];
+  modes: string[];
+  changed?: BandModeChangeHint | null;
+  isAviationMode?: boolean;
+}): { bands: string[]; modes: string[] } {
+  const isAviation = Boolean(opts.isAviationMode);
+  const supportedBands = Array.from(
+    new Set([...(opts.spec.supportedBands || []), ...(isAviation ? ["Airband"] : [])]),
+  );
+  const bandByLow = new Map<string, string>();
+  for (const b of supportedBands) {
+    const low = b.trim().toLowerCase();
+    if (low && !bandByLow.has(low)) bandByLow.set(low, b.trim());
+  }
+
+  const supportedModes = normalizeSupportedModes(opts.spec.supportedModes, isAviation);
+  const supportedModeSet = new Set(supportedModes);
+  const isAllMode = supportedModeSet.has("SSB") || supportedModeSet.has("CW");
+
+  const bandSet = new Set<string>();
+  for (const b of opts.bands || []) {
+    const canonical = bandByLow.get(String(b || "").trim().toLowerCase());
+    if (canonical) bandSet.add(canonical);
+  }
+
+  const modeSet = new Set<string>();
+  for (const m of normalizeSupportedModes(opts.modes || [], false)) {
+    if (supportedModeSet.has(m)) modeSet.add(m);
+  }
+
+  const addBand = (lowKey: string): void => {
+    const c = bandByLow.get(lowKey);
+    if (c) bandSet.add(c);
+  };
+  const removeBand = (lowKey: string): void => {
+    const c = bandByLow.get(lowKey);
+    if (c) bandSet.delete(c);
+  };
+  const hasBandLow = (lowKey: string): boolean => {
+    const c = bandByLow.get(lowKey);
+    return Boolean(c && bandSet.has(c));
+  };
+  const addMode = (m: string): void => {
+    if (supportedModeSet.has(m)) modeSet.add(m);
+  };
+  const removeMode = (m: string): void => {
+    modeSet.delete(m);
+  };
+
+  const hasAnyBandIn = (allowedLow: Set<string>): boolean =>
+    Array.from(bandSet).some((b) => allowedLow.has(b.toLowerCase()));
+  const addSupportedBandsIn = (allowedLow: Set<string>): void => {
+    for (const [low, canonical] of bandByLow.entries()) {
+      if (allowedLow.has(low)) bandSet.add(canonical);
+    }
+  };
+
+  const ch = opts.changed;
+  if (ch && ch.kind === "band") {
+    const bLow = String(ch.value || "").trim().toLowerCase();
+    if (ch.checked) {
+      addBand(bLow);
+      if (bLow === "airband") {
+        addMode("AM");
+      } else if (bLow === "wx" || bLow === "gmrs") {
+        addMode("FM");
+      } else if (AMATEUR_BANDS_LOWER.has(bLow)) {
+        const hasAmateurMode = Array.from(modeSet).some((m) => m !== "AM" || isAllMode);
+        if (!hasAmateurMode) {
+          addMode("FM");
+          if (modeSet.size === 0 && supportedModes.length > 0) addMode(supportedModes[0]);
+        }
+      }
+    } else {
+      removeBand(bLow);
+      if (bLow === "airband" && !isAllMode) {
+        removeMode("AM");
+      }
+      if (!hasAnyBandIn(AMATEUR_BANDS_LOWER)) {
+        removeMode("DMR");
+        removeMode("DV");
+        removeMode("SSB");
+        removeMode("CW");
+      }
+      if (!hasAnyBandIn(FM_BANDS_LOWER)) {
+        removeMode("FM");
+      }
+    }
+  } else if (ch && ch.kind === "mode") {
+    const mUp = String(ch.value || "").trim().toUpperCase();
+    if (ch.checked) {
+      addMode(mUp);
+      if (mUp === "AM") {
+        if (bandByLow.has("airband") && (!isAllMode || !hasAnyBandIn(AMATEUR_BANDS_LOWER))) {
+          addBand("airband");
+        } else if (!hasAnyBandIn(AMATEUR_BANDS_LOWER)) {
+          addSupportedBandsIn(AMATEUR_BANDS_LOWER);
+        }
+      } else if (mUp === "FM") {
+        if (!hasAnyBandIn(FM_BANDS_LOWER)) {
+          addSupportedBandsIn(AMATEUR_BANDS_LOWER);
+          if (!hasAnyBandIn(FM_BANDS_LOWER)) addSupportedBandsIn(FM_BANDS_LOWER);
+        }
+      } else if (mUp === "DMR") {
+        if (!hasAnyBandIn(DMR_BANDS_LOWER)) addSupportedBandsIn(DMR_BANDS_LOWER);
+      } else if (mUp === "DV") {
+        if (!hasAnyBandIn(DSTAR_BANDS_LOWER)) addSupportedBandsIn(DSTAR_BANDS_LOWER);
+      } else if (mUp === "SSB" || mUp === "CW") {
+        if (!hasAnyBandIn(AMATEUR_BANDS_LOWER)) addSupportedBandsIn(AMATEUR_BANDS_LOWER);
+      }
+    } else {
+      removeMode(mUp);
+      if (mUp === "AM") {
+        removeBand("airband");
+      } else if (mUp === "FM") {
+        removeBand("wx");
+        removeBand("gmrs");
+      }
+      // Drop any remaining bands that have no compatible active mode
+      if (!modeSet.has("FM") && !modeSet.has("DMR") && !modeSet.has("DV") && !modeSet.has("SSB") && !modeSet.has("CW") && !(modeSet.has("AM") && isAllMode)) {
+        for (const low of AMATEUR_BANDS_LOWER) removeBand(low);
+      }
+    }
+  } else {
+    // Consistency pass without a specific click hint
+    if (hasBandLow("airband")) addMode("AM");
+    if (!modeSet.has("AM")) removeBand("airband");
+    if (!modeSet.has("FM")) {
+      removeBand("wx");
+      removeBand("gmrs");
+    }
+    if (!hasAnyBandIn(AMATEUR_BANDS_LOWER)) {
+      removeMode("DMR");
+      removeMode("DV");
+      removeMode("SSB");
+      removeMode("CW");
+    }
+  }
+
+  // Ensure neither bands nor modes end up empty
+  if (bandSet.size === 0 && supportedBands.length > 0) {
+    if (modeSet.has("AM") && bandByLow.has("airband")) {
+      addBand("airband");
+    } else {
+      for (const b of supportedBands) {
+        if (b.toLowerCase() !== "airband") bandSet.add(b);
+      }
+      if (bandSet.size === 0) bandSet.add(supportedBands[0]);
+    }
+  }
+  if (modeSet.size === 0 && supportedModes.length > 0) {
+    if (hasBandLow("airband") && bandSet.size === 1 && supportedModeSet.has("AM")) {
+      addMode("AM");
+    } else if (supportedModeSet.has("FM")) {
+      addMode("FM");
+    } else {
+      addMode(supportedModes[0]);
+    }
+  }
+
+  const orderedBands = supportedBands.filter((b) => bandSet.has(b));
+  const orderedModes = supportedModes.filter((m) => modeSet.has(m));
+  return { bands: orderedBands, modes: orderedModes };
 }

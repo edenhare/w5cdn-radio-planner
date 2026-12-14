@@ -26,9 +26,18 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
+  BandModeChangeHint,
   channelBand,
   channelIsSimplex,
+  DEFAULT_DSTAR_PRESETS,
+  DstarDefaultsConfig,
   cleanSingleLine,
+  defaultModesForRadio,
+  dstarBandModule,
+  formatDstarCall8,
+  formatDstarUrcall,
+  parseDstarPresets,
+  reconcileBandsAndModes,
   safeChildPath,
   sanitizeFilename,
   sanitizeHttpUrl,
@@ -55,6 +64,7 @@ import {
 } from "../shared/types";
 import { YamlDiagnosticError, parseYamlText, validateTemplateFile } from "../shared/yamlDiagnostics";
 import { createConfigBackupZipBytes, restoreConfigBackupZipBytes } from "./backup";
+import { buildGitHubBugReport } from "./bugReport";
 import { NameCondenser } from "./condenser";
 import {
   SUITE_PREFERENCE_GROUPS,
@@ -69,12 +79,13 @@ import { AviationEngine } from "./engines/aviation";
 import { ProximityEngine } from "./engines/proximity";
 import { RouteCorridorEngine } from "./engines/routeCorridor";
 import { SequenceOrganizer } from "./engines/sequence";
-import { exportCodeplugCsv } from "./exporters";
+import { exportCodeplugCsv, exportCodeplugCsvByBand } from "./exporters";
 import { getExportsDir } from "./paths";
 import { CallsignLookupService } from "./providers/callsignLookup";
 import { haversineMiles } from "./providers/geocoding";
 import { RadioIdProvider } from "./providers/radioId";
 import {
+  DEFAULT_REPEATERBOOK_USER_AGENT,
   getOfflineWxStations,
   identifyStatesForProximity,
   identifyStatesForRoute,
@@ -200,8 +211,10 @@ function computeBandCountsAndMapChannels(
       wxChannelByFreq.set(ch.rxFreq.toFixed(3), ch);
     }
     if (ch.lat !== null && ch.lon !== null) {
-      const toneLbl =
-        ch.toneMode === "Tone" || ch.toneMode === "TSQL"
+      const isDv = String(ch.mode || "").toUpperCase() === "DV";
+      const toneLbl = isDv
+        ? ch.rpt1Call || ch.urcall || "DV"
+        : ch.toneMode === "Tone" || ch.toneMode === "TSQL"
           ? ch.ctcss
           : ch.toneMode === "DCS" || ch.toneMode === "DTCS"
             ? `D${ch.dcs}`
@@ -289,6 +302,10 @@ function buildNamingPreviews(spec: TargetRadioSpec, mode = "ROUTE_CORRIDOR"): Ar
       timeSlot: null,
       dmrId: null,
       contact: null,
+      urcall: null,
+      rpt1Call: null,
+      rpt2Call: null,
+      dvCode: null,
       comment: "",
     };
     return AVIATION_NAMING_FORMAT_OPTIONS.map(([code, label, desc]) => ({
@@ -325,6 +342,10 @@ function buildNamingPreviews(spec: TargetRadioSpec, mode = "ROUTE_CORRIDOR"): Ar
     timeSlot: null,
     dmrId: null,
     contact: null,
+    urcall: null,
+    rpt1Call: null,
+    rpt2Call: null,
+    dvCode: null,
     comment: "",
   };
   return NAMING_FORMAT_OPTIONS.map(([code, label, desc]) => ({
@@ -609,7 +630,9 @@ function buildChannelListingText(
   for (const ch of codeplug.channels) {
     const dup = channelIsSimplex(ch) ? "SIMPLEX" : `${ch.offsetDir}${ch.offset.toFixed(3)}`;
     let tone = "CSQ";
-    if ((ch.toneMode === "Tone" || ch.toneMode === "TSQL") && ch.ctcss !== "None") {
+    if (String(ch.mode || "").toUpperCase() === "DV") {
+      tone = ch.rpt1Call || ch.urcall || "D-STAR";
+    } else if ((ch.toneMode === "Tone" || ch.toneMode === "TSQL") && ch.ctcss !== "None") {
       tone = `${ch.toneMode.slice(0, 4)} ${ch.ctcss}`;
     } else if ((ch.toneMode === "DCS" || ch.toneMode === "DTCS") && ch.dcs !== "None") {
       tone = `DCS ${ch.dcs}`;
@@ -667,8 +690,10 @@ export class ApiRouter {
   constructor(workspace: WebWorkspace, appVersion = readAppVersion()) {
     this.workspace = workspace;
     this.appVersion = appVersion;
-    const projectRoot = path.resolve(__dirname, "..", "..", "..");
-    const sharedDir = path.resolve(workspace.baseDir, "..", "shared");
+    const distRoot = path.resolve(__dirname, "..", "..");
+    const srcRoot = path.resolve(__dirname, "..", "..", "..");
+    const projectRoot = fs.existsSync(path.join(distRoot, "package.json")) ? distRoot : srcRoot;
+    const sharedDir = path.dirname(workspace.prefsMgr.getSharedQrzConfigPath());
     this.suiteDiscoveryOpts = {
       currentAppId: "RadioPlanner",
       sharedDir,
@@ -707,7 +732,10 @@ export class ApiRouter {
    */
   private serializePreferences(): Record<string, unknown> {
     const prefs = this.workspace.prefsMgr.preferences;
-    const tokens = this.workspace.prefsMgr.tokens;
+    const tokens = this.workspace.prefsMgr.getEffectiveTokens();
+    const qrzConfigured = Boolean(tokens.qrzUsername && tokens.qrzPassword);
+    const rawQrzStatus = tokens.qrzStatus || "unverified";
+    const qrzStatus = rawQrzStatus === "verified" && !qrzConfigured ? "unverified" : rawQrzStatus;
     return {
       callsign: prefs.callsign,
       operatorName: prefs.operatorName,
@@ -724,9 +752,16 @@ export class ApiRouter {
       repeaterMaxAgeDays: prefs.repeaterMaxAgeDays,
       defaultCorridorWidthMiles: prefs.defaultCorridorWidthMiles || 25,
       defaultProximityRadiusMiles: prefs.defaultProximityRadiusMiles || 50,
+      lastProximityLocation: prefs.lastProximityLocation || "",
       defaultDmrTalkgroups:
         prefs.defaultDmrTalkgroups ||
         "Local 9=9:2,Parrot=9990:2,Statewide=3148:1,USA Nationwide=3100:1,TAC 310=310:1",
+      defaultDstarUrcall: prefs.defaultDstarUrcall || "CQCQCQ",
+      defaultDstarRpt2Mode: prefs.defaultDstarRpt2Mode || "GATEWAY",
+      defaultDstarDigitalSquelch: prefs.defaultDstarDigitalSquelch || "Off",
+      defaultDstarDvCode: prefs.defaultDstarDvCode ?? 0,
+      defaultDstarPresets: prefs.defaultDstarPresets || DEFAULT_DSTAR_PRESETS,
+      dstarPresets: parseDstarPresets(prefs.defaultDstarPresets),
       defaultExportsDir: prefs.defaultExportsDir || "",
       webPort: prefs.webPort,
       theme: resolveCockpitTheme(prefs.colorTheme),
@@ -736,10 +771,14 @@ export class ApiRouter {
       lcd_font_size: prefs.lcdFontSize,
       panel_layout: sanitizePanelLayout(prefs.panelLayout),
       repeaterBookApiKeySet: Boolean(tokens.repeaterBookApiKey),
+      repeaterBookUserAgent: tokens.repeaterBookUserAgent || "",
+      defaultRepeaterBookUserAgent: DEFAULT_REPEATERBOOK_USER_AGENT,
       radioIdUsername: tokens.radioIdUsername || "",
       radioIdApiKeySet: Boolean(tokens.radioIdApiKey),
       qrzUsername: tokens.qrzUsername || "",
-      qrzConfigured: Boolean(tokens.qrzUsername && tokens.qrzPassword),
+      qrzConfigured,
+      qrzStatus,
+      qrzVerified: Boolean(qrzConfigured && qrzStatus === "verified"),
       has_api_key: this.workspace.repeaterProvider.hasApiKey(),
       config_dir: this.workspace.baseDir,
       preference_groups: SUITE_PREFERENCE_GROUPS,
@@ -896,6 +935,23 @@ export class ApiRouter {
         return jsonResponse({ ok: true, shutdown_scheduled: false });
       }
 
+      if (method === "POST" && p === "/api/diagnostics/bug-report") {
+        const body = parseJsonBody(req.bodyText);
+        const title = cleanSingleLine(body.title ?? "", 160);
+        const errorMessage = String(body.error ?? "").slice(0, 2000);
+        const context = cleanSingleLine(body.context ?? "", 400);
+        return jsonResponse(
+          buildGitHubBugReport({
+            appName: "W5CDN RadioPlanner",
+            appVersion: this.appVersion,
+            title,
+            errorMessage,
+            context,
+            logDirs: [this.workspace.baseDir],
+          }),
+        );
+      }
+
       if (method === "GET" && p === "/api/suite/apps") {
         return jsonResponse(discoverInstalledSuiteApps(this.suiteDiscoveryOpts));
       }
@@ -986,8 +1042,31 @@ export class ApiRouter {
           const n = Number(body.defaultProximityRadiusMiles);
           if (Number.isFinite(n) && n >= 5 && n <= 300) nextPrefs.defaultProximityRadiusMiles = Math.round(n);
         }
+        if (body.lastProximityLocation !== undefined && body.lastProximityLocation !== null) {
+          nextPrefs.lastProximityLocation = cleanSingleLine(body.lastProximityLocation, 120);
+        }
         if (body.defaultDmrTalkgroups !== undefined && body.defaultDmrTalkgroups !== null) {
           nextPrefs.defaultDmrTalkgroups = cleanSingleLine(body.defaultDmrTalkgroups, 400);
+        }
+        if (body.defaultDstarUrcall !== undefined && body.defaultDstarUrcall !== null) {
+          const ur = formatDstarUrcall(String(body.defaultDstarUrcall));
+          nextPrefs.defaultDstarUrcall = ur || "CQCQCQ";
+        }
+        if (body.defaultDstarRpt2Mode !== undefined && body.defaultDstarRpt2Mode !== null) {
+          nextPrefs.defaultDstarRpt2Mode =
+            String(body.defaultDstarRpt2Mode).toUpperCase() === "LOCAL" ? "LOCAL" : "GATEWAY";
+        }
+        if (body.defaultDstarDigitalSquelch !== undefined && body.defaultDstarDigitalSquelch !== null) {
+          nextPrefs.defaultDstarDigitalSquelch =
+            String(body.defaultDstarDigitalSquelch).toLowerCase() === "code" ? "Code" : "Off";
+        }
+        if (body.defaultDstarDvCode !== undefined && body.defaultDstarDvCode !== null) {
+          const n = Number(body.defaultDstarDvCode);
+          if (Number.isFinite(n) && n >= 0 && n <= 99) nextPrefs.defaultDstarDvCode = Math.round(n);
+        }
+        if (body.defaultDstarPresets !== undefined && body.defaultDstarPresets !== null) {
+          const rawPresets = String(body.defaultDstarPresets).replace(/[\r\n]+/g, " ").slice(0, 600);
+          nextPrefs.defaultDstarPresets = rawPresets.trim() ? rawPresets : DEFAULT_DSTAR_PRESETS;
         }
         if (body.defaultExportsDir !== undefined && body.defaultExportsDir !== null) {
           nextPrefs.defaultExportsDir = cleanSingleLine(body.defaultExportsDir, 400);
@@ -1042,15 +1121,22 @@ export class ApiRouter {
 
         this.workspace.prefsMgr.savePreferences(nextPrefs);
 
-        const curTokens = this.workspace.prefsMgr.tokens;
+        const curTokens = this.workspace.prefsMgr.getEffectiveTokens();
         const nextTokens = { ...curTokens };
         let tokensChanged = false;
+        let qrzCredsChanged = false;
+        let qrzTouched = false;
 
         if (body.clearRepeaterBookApiKey === true) {
           nextTokens.repeaterBookApiKey = null;
           tokensChanged = true;
         } else if (typeof body.repeaterBookApiKey === "string" && body.repeaterBookApiKey.trim()) {
           nextTokens.repeaterBookApiKey = cleanSingleLine(body.repeaterBookApiKey, 256);
+          tokensChanged = true;
+        }
+
+        if (body.repeaterBookUserAgent !== undefined) {
+          nextTokens.repeaterBookUserAgent = cleanSingleLine(body.repeaterBookUserAgent, 256) || null;
           tokensChanged = true;
         }
 
@@ -1068,24 +1154,40 @@ export class ApiRouter {
         }
 
         if (body.qrzUsername !== undefined) {
-          nextTokens.qrzUsername = cleanSingleLine(body.qrzUsername, 120) || null;
+          const nextUser = cleanSingleLine(body.qrzUsername, 120) || null;
+          if (nextUser !== curTokens.qrzUsername) qrzCredsChanged = true;
+          nextTokens.qrzUsername = nextUser;
           tokensChanged = true;
+          qrzTouched = true;
         }
 
         if (body.clearQrzPassword === true) {
+          if (curTokens.qrzPassword) qrzCredsChanged = true;
           nextTokens.qrzPassword = null;
           tokensChanged = true;
+          qrzTouched = true;
         } else if (typeof body.qrzPassword === "string" && body.qrzPassword.trim()) {
           if (/[\x00\r\n]/.test(body.qrzPassword)) {
             throw new ApiError(400, "Password cannot contain newline or NUL characters.");
           }
-          nextTokens.qrzPassword = body.qrzPassword.trim().slice(0, 200);
+          const nextPass = body.qrzPassword.trim().slice(0, 200);
+          if (nextPass !== curTokens.qrzPassword) qrzCredsChanged = true;
+          nextTokens.qrzPassword = nextPass;
           tokensChanged = true;
+          qrzTouched = true;
+        }
+
+        if (qrzCredsChanged) {
+          nextTokens.qrzStatus = "unverified";
         }
 
         if (tokensChanged) {
-          this.workspace.prefsMgr.saveTokens(nextTokens);
+          const sharedQrzMissing = !fs.existsSync(this.workspace.prefsMgr.getSharedQrzConfigPath());
+          const shouldSyncQrz =
+            qrzCredsChanged || (qrzTouched && sharedQrzMissing && Boolean(nextTokens.qrzUsername || nextTokens.qrzPassword));
+          this.workspace.prefsMgr.saveTokens(nextTokens, { syncSharedQrz: shouldSyncQrz });
           this.workspace.repeaterProvider.apiKey = nextTokens.repeaterBookApiKey;
+          this.workspace.repeaterProvider.userAgent = nextTokens.repeaterBookUserAgent;
           this.workspace.repeaterProvider.lastStatus = nextTokens.repeaterBookApiKey ? "CONFIGURED" : "NO_KEY";
           this.workspace.lookupService = new CallsignLookupService(
             nextTokens.qrzUsername,
@@ -1107,6 +1209,12 @@ export class ApiRouter {
         const callsign = decodeURIComponent(p.slice("/api/lookup/".length));
         const cleaned = cleanSingleLine(callsign, 24).toUpperCase();
         const ttlDays = this.workspace.prefsMgr.preferences.lookupCacheTtlDays || 30;
+        const effTokens = this.workspace.prefsMgr.getEffectiveTokens();
+        this.workspace.lookupService = new CallsignLookupService(
+          effTokens.qrzUsername,
+          effTokens.qrzPassword,
+          path.dirname(this.workspace.prefsMgr.getSharedQrzConfigPath()),
+        );
         const res = await this.workspace.lookupService.lookup(cleaned, ttlDays);
         if (!res) {
           return jsonResponse({ found: false, callsign: cleaned, error: "Callsign not found or offline." });
@@ -1116,7 +1224,7 @@ export class ApiRouter {
 
       if (method === "POST" && p === "/api/preferences/test-qrz") {
         const body = parseJsonBody(req.bodyText);
-        const tokens = this.workspace.prefsMgr.tokens;
+        const tokens = this.workspace.prefsMgr.getEffectiveTokens();
         const user =
           typeof body.qrzUsername === "string" && body.qrzUsername.trim()
             ? cleanSingleLine(body.qrzUsername, 120)
@@ -1126,7 +1234,16 @@ export class ApiRouter {
             ? body.qrzPassword.trim()
             : tokens.qrzPassword || "";
         const tester = new CallsignLookupService(user, pwd);
-        return jsonResponse(await tester.testQrzLogin());
+        const result = await tester.testQrzLogin();
+        const usingEffective =
+          user === (tokens.qrzUsername || "") &&
+          pwd === (tokens.qrzPassword || "") &&
+          Boolean(tokens.qrzUsername && tokens.qrzPassword);
+        let qrzStatus = result.ok ? "verified" : "invalid";
+        if (usingEffective || (!body.qrzUsername && !body.qrzPassword)) {
+          qrzStatus = this.workspace.prefsMgr.recordQrzVerificationResult(Boolean(result.ok));
+        }
+        return jsonResponse({ ...result, qrzVerified: Boolean(result.ok), qrzStatus });
       }
 
       if (method === "POST" && p === "/api/preferences/test-repeaterbook") {
@@ -1136,7 +1253,11 @@ export class ApiRouter {
           typeof body.repeaterBookApiKey === "string" && body.repeaterBookApiKey.trim()
             ? cleanSingleLine(body.repeaterBookApiKey, 256)
             : tokens.repeaterBookApiKey || "";
-        return jsonResponse(await this.workspace.repeaterProvider.testApiKey(key));
+        const userAgent =
+          body.repeaterBookUserAgent !== undefined
+            ? cleanSingleLine(body.repeaterBookUserAgent, 256) || null
+            : tokens.repeaterBookUserAgent;
+        return jsonResponse(await this.workspace.repeaterProvider.testApiKey(key, userAgent));
       }
 
       // ─── NWS Alerts ───────────────────────────────────────────────────────
@@ -1205,12 +1326,20 @@ export class ApiRouter {
         return jsonResponse(this.handleExpandDmr());
       }
 
+      if (method === "POST" && p === "/api/codeplug/expand-dstar") {
+        return jsonResponse(this.handleExpandDstar());
+      }
+
       if (method === "GET" && p === "/api/codeplug/report") {
         return jsonResponse(this.handleCodeplugReport());
       }
 
       if (method === "POST" && p === "/api/codeplug/export") {
         return this.handleCodeplugExport(parseJsonBody(req.bodyText));
+      }
+
+      if (method === "POST" && p === "/api/codeplug/export-by-band") {
+        return jsonResponse(this.handleCodeplugExportByBand(parseJsonBody(req.bodyText)));
       }
 
       // ─── Recipes API (+ Export YAML) ──────────────────────────────────────
@@ -1330,9 +1459,6 @@ export class ApiRouter {
       const tplDeleteMatch = p.match(/^\/api\/templates\/([^/]+)$/);
       if (method === "DELETE" && tplDeleteMatch) {
         const tplId = cleanSingleLine(decodeURIComponent(tplDeleteMatch[1]), 64);
-        if (tplId === "calling_channels" || tplId === "noaa_wx_channels" || tplId === "gmrs_channels") {
-          throw new ApiError(400, "Built-in system templates cannot be deleted.");
-        }
         const deleted = this.workspace.templateMgr.deleteTemplate(tplId);
         if (!deleted) throw new ApiError(404, `Template '${tplId}' not found.`);
         return jsonResponse({ deleted: true, id: tplId, templates: this.serializeTemplates() });
@@ -1564,6 +1690,9 @@ export class ApiRouter {
         allowedUse: repeaterAccess,
         includeGmrs: true,
       });
+      for (const w of rbRes.warnings) {
+        notices.push({ level: "warning", message: w });
+      }
       const candidateChannels = includeSimplex
         ? rbRes.channels
         : rbRes.channels.filter((ch) => !channelIsSimplex(ch));
@@ -1606,7 +1735,7 @@ export class ApiRouter {
           programmer_format: radioSpec.programmerType,
           include_simplex: includeSimplex,
           bands,
-          modes: [...radioSpec.supportedModes],
+          modes: defaultModesForRadio(radioSpec, bands, "ROUTE_CORRIDOR"),
           repeater_access: repeaterAccess,
           naming_format: namingFormat,
         },
@@ -1642,16 +1771,34 @@ export class ApiRouter {
         throw new ApiError(400, `Could not geocode center location '${centerLoc}'.`);
       }
 
+      // Remember the user's chosen proximity center location for future sessions
+      if (centerLoc && this.workspace.prefsMgr.preferences.lastProximityLocation !== centerLoc) {
+        this.workspace.prefsMgr.savePreferences({
+          ...this.workspace.prefsMgr.preferences,
+          lastProximityLocation: centerLoc,
+        });
+      }
+
       const proxStates = identifyStatesForProximity(centerCoords[0], centerCoords[1], radiusMiles, centerLoc);
       const rbRes = await this.workspace.repeaterProvider.getRepeatersForStates(proxStates, {
         allowedUse: repeaterAccess,
         includeGmrs: true,
       });
+      for (const w of rbRes.warnings) {
+        notices.push({ level: "warning", message: w });
+      }
       const candidateChannels = includeSimplex
         ? rbRes.channels
         : rbRes.channels.filter((ch) => !channelIsSimplex(ch));
 
       const matches = ProximityEngine.filterAndOrder(candidateChannels, centerCoords[0], centerCoords[1], radiusMiles);
+      if (matches.length === 0) {
+        const srcLabel = rbRes.sources.length ? rbRes.sources.join(", ") : "none";
+        notices.push({
+          level: "warning",
+          message: `No repeaters found within ${Math.round(radiusMiles)} miles of '${centerLoc}' (${centerCoords[0].toFixed(3)}, ${centerCoords[1].toFixed(3)}; states: ${proxStates.join(", ") || "none"}; sources: ${srcLabel}). Try increasing the radius or verify your RepeaterBook API Key & User-Agent in Preferences.`,
+        });
+      }
       const wxMatches = ProximityEngine.filterAndOrder(
         getOfflineWxStations(),
         centerCoords[0],
@@ -1694,7 +1841,7 @@ export class ApiRouter {
           programmer_format: radioSpec.programmerType,
           include_simplex: includeSimplex,
           bands,
-          modes: [...radioSpec.supportedModes],
+          modes: defaultModesForRadio(radioSpec, bands, "PROXIMITY_SEARCH"),
           repeater_access: repeaterAccess,
           naming_format: namingFormat,
         },
@@ -1807,6 +1954,7 @@ export class ApiRouter {
       allowSpaces: true,
     };
 
+    const dstarDefaults = this.getDstarDefaults();
     const rawAssembled = SequenceOrganizer.assemble({
       codeplugName: recipe.name,
       sequenceKeys: recipe.sequence_order,
@@ -1816,6 +1964,7 @@ export class ApiRouter {
       allowedBands: bands,
       allowedModes: recipe.radio_target.modes,
       namingFormat: "STANDARD",
+      dstarDefaults,
     });
 
     const codeplug = SequenceOrganizer.assemble({
@@ -1827,6 +1976,7 @@ export class ApiRouter {
       allowedBands: bands,
       allowedModes: recipe.radio_target.modes,
       namingFormat,
+      dstarDefaults,
     });
 
     if (codeplug.channels.length > radioSpec.maxChannels) {
@@ -1873,9 +2023,17 @@ export class ApiRouter {
     const radioId = String(body.radio_id ?? "").trim();
     const spec = this.workspace.radioMgr.getRadio(radioId);
     const reqBands = Array.isArray(body.bands) ? body.bands.map((b) => String(b).trim()).filter(Boolean) : [];
+    const reqModes = Array.isArray(body.modes) ? body.modes.map((m) => String(m).trim().toUpperCase()).filter(Boolean) : [];
     const reqNaming = typeof body.naming_format === "string" ? body.naming_format.trim().toUpperCase() : "";
     const radioChanged = Boolean(body.radio_changed);
     const includeGmrsStd = Boolean(body.include_gmrs_std);
+    const rawChanged = body.changed && typeof body.changed === "object" ? (body.changed as Record<string, unknown>) : null;
+    const changeHint: BandModeChangeHint | null =
+      rawChanged &&
+      (rawChanged.kind === "band" || rawChanged.kind === "mode") &&
+      typeof rawChanged.value === "string"
+        ? { kind: rawChanged.kind, value: rawChanged.value, checked: Boolean(rawChanged.checked) }
+        : null;
 
     const isRadioSwitch =
       radioChanged || (sess.radio_spec !== null && sess.radio_spec.id !== spec.id && reqBands.length === 0);
@@ -1885,6 +2043,7 @@ export class ApiRouter {
 
     let activeNaming: string;
     let activeBands: string[];
+    let activeModes: string[];
     let seq = [...sess.recipe.sequence_order];
 
     if (!supportsGmrs) {
@@ -1897,22 +2056,39 @@ export class ApiRouter {
         seq = ["TEMPLATE:gmrs_channels", ...seq];
       }
       activeBands = defaultBandsForRadio(spec, sess.recipe.mode, seq);
+      activeModes = defaultModesForRadio(spec, activeBands, sess.recipe.mode);
     } else {
       activeNaming = reqNaming || sess.recipe.radio_target.naming_format || this.smartDefaultNaming(spec, sess.recipe.mode);
-      activeBands =
-        reqBands.length > 0
+      const baseBands =
+        reqBands.length > 0 || changeHint?.kind === "band"
           ? filterBandsForSpec(reqBands, spec, isAviationMode)
           : filterBandsForSpec(sess.recipe.radio_target.bands, spec, isAviationMode);
-      if (activeBands.length === 0) {
-        activeBands = defaultBandsForRadio(spec, sess.recipe.mode, seq);
-      }
+      const baseModes =
+        reqModes.length > 0 || changeHint?.kind === "mode"
+          ? reqModes
+          : sess.recipe.radio_target.modes && sess.recipe.radio_target.modes.length > 0
+            ? sess.recipe.radio_target.modes
+            : defaultModesForRadio(spec, baseBands, sess.recipe.mode);
+
+      const reconciled = reconcileBandsAndModes({
+        spec,
+        bands: baseBands,
+        modes: baseModes,
+        changed: changeHint,
+        isAviationMode,
+      });
+      activeBands = reconciled.bands;
+      activeModes = reconciled.modes;
+
       if (supportsGmrs) {
-        if (includeGmrsStd) {
+        if (includeGmrsStd && hasBand(activeBands, "GMRS")) {
           if (!seq.includes("TEMPLATE:gmrs_channels")) seq = ["TEMPLATE:gmrs_channels", ...seq];
-          if (!hasBand(activeBands, "GMRS")) {
-            const gmrsCanonical = spec.supportedBands.find((b) => b.toLowerCase() === "gmrs") || "GMRS";
-            activeBands.push(gmrsCanonical);
-          }
+          if (!activeModes.includes("FM")) activeModes = ["FM", ...activeModes];
+        } else if (includeGmrsStd && changeHint?.kind === "band" && changeHint.value.toLowerCase() === "gmrs" && changeHint.checked) {
+          if (!seq.includes("TEMPLATE:gmrs_channels")) seq = ["TEMPLATE:gmrs_channels", ...seq];
+          const gmrsCanonical = spec.supportedBands.find((b) => b.toLowerCase() === "gmrs") || "GMRS";
+          if (!hasBand(activeBands, "GMRS")) activeBands.push(gmrsCanonical);
+          if (!activeModes.includes("FM")) activeModes = ["FM", ...activeModes];
         } else {
           seq = seq.filter((k) => k !== "TEMPLATE:gmrs_channels");
         }
@@ -1928,9 +2104,7 @@ export class ApiRouter {
         programmer_format: spec.programmerType,
         naming_format: activeNaming,
         bands: activeBands,
-        modes: Array.from(
-          new Set([...spec.supportedModes, ...(sess.recipe.mode === "AVIATION_PLANNER" ? ["AM"] : [])]),
-        ),
+        modes: activeModes,
       },
     };
 
@@ -1943,6 +2117,7 @@ export class ApiRouter {
           }
         : spec;
 
+    const dstarDefaults = this.getDstarDefaults();
     let assembled = SequenceOrganizer.assemble({
       codeplugName: updatedRecipe.name,
       sequenceKeys: updatedRecipe.sequence_order,
@@ -1952,6 +2127,7 @@ export class ApiRouter {
       allowedBands: activeBands,
       allowedModes: updatedRecipe.radio_target.modes,
       namingFormat: activeNaming,
+      dstarDefaults,
     });
 
     if (sess.deleted_keys.size > 0) {
@@ -1968,6 +2144,7 @@ export class ApiRouter {
       allowedBands: activeBands,
       allowedModes: updatedRecipe.radio_target.modes,
       namingFormat: "STANDARD",
+      dstarDefaults,
     });
 
     const notices: Array<{ level: string; message: string }> = [];
@@ -2189,22 +2366,75 @@ export class ApiRouter {
       if (pCap === "High" || pCap === "Mid" || pCap === "Low") powerVal = pCap;
     }
 
+    const nextCallsign =
+      body.callsign !== undefined ? cleanSingleLine(body.callsign, 16).toUpperCase() || null : cur.callsign;
+    const isDvMode = modeVal === "DV" || modeVal === "D-STAR" || modeVal === "DSTAR";
+    const normalizedMode = isDvMode ? "DV" : modeVal;
+
+    const dstarDefaults = this.getDstarDefaults();
+    let urcall =
+      body.urcall !== undefined
+        ? formatDstarUrcall(String(body.urcall ?? "")) || null
+        : cur.urcall;
+    let rpt1Call =
+      body.rpt1Call !== undefined
+        ? formatDstarCall8(String(body.rpt1Call ?? ""))
+        : cur.rpt1Call;
+    let rpt2Call =
+      body.rpt2Call !== undefined
+        ? formatDstarCall8(String(body.rpt2Call ?? ""))
+        : cur.rpt2Call;
+    let dvSquelch: string | null = cur.dvSquelch ?? null;
+    if (body.dvSquelch !== undefined) {
+      const sqRaw = String(body.dvSquelch ?? "").trim().toLowerCase();
+      dvSquelch = sqRaw === "code" ? "Code" : sqRaw === "off" ? "Off" : null;
+    }
+    let dvCode = cur.dvCode;
+    if (body.dvCode !== undefined) {
+      if (body.dvCode === null || body.dvCode === "") {
+        dvCode = null;
+      } else {
+        const n = Number(body.dvCode);
+        if (Number.isFinite(n)) dvCode = Math.max(0, Math.min(99, Math.round(n)));
+      }
+    }
+    if (isDvMode) {
+      if (!urcall) urcall = dstarDefaults.urcall || "CQCQCQ";
+      if (!rpt1Call && nextCallsign) rpt1Call = formatDstarCall8(nextCallsign, dstarBandModule(rx));
+      if (body.rpt2Call === undefined && !rpt2Call && nextCallsign && dstarDefaults.rpt2Mode !== "LOCAL") {
+        rpt2Call = formatDstarCall8(nextCallsign, "G");
+      }
+      if (!dvSquelch) dvSquelch = dstarDefaults.digitalSquelch || "Off";
+      if (dvCode === null) dvCode = dstarDefaults.dvCode ?? 0;
+    } else if (body.mode !== undefined && cur.mode === "DV") {
+      // Clear D-STAR routing if switching off DV mode unless explicitly provided
+      if (body.urcall === undefined) urcall = null;
+      if (body.rpt1Call === undefined) rpt1Call = null;
+      if (body.rpt2Call === undefined) rpt2Call = null;
+      if (body.dvSquelch === undefined) dvSquelch = null;
+      if (body.dvCode === undefined) dvCode = null;
+    }
+
     const edited: RadioChannel = {
       ...cur,
       name: newName,
-      callsign:
-        body.callsign !== undefined ? cleanSingleLine(body.callsign, 16).toUpperCase() || null : cur.callsign,
+      callsign: nextCallsign,
       rxFreq: rx,
       txFreq: tx,
       offset: offVal,
       offsetDir: offDir,
-      mode: modeVal,
+      mode: normalizedMode,
       power: powerVal,
       toneMode,
       ctcss,
       rxCtcss,
       dcs,
       rxDcs,
+      urcall,
+      rpt1Call,
+      rpt2Call,
+      dvSquelch,
+      dvCode,
       city: body.city !== undefined ? cleanSingleLine(body.city, 64) || null : cur.city,
       state: body.state !== undefined ? cleanSingleLine(body.state, 8).toUpperCase() || null : cur.state,
       comment: body.comment !== undefined ? cleanSingleLine(body.comment, 240) : cur.comment,
@@ -2304,6 +2534,67 @@ export class ApiRouter {
   }
 
   /**
+   * Returns normalized D-STAR / DV defaults from UserPreferences.
+   */
+  private getDstarDefaults(): DstarDefaultsConfig {
+    const prefs = this.workspace.prefsMgr.preferences;
+    return {
+      urcall: prefs.defaultDstarUrcall || "CQCQCQ",
+      rpt2Mode: prefs.defaultDstarRpt2Mode || "GATEWAY",
+      digitalSquelch: prefs.defaultDstarDigitalSquelch || "Off",
+      dvCode: prefs.defaultDstarDvCode ?? 0,
+    };
+  }
+
+  /**
+   * Expands each D-STAR (DV) channel across the operator's configured D-STAR reflector/command presets.
+   */
+  private handleExpandDstar(): Record<string, unknown> {
+    const sess = this.workspace.session;
+    if (!sess.codeplug || !sess.recipe || !sess.radio_spec) {
+      throw new ApiError(400, "No active codeplug session.");
+    }
+    const presets = parseDstarPresets(this.workspace.prefsMgr.preferences.defaultDstarPresets);
+    const expanded: RadioChannel[] = [];
+    let dvCount = 0;
+
+    for (const ch of sess.codeplug.channels) {
+      if (ch.mode.toUpperCase() === "DV") {
+        dvCount++;
+        const baseName = ch.name || ch.callsign || "DSTAR";
+        for (const preset of presets) {
+          const isPrimaryCq = preset.urcall === "CQCQCQ" && presets[0] === preset;
+          const rawName = isPrimaryCq ? baseName : `${baseName} ${preset.label}`;
+          const condensedName = NameCondenser.condense(rawName, sess.radio_spec, false);
+          const tag = `[D-STAR: ${preset.label}]`;
+          const comment = ch.comment && !ch.comment.includes(tag) ? `${ch.comment} ${tag}` : ch.comment || tag;
+          expanded.push({
+            ...ch,
+            name: condensedName,
+            urcall: preset.urcall,
+            comment,
+          });
+        }
+      } else {
+        expanded.push(ch);
+      }
+    }
+
+    let msg = "No D-STAR (DV) channels present in current codeplug.";
+    if (dvCount > 0) {
+      sess.pushUndo(`Expand ${dvCount} D-STAR channel(s)`);
+      const renumbered = renumberChannels(expanded, sess.radio_spec.startChannel);
+      sess.codeplug = { name: sess.codeplug.name, channels: renumbered };
+      const { bandCounts, mapChannels } = computeBandCountsAndMapChannels(renumbered, sess.recipe.radio_target.bands);
+      sess.summary_data.band_counts = bandCounts;
+      sess.map_data.channels = mapChannels;
+      this.workspace.saveSession();
+      msg = `Expanded ${dvCount} D-STAR channel(s) across ${presets.length} presets (${renumbered.length} total).`;
+    }
+    return this.serializeActivePlan(msg);
+  }
+
+  /**
    * Handles codeplug report.
    */
   private handleCodeplugReport(): Record<string, unknown> {
@@ -2388,6 +2679,48 @@ export class ApiRouter {
     }
 
     return textDownloadResponse(csvContent, "text/csv; charset=utf-8", safeName);
+  }
+
+  /**
+   * Exports one consecutively numbered CSV per RF band for multi-band-bank radios.
+   * @param body — body input parameter.
+   */
+  private handleCodeplugExportByBand(body: Record<string, unknown>): Record<string, unknown> {
+    const sess = this.workspace.session;
+    if (!sess.codeplug || !sess.radio_spec) {
+      throw new ApiError(400, "No active codeplug to export.");
+    }
+    let rawName = cleanSingleLine(body.filename ?? "codeplug.csv", 140) || "codeplug.csv";
+    if (!rawName.toLowerCase().endsWith(".csv")) rawName += ".csv";
+    const safeName = sanitizeFilename(rawName, "codeplug.csv");
+
+    const programmer = cleanSingleLine(body.programmer_type ?? "RT_SYSTEMS", 32).toUpperCase() || "RT_SYSTEMS";
+    const files = exportCodeplugCsvByBand(sess.codeplug.channels, sess.radio_spec, programmer, safeName);
+    if (files.length === 0) {
+      throw new ApiError(400, "Active codeplug has no channels to export.");
+    }
+
+    let savedDir = "";
+    try {
+      const configuredOut = (this.workspace.prefsMgr.preferences.defaultExportsDir || "").trim();
+      const outDir = configuredOut ? path.resolve(configuredOut) : getExportsDir();
+      fs.mkdirSync(outDir, { recursive: true });
+      for (const file of files) {
+        const dest = safeChildPath(outDir, file.filename);
+        fs.writeFileSync(dest, file.csvContent, "utf-8");
+      }
+      savedDir = outDir;
+    } catch {
+      // Best-effort archive only
+    }
+
+    const summary = files.map((f) => `${f.band}: ${f.channelCount} ch`).join(", ");
+    return {
+      files,
+      saved_dir: savedDir,
+      programmer_type: programmer,
+      message: `Exported ${files.length} band CSV${files.length === 1 ? "" : "s"} (${summary})`,
+    };
   }
 
   /**
@@ -2612,6 +2945,9 @@ export class ApiRouter {
       supportedModes: modes.length > 0 ? modes : ["FM"],
       columns: columnMappings && columnMappings.length > 0 ? columnMappings.map((m) => m.header) : existingCols,
       ...(columnMappings && columnMappings.length > 0 ? { columnMappings } : {}),
+      ...(existingRadio?.bandMemoryBanks && body.bandMemoryBanks === undefined
+        ? { bandMemoryBanks: existingRadio.bandMemoryBanks }
+        : {}),
     };
 
     this.workspace.radioMgr.saveUserRadio(spec);

@@ -1,0 +1,48 @@
+id: "icom_ic9700"
+brand: "Icom"
+model: "IC-9700 (RT Systems)"
+description: "Icom IC-9700 2m/70cm/23cm All-Mode Base Transceiver (RT Systems WCS-9700)"
+programmerType: "RT_SYSTEMS"
+startChannel: 1
+maxChannels: 297
+maxNameLength: 16
+allowDots: true
+allowSpaces: true
+allowedSpecialChars: " -_./+#*():"
+supportedBands:
+  - "2m"
+  - "70cm"
+  - "23cm"
+bandMemoryBanks:
+  "2m": 99
+  "70cm": 99
+  "23cm": 99
+supportedModes:
+  - "FM"
+  - "AM"
+  - "SSB"
+  - "CW"
+  - "DV"
+  - "ANALOG"
+columns:
+  - "Channel Number"
+  - "Receive Frequency"
+  - "Transmit Frequency"
+  - "Offset Frequency"
+  - "Offset Direction"
+  - "Operating Mode"
+  - "Data Mode"
+  - "Filter"
+  - "Name"
+  - "Tone Mode"
+  - "CTCSS"
+  - "Rx CTCSS"
+  - "DCS"
+  - "DCS Polarity"
+  - "Scan Select"
+  - "Digital Squelch"
+  - "Digital Code"
+  - "Your Callsign"
+  - "Rpt-1 CallSign"
+  - "Rpt-2 CallSign"
+  - "Comment"

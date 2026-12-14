@@ -26,10 +26,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { writeSharedSuitePreferences } from "w5cdn-suite-core";
-import { safeChildPath, sanitizeFilename, sanitizeSlug } from "../shared/sanitize";
+import { cleanSingleLine, safeChildPath, sanitizeFilename, sanitizeSlug } from "../shared/sanitize";
 import {
   ApiTokens,
   PresetTemplateFile,
+  QrzVerificationStatus,
   RadioChannel,
   RadioPlannerRecipe,
   TargetRadioSpec,
@@ -265,13 +266,39 @@ export class RadioManager {
 export class TemplateManager {
   readonly appDir: string;
   readonly userDir: string;
+  readonly deletedRegistryFile: string;
   private templates = new Map<string, PresetTemplateFile>();
   private userIds = new Set<string>();
+  private deletedIds = new Set<string>();
 
   constructor(baseDir = getConfigDir()) {
     this.appDir = path.join(resolveResourcesDir(), "templates");
     this.userDir = getUserTemplatesDir(baseDir);
+    this.deletedRegistryFile = path.join(this.userDir, "deleted_templates.json");
     this.reload();
+  }
+
+  private loadDeletedIds(): void {
+    this.deletedIds.clear();
+    if (!fs.existsSync(this.deletedRegistryFile)) return;
+    try {
+      const raw = JSON.parse(fs.readFileSync(this.deletedRegistryFile, "utf-8"));
+      if (Array.isArray(raw)) {
+        for (const item of raw) {
+          if (typeof item === "string" && item.trim()) {
+            this.deletedIds.add(item.trim());
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed deleted registry
+    }
+  }
+
+  private saveDeletedIds(): void {
+    fs.mkdirSync(this.userDir, { recursive: true });
+    const sorted = Array.from(this.deletedIds).sort();
+    fs.writeFileSync(this.deletedRegistryFile, `${JSON.stringify(sorted, null, 2)}\n`, "utf-8");
   }
 
   /**
@@ -280,6 +307,7 @@ export class TemplateManager {
   reload(): void {
     this.templates.clear();
     this.userIds.clear();
+    this.loadDeletedIds();
     this.loadDirectory(this.appDir, false);
     this.loadDirectory(this.userDir, true);
   }
@@ -300,6 +328,9 @@ export class TemplateManager {
       try {
         const raw = loadYamlFile(fullPath);
         const tpl = validateTemplateFile({ ...raw, fileName: file }, fullPath);
+        if (!isUser && this.deletedIds.has(tpl.id)) {
+          continue;
+        }
         this.templates.set(tpl.id, tpl);
         if (isUser) this.userIds.add(tpl.id);
       } catch {
@@ -394,22 +425,28 @@ export class TemplateManager {
       dumpYamlText(cleanPayload, `W5CDN RadioPlanner — Channel Template (${tpl.name})`),
       "utf-8",
     );
+    if (this.deletedIds.has(tpl.id)) {
+      this.deletedIds.delete(tpl.id);
+      this.saveDeletedIds();
+    }
     this.templates.set(tpl.id, { ...tpl, fileName: filename });
     this.userIds.add(tpl.id);
     return dest;
   }
 
   /**
-   * Deletes template.
+   * Deletes template (both user-created and built-in templates).
    * @param id — ID input parameter.
    */
   deleteTemplate(id: string): boolean {
-    if (!this.userIds.has(id)) return false;
+    if (!this.templates.has(id)) return false;
     const filename = `${sanitizeSlug(id, "custom_template")}.yaml`;
     const target = safeChildPath(this.userDir, filename);
     if (fs.existsSync(target)) {
       fs.unlinkSync(target);
     }
+    this.deletedIds.add(id);
+    this.saveDeletedIds();
     this.reload();
     return true;
   }
@@ -508,6 +545,111 @@ export class PreferencesManager {
     }
   }
 
+  private isSharedSuiteLinked(): boolean {
+    if (process.env.W5CDN_SUITE_DIR?.trim()) return true;
+    const parent = path.dirname(path.resolve(this.baseDir));
+    const parentName = path.basename(parent).toLowerCase();
+    const grandParentName = path.basename(path.dirname(parent)).toLowerCase();
+    if (parentName === "w5cdn" || (parentName === "data" && grandParentName === "w5cdn")) return true;
+    return !process.env.RADIOPLANNER_HOME && path.resolve(this.baseDir) === path.resolve(getConfigDir());
+  }
+
+  /**
+   * Resolves the shared W5CDN QRZ credentials file path, keeping isolated test baseDirs sandboxed.
+   */
+  getSharedQrzConfigPath(): string {
+    if (process.env.W5CDN_SUITE_DIR?.trim()) {
+      return path.join(path.resolve(process.env.W5CDN_SUITE_DIR.trim()), "data", "shared", "qrz-credentials.json");
+    }
+    const parent = path.dirname(path.resolve(this.baseDir));
+    const parentName = path.basename(parent).toLowerCase();
+    const grandParentName = path.basename(path.dirname(parent)).toLowerCase();
+    if (parentName === "data" && grandParentName === "w5cdn") {
+      return path.join(parent, "shared", "qrz-credentials.json");
+    }
+    if (parentName === "w5cdn") {
+      return path.resolve(this.baseDir, "..", "data", "shared", "qrz-credentials.json");
+    }
+    if (this.isSharedSuiteLinked()) {
+      return path.join(path.dirname(getSharedConfigFile()), "qrz-credentials.json");
+    }
+    return path.join(path.resolve(this.baseDir), "shared", "qrz-credentials.json");
+  }
+
+  private readSharedQrzCredentials(): {
+    qrz_user: string;
+    qrz_pass: string;
+    qrz_status: QrzVerificationStatus;
+    updated_at: string;
+  } | null {
+    const filePath = this.getSharedQrzConfigPath();
+    if (!filePath || !fs.existsSync(filePath)) return null;
+    try {
+      const raw = JSON.parse(fs.readFileSync(filePath, "utf-8")) as Record<string, unknown>;
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+      const rawStatus = String(raw.qrz_status || "").trim().toLowerCase();
+      const qrz_status: QrzVerificationStatus =
+        rawStatus === "verified" ? "verified" : rawStatus === "invalid" || rawStatus === "failed" ? "invalid" : "unverified";
+      return {
+        qrz_user: cleanSingleLine(String(raw.qrz_user ?? ""), 120),
+        qrz_pass: typeof raw.qrz_pass === "string" ? raw.qrz_pass.replace(/[\x00\r\n]/g, "").slice(0, 200) : "",
+        qrz_status,
+        updated_at: String(raw.updated_at ?? "").trim(),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private writeSharedQrzCredentials(payload: {
+    qrz_user: string;
+    qrz_pass: string;
+    qrz_status: QrzVerificationStatus;
+    updated_at: string;
+  }): void {
+    const filePath = this.getSharedQrzConfigPath();
+    if (!filePath) return;
+    try {
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(payload, null, 2) + "\n", "utf-8");
+      if (process.platform !== "win32") {
+        try {
+          fs.chmodSync(tmp, 0o600);
+        } catch {
+          // Best effort
+        }
+      }
+      fs.renameSync(tmp, filePath);
+    } catch {
+      // Non-fatal if shared dir is read-only
+    }
+  }
+
+  private mergeSharedQrzIntoTokens(tokens: ApiTokens): ApiTokens {
+    const shared = this.readSharedQrzCredentials();
+    const localUpdatedAt = tokens.qrzUpdatedAt || "";
+    if (shared && shared.updated_at && (!localUpdatedAt || shared.updated_at > localUpdatedAt)) {
+      return {
+        ...tokens,
+        qrzUsername: shared.qrz_user || null,
+        qrzPassword: shared.qrz_pass || null,
+        qrzStatus: shared.qrz_status,
+        qrzUpdatedAt: shared.updated_at,
+      };
+    }
+    return tokens;
+  }
+
+  /**
+   * Returns effective tokens merged with any newer shared W5CDN QRZ credentials/status.
+   */
+  getEffectiveTokens(): ApiTokens {
+    const merged = this.mergeSharedQrzIntoTokens(this.tokens);
+    this.tokens = merged;
+    return merged;
+  }
+
   /**
    * Loads tokens.
    */
@@ -521,8 +663,9 @@ export class PreferencesManager {
         tokens = defaultApiTokens();
       }
     }
-    // Shared W5CDN suite QRZ fallback if not set in local tokens
-    if (!tokens.qrzUsername || !tokens.qrzPassword) {
+    tokens = this.mergeSharedQrzIntoTokens(tokens);
+    // Shared W5CDN suite config.txt QRZ fallback if still unset (only when linked to suite root)
+    if (this.isSharedSuiteLinked() && (!tokens.qrzUsername || !tokens.qrzPassword)) {
       const shared = readSharedSuiteConfig();
       tokens = {
         ...tokens,
@@ -538,9 +681,24 @@ export class PreferencesManager {
    * Saves tokens.
    * @param next — next input parameter.
    */
-  saveTokens(next: ApiTokens): void {
+  saveTokens(next: ApiTokens, opts?: { syncSharedQrz?: boolean }): void {
     fs.mkdirSync(path.dirname(this.tokensFile), { recursive: true });
     const normalized = normalizeApiTokens(next as unknown as Record<string, unknown>);
+    if (opts?.syncSharedQrz) {
+      const now = new Date().toISOString();
+      normalized.qrzUpdatedAt = now;
+      this.writeSharedQrzCredentials({
+        qrz_user: normalized.qrzUsername || "",
+        qrz_pass: normalized.qrzPassword || "",
+        qrz_status: normalized.qrzStatus || "unverified",
+        updated_at: now,
+      });
+      if (this.isSharedSuiteLinked()) {
+        writeSharedSuitePreferences(getSharedConfigFile(), {
+          qrz_user: normalized.qrzUsername || "",
+        });
+      }
+    }
     const content = dumpYamlText(normalized, "W5CDN RadioPlanner — API Credentials (local only, never share)");
     fs.writeFileSync(this.tokensFile, content, "utf-8");
     if (process.platform !== "win32") {
@@ -551,6 +709,22 @@ export class PreferencesManager {
       }
     }
     this.tokens = normalized;
+  }
+
+  /**
+   * Records QRZ verification outcome locally and in W5CDN/shared/qrz-credentials.json.
+   */
+  recordQrzVerificationResult(ok: boolean): QrzVerificationStatus {
+    const cur = this.getEffectiveTokens();
+    const nextStatus: QrzVerificationStatus = ok ? "verified" : "invalid";
+    this.saveTokens(
+      {
+        ...cur,
+        qrzStatus: nextStatus,
+      },
+      { syncSharedQrz: true },
+    );
+    return nextStatus;
   }
 }
 

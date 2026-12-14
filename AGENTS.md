@@ -5,7 +5,8 @@
 - Never commit directly to `main`.
 - For every change, create a temporary topic branch from `main` (e.g., `fix/<slug>`, `feat/<slug>`, `docs/<slug>`).
 - Use [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`, `security:`) so Husky `commit-msg` hooks and changelog generation succeed.
-- Push the temporary branch to `origin` and open a Pull Request targeting `main` following `.github/PULL_REQUEST_TEMPLATE.md`.
+- Use the **GitHub CLI (`gh`)** for all GitHub operations (creating, updating, labeling, checking, and merging PRs and releases).
+- Push the temporary branch to `origin` and open a Pull Request targeting `main` via `gh pr create` with a detailed Markdown PR summary following `.github/PULL_REQUEST_TEMPLATE.md`.
 - Wait for all required CI checks (`Required PR Merge Gate`, `CodeQL`, and `Contributor License Agreement Check`) to pass before merging.
 - After merging the PR into `main`, delete the temporary branch (remotely and locally) and fast-forward local `main`.
 

@@ -14,7 +14,7 @@ See also: [**System Architecture & Editable draw.io Diagram (`docs/ARCHITECTURE.
 - **Repeater Preset Interop with [W5CDN Net Logger](https://github.com/edenhare/w5cdn-net-logger)**: Click **Net Logger** on any repeater channel row in **RadioPlanner** to copy a Net Logger repeater preset JSON (`frequency`, `band`, `mode`, `tone_offset`); or open **Templates → Import** in **RadioPlanner** to import a Net Logger `net_type_defaults` JSON into a reusable channel template.
 - **4-Group Shared Preferences (`W5CDN/shared/config.txt`)**: Preferences in **RadioPlanner** are organized into **Group 1 (`ALL 3 APPS`)** (Amateur Callsign, Operator Name, Default QTH, Home Grid, Home County/State, Lookup Cache TTL, QRZ Username) and **Group 2 (`RadioPlanner Only`)** (Default Corridor Width, Proximity Radius, Default DMR Talkgroups, CSV Export Folder), synchronizing atomically with `W5CDN/shared/config.txt`.
 - **Shared Offline Callsign Cache (`W5CDN/shared/operators-cache.json`)**: Callsigns looked up in **RadioPlanner**, **Net Logger**, or **[W5CDN NTS Traffic Manager](https://github.com/edenhare/w5cdn-nts-traffic)** are cached in `W5CDN/shared/operators-cache.json` for immediate offline lookup across all three apps.
-- **Smart Suite App Switcher (`#suiteAppSwitcher`)**: Click **`Net Logger ↗`** or **`NTS Traffic ↗`** in the top bar to launch or focus installed sibling apps.
+- **Left-Rail Tool Launcher (`#suiteAppSwitcher`)**: Click **`Logger`** or **`NTS`** in the left rail (just above Help/Prefs) to launch or focus installed sibling apps.
 
 ---
 

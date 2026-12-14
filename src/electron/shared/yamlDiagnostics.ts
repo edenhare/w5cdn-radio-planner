@@ -24,6 +24,7 @@
 
 import fs from "node:fs";
 import YAML from "yaml";
+import { DEFAULT_DSTAR_PRESETS, formatDstarUrcall } from "./sanitize";
 import {
   ApiTokens,
   CIR_EXPORT_FIELDS,
@@ -383,6 +384,27 @@ export function validateRadioSpec(raw: Record<string, unknown>, sourceLabel?: st
     }
   }
 
+  let bandMemoryBanks: Record<string, number> | undefined;
+  if (raw.bandMemoryBanks !== undefined && raw.bandMemoryBanks !== null) {
+    if (typeof raw.bandMemoryBanks !== "object" || Array.isArray(raw.bandMemoryBanks)) {
+      issues.push("Field 'bandMemoryBanks' must be a mapping of band names to integer slot limits (e.g. { 2m: 99, 70cm: 99 }).");
+    } else {
+      const parsedBanks: Record<string, number> = {};
+      for (const [bKey, bVal] of Object.entries(raw.bandMemoryBanks as Record<string, unknown>)) {
+        const cleanBand = asString(bKey);
+        const limit = asNumber(bVal);
+        if (!cleanBand || limit === null || !Number.isInteger(limit) || limit < 1 || limit > 100000) {
+          issues.push(`bandMemoryBanks['${bKey}'] must be an integer between 1 and 100000.`);
+        } else {
+          parsedBanks[cleanBand] = limit;
+        }
+      }
+      if (Object.keys(parsedBanks).length > 0) {
+        bandMemoryBanks = parsedBanks;
+      }
+    }
+  }
+
   if (issues.length > 0) {
     throw new YamlDiagnosticError({
       message: "Radio profile YAML failed schema validation.",
@@ -410,6 +432,9 @@ export function validateRadioSpec(raw: Record<string, unknown>, sourceLabel?: st
   };
   if (columnMappings && columnMappings.length > 0) {
     validated.columnMappings = columnMappings;
+  }
+  if (bandMemoryBanks && Object.keys(bandMemoryBanks).length > 0) {
+    validated.bandMemoryBanks = bandMemoryBanks;
   }
   return validated;
 }
@@ -518,6 +543,10 @@ export function validateTemplateFile(raw: Record<string, unknown>, sourceLabel?:
         dcsPolarity: asString(ch.dcsPolarity || "NN") || "NN",
         bandwidth: asString(ch.bandwidth || "25KHz") || "25KHz",
         specialType: ch.specialType ? asString(ch.specialType) : null,
+        urcall: ch.urcall !== undefined && ch.urcall !== null && String(ch.urcall).trim() ? String(ch.urcall).trim().toUpperCase().slice(0, 8) : null,
+        rpt1Call: ch.rpt1Call !== undefined && ch.rpt1Call !== null && String(ch.rpt1Call).trim() ? String(ch.rpt1Call).toUpperCase().slice(0, 8) : null,
+        rpt2Call: ch.rpt2Call !== undefined && ch.rpt2Call !== null && String(ch.rpt2Call).trim() ? String(ch.rpt2Call).toUpperCase().slice(0, 8) : null,
+        dvCode: asNumber(ch.dvCode),
         comment: asString(ch.comment),
       });
     });
@@ -693,7 +722,13 @@ export function defaultUserPreferences(): UserPreferences {
     repeaterMaxAgeDays: 30,
     defaultCorridorWidthMiles: 25,
     defaultProximityRadiusMiles: 50,
+    lastProximityLocation: "",
     defaultDmrTalkgroups: "Local 9=9:2,Parrot=9990:2,Statewide=3148:1,USA Nationwide=3100:1,TAC 310=310:1",
+    defaultDstarUrcall: "CQCQCQ",
+    defaultDstarRpt2Mode: "GATEWAY",
+    defaultDstarDigitalSquelch: "Off",
+    defaultDstarDvCode: 0,
+    defaultDstarPresets: DEFAULT_DSTAR_PRESETS,
     defaultExportsDir: "",
     webPort: 8000,
   };
@@ -811,9 +846,22 @@ export function normalizeUserPreferences(raw: Record<string, unknown>): UserPref
 
   const proxNum = asNumber(raw.defaultProximityRadiusMiles);
   const defaultProximityRadiusMiles = proxNum !== null && proxNum >= 5 && proxNum <= 300 ? Math.round(proxNum) : 50;
+  const lastProximityLocation = asString(raw.lastProximityLocation ?? base.lastProximityLocation);
 
   const defaultDmrTalkgroups =
     asString(raw.defaultDmrTalkgroups ?? base.defaultDmrTalkgroups) || base.defaultDmrTalkgroups!;
+  const defaultDstarUrcall =
+    formatDstarUrcall(raw.defaultDstarUrcall !== undefined ? String(raw.defaultDstarUrcall ?? "") : base.defaultDstarUrcall) ||
+    "CQCQCQ";
+  const rpt2Raw = asString(raw.defaultDstarRpt2Mode ?? base.defaultDstarRpt2Mode).toUpperCase();
+  const defaultDstarRpt2Mode: "GATEWAY" | "LOCAL" = rpt2Raw === "LOCAL" ? "LOCAL" : "GATEWAY";
+  const sqRaw = asString(raw.defaultDstarDigitalSquelch ?? base.defaultDstarDigitalSquelch).toLowerCase();
+  const defaultDstarDigitalSquelch: "Off" | "Code" = sqRaw === "code" ? "Code" : "Off";
+  const dvCodeNum = asNumber(raw.defaultDstarDvCode);
+  const defaultDstarDvCode =
+    dvCodeNum !== null && dvCodeNum >= 0 && dvCodeNum <= 99 ? Math.round(dvCodeNum) : 0;
+  const rawPresetsStr = typeof raw.defaultDstarPresets === "string" ? raw.defaultDstarPresets.replace(/[\r\n]+/g, " ") : "";
+  const defaultDstarPresets = rawPresetsStr.trim() ? rawPresetsStr : base.defaultDstarPresets!;
   const defaultExportsDir = asString(raw.defaultExportsDir ?? "");
 
   const operatorQth = asString(raw.operatorQth ?? base.operatorQth);
@@ -849,7 +897,13 @@ export function normalizeUserPreferences(raw: Record<string, unknown>): UserPref
     repeaterMaxAgeDays,
     defaultCorridorWidthMiles,
     defaultProximityRadiusMiles,
+    lastProximityLocation,
     defaultDmrTalkgroups,
+    defaultDstarUrcall,
+    defaultDstarRpt2Mode,
+    defaultDstarDigitalSquelch,
+    defaultDstarDvCode,
+    defaultDstarPresets,
     defaultExportsDir,
     webPort,
   };
@@ -861,10 +915,13 @@ export function normalizeUserPreferences(raw: Record<string, unknown>): UserPref
 export function defaultApiTokens(): ApiTokens {
   return {
     repeaterBookApiKey: null,
+    repeaterBookUserAgent: null,
     radioIdUsername: null,
     radioIdApiKey: null,
     qrzUsername: null,
     qrzPassword: null,
+    qrzStatus: "unverified",
+    qrzUpdatedAt: null,
   };
 }
 
@@ -877,11 +934,17 @@ export function normalizeApiTokens(raw: Record<string, unknown>): ApiTokens {
     const s = asString(v);
     return s ? s : null;
   };
+  const rawStatus = String(raw.qrzStatus || "").trim().toLowerCase();
+  const qrzStatus =
+    rawStatus === "verified" ? "verified" : rawStatus === "invalid" || rawStatus === "failed" ? "invalid" : "unverified";
   return {
     repeaterBookApiKey: norm(raw.repeaterBookApiKey),
+    repeaterBookUserAgent: norm(raw.repeaterBookUserAgent),
     radioIdUsername: norm(raw.radioIdUsername),
     radioIdApiKey: norm(raw.radioIdApiKey),
     qrzUsername: norm(raw.qrzUsername),
     qrzPassword: norm(raw.qrzPassword),
+    qrzStatus,
+    qrzUpdatedAt: norm(raw.qrzUpdatedAt),
   };
 }

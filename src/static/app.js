@@ -38,7 +38,6 @@
     builder: { visible: true, position: "left" },
     map: { visible: true, position: "right" },
     summary: { visible: true, position: "right" },
-    vfo: { visible: true },
     footer: { visible: true },
   };
 
@@ -47,21 +46,18 @@
       builder: { visible: true, position: "left" },
       map: { visible: true, position: "right" },
       summary: { visible: true, position: "right" },
-      vfo: { visible: true },
       footer: { visible: true },
     },
     mapFocus: {
       builder: { visible: false, position: "left" },
       map: { visible: true, position: "top" },
       summary: { visible: true, position: "right" },
-      vfo: { visible: true },
       footer: { visible: true },
     },
     codeplug: {
       builder: { visible: false, position: "left" },
       map: { visible: false, position: "right" },
       summary: { visible: false, position: "right" },
-      vfo: { visible: true },
       footer: { visible: true },
     },
   };
@@ -94,6 +90,7 @@
     "2m": "#10b981",
     "1.25m": "#14b8a6",
     "70cm": "#a855f7",
+    "23cm": "#06b6d4",
     GMRS: "#eab308",
     Airband: "#6366f1",
     WX: "#38bdf8",
@@ -191,10 +188,14 @@
       lcd_font_size: 15,
       panel_layout: sanitizePanelLayout(DEFAULT_PANEL_LAYOUT),
       repeaterBookApiKeySet: false,
+      repeaterBookUserAgent: "",
+      defaultRepeaterBookUserAgent: "W5CDN-RadioPlanner/0.6.0 (Amateur Radio Codeplug Studio)",
       radioIdUsername: "",
       radioIdApiKeySet: false,
       qrzUsername: "",
       qrzConfigured: false,
+      qrzStatus: "unverified",
+      qrzVerified: false,
       has_api_key: false,
     },
     appVersion: "0.2.0",
@@ -230,6 +231,7 @@
     draggedEl: null,
     editingTemplateId: null,
     editingRadioId: null,
+    lastExportSplitRadioId: null,
   };
 
   // -------------------------------------------------------------------------
@@ -270,12 +272,59 @@
       .replace(/'/g, "&#39;");
   }
 
+  let lastErrorDialogState = { title: "Error", message: "", context: "" };
+
   /**
-   * Handles toast.
+   * Shows a persistent error dialog requiring user acknowledgement, with Copy and GitHub Bug Report actions.
+   */
+  function showErrorDialog(title, message, context = "") {
+    const cleanMsg = String(message ?? "An unexpected error occurred.").trim();
+    lastErrorDialogState = {
+      title: String(title || "Error"),
+      message: cleanMsg,
+      context: String(context || ""),
+    };
+    if ($("errorAlertTitle")) $("errorAlertTitle").textContent = lastErrorDialogState.title;
+    if ($("errorAlertMessage")) $("errorAlertMessage").textContent = cleanMsg;
+    if ($("btnErrorCopy")) $("btnErrorCopy").textContent = "Copy Error";
+    $("errorAlertBackdrop")?.classList.remove("hidden");
+    $("btnErrorDismiss")?.focus();
+  }
+
+  function dismissErrorDialog() {
+    $("errorAlertBackdrop")?.classList.add("hidden");
+  }
+
+  async function openGitHubBugReport(opts = {}) {
+    try {
+      const res = await api("/api/diagnostics/bug-report", {
+        method: "POST",
+        body: JSON.stringify({
+          title: opts.title || "",
+          error: opts.error || "",
+          context: opts.context || "",
+        }),
+      });
+      if (res?.url && /^https?:\/\/\S+$/i.test(res.url)) {
+        window.open(res.url, "_blank", "noopener,noreferrer");
+        return res;
+      }
+    } catch {
+      window.open("https://github.com/edenhare/w5cdn-radio-planner/issues/new", "_blank", "noopener,noreferrer");
+    }
+    return null;
+  }
+
+  /**
+   * Handles toast. Errors open the persistent error acknowledgement dialog instead of auto-dismissing.
    * @param message — message input parameter.
    * @param type — type input parameter.
    */
   function toast(message, type = "info") {
+    if (type === "error") {
+      showErrorDialog("Error", message);
+      return;
+    }
     const stack = $("toastStack");
     if (!stack) return;
     const el = document.createElement("div");
@@ -386,16 +435,14 @@
       if (clean[key]) btn.classList.toggle("active", clean[key].position === pos);
     });
 
-    $("btnToggleBuilder")?.classList.toggle("active", Boolean(clean.builder.visible));
-    $("btnToggleMap")?.classList.toggle("active", Boolean(clean.map.visible));
-    $("btnToggleSummary")?.classList.toggle("active", Boolean(clean.summary.visible));
+    $("btnToggleBuilder")?.classList.remove("active");
+    $("btnToggleMap")?.classList.remove("active");
+    $("btnToggleSummary")?.classList.remove("active");
+    $("btnToggleBuilder")?.setAttribute("aria-pressed", String(Boolean(clean.builder.visible)));
+    $("btnToggleMap")?.setAttribute("aria-pressed", String(Boolean(clean.map.visible)));
+    $("btnToggleSummary")?.setAttribute("aria-pressed", String(Boolean(clean.summary.visible)));
 
     $("shortcutFooter")?.classList.toggle("hidden", !clean.footer.visible);
-    const vfoEl = $("vfoCluster");
-    if (vfoEl) {
-      const showVfo = Boolean(clean.vfo.visible) && Boolean(state.activePlan && state.activePlan.active);
-      vfoEl.classList.toggle("hidden", !showVfo);
-    }
 
     syncPanelsModalControls(clean);
     if (clean.map.visible) invalidateMapSoon();
@@ -513,25 +560,63 @@
       // ignore storage errors
     }
 
-    $("operatorCallBadge").textContent = `OP: ${state.prefs.callsign || "N0CALL"}`;
-    if (!state.loadedRecipeFile && !state.activePlan?.active) {
-      if ($("inCorridorWidth") && state.prefs.defaultCorridorWidthMiles) {
-        $("inCorridorWidth").value = String(state.prefs.defaultCorridorWidthMiles);
+    let storedProxLoc = "";
+    try {
+      storedProxLoc = (localStorage.getItem("rp_last_proximity_location") || "").trim();
+    } catch {
+      // ignore storage errors
+    }
+    const preferredProxLoc = (state.prefs.lastProximityLocation || "").trim() || storedProxLoc || (state.prefs.operatorQth || "").trim() || "Dallas, TX";
+    if (!state.loadedRecipeFile) {
+      if ($("inCenterLocation") && (!$("inCenterLocation").value.trim() || $("inCenterLocation").value.trim() === "Dallas, TX")) {
+        $("inCenterLocation").value = preferredProxLoc;
       }
-      if ($("inRadiusMiles") && state.prefs.defaultProximityRadiusMiles) {
-        $("inRadiusMiles").value = String(state.prefs.defaultProximityRadiusMiles);
-      }
-      if ($("inCenterLocation") && !$("inCenterLocation").value.trim() && state.prefs.operatorQth) {
-        $("inCenterLocation").value = state.prefs.operatorQth;
+      if (!state.activePlan?.active) {
+        if ($("inCorridorWidth") && state.prefs.defaultCorridorWidthMiles) {
+          $("inCorridorWidth").value = String(state.prefs.defaultCorridorWidthMiles);
+        }
+        if ($("inRadiusMiles") && state.prefs.defaultProximityRadiusMiles) {
+          $("inRadiusMiles").value = String(state.prefs.defaultProximityRadiusMiles);
+        }
       }
     }
-    const apiPill = $("apiStatusPill");
-    if (state.prefs.has_api_key) {
-      apiPill.textContent = "REPEATERBOOK API";
-      apiPill.classList.add("live");
+    updateLookupSourcePill();
+  }
+
+  /**
+   * Shows the red Configuration Required topbar pill whenever QRZ is unconfigured or invalid.
+   */
+  function updateLookupSourcePill() {
+    const pill = $("lookupSourcePill");
+    if (!pill) return;
+    const needsConfig = !state.prefs.qrzConfigured || state.prefs.qrzStatus === "invalid";
+    if (needsConfig) {
+      pill.textContent = "Configuration Required";
+      pill.classList.add("config-required");
+      pill.classList.remove("hidden");
     } else {
-      apiPill.textContent = "REPEATERBOOK LIMITED";
-      apiPill.classList.remove("live");
+      pill.classList.add("hidden");
+      pill.classList.remove("config-required");
+    }
+  }
+
+  /**
+   * Renders the QRZ verification status pill next to Test QRZ Login.
+   * @param status — "verified", "unverified", or "invalid".
+   */
+  function renderQrzStatusPill(status) {
+    const pill = $("qrzStatusPill");
+    if (!pill) return;
+    pill.classList.remove("verified", "unverified", "failed");
+    if (status === "verified") {
+      pill.textContent = "Verified";
+      pill.classList.add("verified");
+    } else if (status === "invalid" || status === "failed") {
+      pill.textContent = "Invalid";
+      pill.classList.add("failed");
+    } else {
+      pill.textContent = "Unverified";
+      pill.classList.add("unverified");
     }
   }
 
@@ -718,6 +803,11 @@
         const res = await api(url);
         if (res && res.ok && res.location) {
           $("inCenterLocation").value = res.location;
+          try {
+            localStorage.setItem("rp_last_proximity_location", res.location);
+          } catch {
+            // ignore
+          }
           toast(`Detected location: ${res.location}`, "success");
           return true;
         }
@@ -760,9 +850,7 @@
     syncWaypointsFromDom();
     syncSequenceFromDom();
     const btn = $("btnAssemblePlan");
-    const topBtn = $("btnTopAssemble");
-    btn.disabled = true;
-    topBtn.disabled = true;
+    if (btn) btn.disabled = true;
 
     const accessOpts = Array.from(document.querySelectorAll("[data-access-opt]:checked")).map(
       (el) => el.dataset.accessOpt
@@ -788,6 +876,14 @@
         method: "POST",
         body: JSON.stringify(payload),
       });
+      if (state.builderMode === "PROXIMITY_SEARCH" && payload.center_location) {
+        state.prefs.lastProximityLocation = payload.center_location;
+        try {
+          localStorage.setItem("rp_last_proximity_location", payload.center_location);
+        } catch {
+          // ignore
+        }
+      }
       state.checkedSlots.clear();
       state.selectedSlot = null;
       state.channelFilter = "ALL";
@@ -797,8 +893,7 @@
     } catch (err) {
       toast(`Plan assembly failed: ${err.message}`, "error");
     } finally {
-      btn.disabled = false;
-      topBtn.disabled = false;
+      if (btn) btn.disabled = false;
     }
   }
 
@@ -811,9 +906,6 @@
 
     $("emptyWorkspace").classList.toggle("hidden", hasPlan);
     $("activePlanWorkspace").classList.toggle("hidden", !hasPlan);
-
-    const showVfo = Boolean(state.prefs.panel_layout?.vfo?.visible) && hasPlan;
-    $("vfoCluster").classList.toggle("hidden", !showVfo);
 
     if (!hasPlan) {
       $("footerStatus").textContent = "RadioPlanner Cockpit • Ready";
@@ -828,23 +920,27 @@
 
     const { recipe, codeplug, radio_spec: spec, summary, notices, map_data: mapData } = state.activePlan;
 
-    // Topbar VFO Readout
-    $("vfoRadio").textContent = `${spec.brand} ${spec.model}`;
-    $("vfoSlots").textContent = `${codeplug.total_channels} / ${spec.maxChannels} CH`;
-    $("vfoLcd").textContent = `${spec.maxNameLength}c LCD`;
-    $("vfoFormat").textContent = recipe.radio_target.programmer_format || spec.programmerType;
-    const overLimit = codeplug.total_channels > spec.maxChannels;
-    const beacon = $("vfoBeacon");
-    beacon.textContent = overLimit ? "⚠ OVERFLOW" : "● FITS MEMORY";
-    beacon.classList.toggle("warn", overLimit);
-
     // Header
     $("planTitle").textContent = codeplug.name;
     $("planModePill").textContent = recipe.mode;
+    const expandDstarBtn = $("btnPlanExpandDstar");
+    if (expandDstarBtn) {
+      const supportsDv =
+        (spec.supportedModes || []).some((m) => String(m).toUpperCase() === "DV") ||
+        (codeplug.channels || []).some((c) => String(c.mode || "").toUpperCase() === "DV");
+      expandDstarBtn.classList.toggle("hidden", !supportsDv);
+    }
 
     // Export controls
     $("exportProgrammerSelect").value = recipe.radio_target.programmer_format || spec.programmerType || "CHIRP";
     $("exportFilenameInput").value = state.activePlan.default_export_filename || "codeplug.csv";
+    const hasBandBanks = Boolean(spec.bandMemoryBanks && Object.keys(spec.bandMemoryBanks).length > 0);
+    if (state.lastExportSplitRadioId !== spec.id) {
+      state.lastExportSplitRadioId = spec.id;
+      const splitChk = $("chkExportSplitByBand");
+      if (splitChk) splitChk.checked = hasBandBanks;
+    }
+    syncExportSplitByBandUi();
 
     // Notices
     const noticesWrap = $("planNoticesWrap");
@@ -921,6 +1017,56 @@
         </label>`;
     }
     $("targetBandsRow").innerHTML = bandsHtml;
+
+    // Mode Checkboxes directly beneath Bands (coupled with compatible bands)
+    const modesRowEl = $("targetModesRow");
+    if (modesRowEl) {
+      const modeOrder = ["FM", "DV", "DMR", "AM", "SSB", "CW"];
+      const modeLabels = { DV: "DV (D-STAR)" };
+      const rawModes = [
+        ...(latestRadioSpec?.supportedModes || spec.supportedModes || []),
+        ...(recipe.mode === "AVIATION_PLANNER" ? ["AM"] : []),
+      ];
+      const normSet = new Set();
+      for (const rm of rawModes) {
+        const up = String(rm || "").trim().toUpperCase();
+        if (!up) continue;
+        if (up === "ANALOG") normSet.add("FM");
+        else if (up === "D-STAR" || up === "DSTAR") normSet.add("DV");
+        else normSet.add(up);
+      }
+      if (normSet.size === 0) normSet.add("FM");
+      const effectiveSupportedModes = [];
+      for (const m of modeOrder) {
+        if (normSet.has(m)) {
+          effectiveSupportedModes.push(m);
+          normSet.delete(m);
+        }
+      }
+      for (const extra of normSet) effectiveSupportedModes.push(extra);
+
+      const activeModesUpper = new Set(
+        (recipe.radio_target.modes || []).map((m) => {
+          const up = String(m || "").trim().toUpperCase();
+          if (up === "ANALOG") return "FM";
+          if (up === "D-STAR" || up === "DSTAR") return "DV";
+          return up;
+        })
+      );
+      let modesHtml = `<span class="section-label">Modes:</span>`;
+      modesHtml += effectiveSupportedModes
+        .map((m) => {
+          const checked = activeModesUpper.has(m);
+          const lbl = modeLabels[m] || m;
+          return `
+          <label class="band-chip-label ${checked ? "active" : ""}">
+            <input type="checkbox" data-target-mode="${escHtml(m)}" ${checked ? "checked" : ""} />
+            <span>${escHtml(lbl)}</span>
+          </label>`;
+        })
+        .join("");
+      modesRowEl.innerHTML = modesHtml;
+    }
 
     // Undo button state
     const canUndo = Boolean(state.activePlan.can_undo);
@@ -1029,6 +1175,7 @@
     const tagsPresent = new Set();
     let hasSimplex = false;
     let hasDmr = false;
+    let hasDstar = false;
     const modesPresent = new Set();
 
     for (const ch of channels) {
@@ -1037,6 +1184,7 @@
       const m = String(ch.mode || "FM").toUpperCase();
       modesPresent.add(m);
       if (m === "DMR") hasDmr = true;
+      if (m === "DV" || m === "D-STAR" || m === "DSTAR") hasDstar = true;
     }
 
     const filterDefs = [{ key: "ALL", label: "All", show: true }];
@@ -1054,6 +1202,9 @@
     }
     if (hasDmr || state.channelFilter === "DMR") {
       filterDefs.push({ key: "DMR", label: "DMR", show: true });
+    }
+    if (hasDstar || state.channelFilter === "DSTAR") {
+      filterDefs.push({ key: "DSTAR", label: "D-STAR", show: true });
     }
 
     if (!filterDefs.some((d) => d.key === state.channelFilter)) {
@@ -1082,8 +1233,9 @@
       if (state.channelFilter === "AIR" && typeTag !== "AIR") return false;
       if (state.channelFilter === "SIMPLEX" && !ch.is_simplex) return false;
       if (state.channelFilter === "DMR" && String(ch.mode || "").toUpperCase() !== "DMR") return false;
+      if (state.channelFilter === "DSTAR" && !["DV", "D-STAR", "DSTAR"].includes(String(ch.mode || "").toUpperCase())) return false;
       if (q) {
-        const hay = `${ch.number} ${ch.name} ${ch.callsign || ""} ${ch.rxFreq} ${ch.city || ""} ${ch.state || ""} ${ch.comment || ""} ${ch.band} ${typeTag} ${ch.mode}`.toLowerCase();
+        const hay = `${ch.number} ${ch.name} ${ch.callsign || ""} ${ch.rxFreq} ${ch.city || ""} ${ch.state || ""} ${ch.urcall || ""} ${ch.rpt1Call || ""} ${ch.rpt2Call || ""} ${ch.comment || ""} ${ch.band} ${typeTag} ${ch.mode}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -1100,11 +1252,41 @@
   }
 
   /**
+   * Updates the memory channel usage pill in Band Telemetry & Channel Filters.
+   * Turns amber at >= 80% capacity and red at >= 95% capacity.
+   * @param visibleCount — currently displayed (filtered) channel count.
+   */
+  function updateMemoryChannelPill(visibleCount) {
+    const pill = $("memoryChannelPill");
+    if (!pill || !state.activePlan) return;
+    const spec = state.activePlan.radio_spec || {};
+    const maxCh = Math.max(1, Number(spec.maxChannels) || 999);
+    const totalCh = (state.activePlan.codeplug?.channels || []).length;
+    const pct = (visibleCount / maxCh) * 100;
+    const pctRounded = Math.round(pct);
+
+    pill.classList.remove("pill-emerald", "pill-amber", "pill-rose");
+    if (pct >= 95) {
+      pill.classList.add("pill-rose");
+    } else if (pct >= 80) {
+      pill.classList.add("pill-amber");
+    } else {
+      pill.classList.add("pill-emerald");
+    }
+
+    const prefix = visibleCount > maxCh ? "⚠ MEM " : "MEM ";
+    pill.textContent = `${prefix}${visibleCount} / ${maxCh} (${pctRounded}%)`;
+    const filterNote = visibleCount !== totalCh ? ` (${totalCh} assembled before filters)` : "";
+    pill.title = `${spec.brand || ""} ${spec.model || ""} memory usage: ${visibleCount} of ${maxCh} slots (${pct.toFixed(1)}%)${filterNote}. Amber at 80%, red at 95%.`;
+  }
+
+  /**
    * Renders channels table.
    */
   function renderChannelsTable() {
     const tbody = $("channelsTbody");
     const rows = getFilteredChannels();
+    updateMemoryChannelPill(rows.length);
 
     document.querySelectorAll("[data-ch-filter]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.chFilter === state.channelFilter);
@@ -1134,7 +1316,9 @@
 
         const dupText = ch.is_simplex ? "Simplex" : `${ch.offsetDir} ${Number(ch.offset).toFixed(3)}`;
         let toneText = "-";
-        if (["Tone", "TSQL"].includes(ch.toneMode) && ch.ctcss && ch.ctcss !== "None") {
+        if (String(ch.mode || "").toUpperCase() === "DV") {
+          toneText = ch.rpt1Call || ch.urcall || "D-STAR";
+        } else if (["Tone", "TSQL"].includes(ch.toneMode) && ch.ctcss && ch.ctcss !== "None") {
           toneText = `${ch.toneMode} ${ch.ctcss}`;
         } else if (["DCS", "DTCS"].includes(ch.toneMode) && ch.dcs && ch.dcs !== "None") {
           toneText = `DCS ${ch.dcs}`;
@@ -1176,15 +1360,31 @@
   }
 
   /**
+   * Updates the selected row highlight in-place without rebuilding tbody DOM,
+   * preserving native double-click targeting on rows.
+   */
+  function syncSelectedChannelRow() {
+    const tbody = $("channelsTbody");
+    if (!tbody) return;
+    const selected = state.selectedSlot;
+    tbody.querySelectorAll("tr[data-slot]").forEach((row) => {
+      row.classList.toggle("selected", selected !== null && Number(row.dataset.slot) === selected);
+    });
+  }
+
+  /**
    * Updates codeplug target asynchronously.
    * @param radioChanged — radio changed input parameter.
    */
-  async function updateCodeplugTarget(radioChanged = false) {
+  async function updateCodeplugTarget(radioChanged = false, changed = null) {
     if (!state.activePlan) return;
     const radioId = $("targetRadioSelect").value;
     const namingFormat = $("targetNamingSelect").value;
     const bands = Array.from(document.querySelectorAll("[data-target-band]:checked")).map(
       (el) => el.dataset.targetBand
+    );
+    const modes = Array.from(document.querySelectorAll("[data-target-mode]:checked")).map(
+      (el) => el.dataset.targetMode
     );
     const gmrsChk = $("chkTargetGmrsStd");
     const includeGmrsStd = gmrsChk ? gmrsChk.checked : false;
@@ -1196,6 +1396,8 @@
           radio_id: radioId,
           naming_format: namingFormat,
           bands,
+          modes,
+          changed,
           include_gmrs_std: includeGmrsStd,
           radio_changed: radioChanged,
         }),
@@ -1258,13 +1460,86 @@
   }
 
   /**
-   * Exports active CSV asynchronously.
+   * Expands D-STAR (DV) channels across the operator's configured reflector/command presets.
+   */
+  async function expandDstarPresets() {
+    if (!state.activePlan) return;
+    try {
+      const updated = await api("/api/codeplug/expand-dstar", { method: "POST" });
+      renderActivePlan(updated);
+      toast(updated.message || "D-STAR presets expanded", "success");
+    } catch (err) {
+      toast(`D-STAR expansion failed: ${err.message}`, "error");
+    }
+  }
+
+  /**
+   * Syncs Export button label/tooltip with the Split by Band toggle.
+   */
+  function syncExportSplitByBandUi() {
+    const splitChk = $("chkExportSplitByBand");
+    const btn = $("btnPlanExportCsv");
+    if (!btn) return;
+    const isSplit = Boolean(splitChk && splitChk.checked);
+    btn.textContent = isSplit ? "⬇ Export Band CSVs" : "⬇ Export CSV";
+    btn.title = isSplit
+      ? "Download separate 1..N CSV files per RF band (for radios with per-band memory tabs) & save to ./exports/"
+      : "Download CSV & save to ./exports/";
+  }
+
+  /**
+   * Exports active CSV (or one consecutively numbered CSV per band when Split by Band is checked).
    */
   async function exportActiveCsv() {
     if (!state.activePlan) return;
     const programmer = $("exportProgrammerSelect").value;
     const filename = $("exportFilenameInput").value.trim() || "codeplug.csv";
+    const splitByBand = Boolean($("chkExportSplitByBand")?.checked);
+
     try {
+      if (splitByBand) {
+        const res = await api("/api/codeplug/export-by-band", {
+          method: "POST",
+          body: JSON.stringify({ programmer_type: programmer, filename }),
+        });
+        const files = Array.isArray(res.files) ? res.files : [];
+        if (!files.length) throw new Error("No band CSV files were generated.");
+
+        const truncatedNotes = files
+          .filter((f) => Number(f.truncatedCount || 0) > 0)
+          .map((f) => `${f.band} (+${f.truncatedCount} over ${f.maxChannels}-ch bank)`);
+
+        if (window.desktopApi && typeof window.desktopApi.saveTextFilesToFolder === "function") {
+          const saveRes = await window.desktopApi.saveTextFilesToFolder(
+            files.map((f) => ({ filename: f.filename, content: f.csvContent })),
+            res.saved_dir || undefined
+          );
+          if (saveRes && saveRes.saved) {
+            toast(`${res.message} → ${saveRes.dir}`, "success");
+          } else if (saveRes && saveRes.cancelled) {
+            toast(
+              res.saved_dir
+                ? `Folder save cancelled (archive copies saved to ${res.saved_dir})`
+                : "Band CSV export cancelled",
+              "info"
+            );
+          } else {
+            throw new Error(saveRes?.error || "Failed to write band CSV files");
+          }
+        } else {
+          for (let i = 0; i < files.length; i += 1) {
+            const f = files[i];
+            if (i > 0) await new Promise((resolve) => setTimeout(resolve, 150));
+            await downloadTextFile(f.filename, f.csvContent, "text/csv;charset=utf-8");
+          }
+          toast(`${res.message} & saved to ./exports/`, "success");
+        }
+        if (truncatedNotes.length) {
+          toast(`Per-band bank cap reached: ${truncatedNotes.join(", ")}`, "warning");
+        }
+        return;
+      }
+
       const resp = await fetch("/api/codeplug/export", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1276,8 +1551,10 @@
       }
       const csvText = await resp.text();
       const outName = filename.toLowerCase().endsWith(".csv") ? filename : `${filename}.csv`;
-      downloadTextFile(outName, csvText, "text/csv;charset=utf-8");
-      toast(`Exported ${outName} (${programmer}) & saved to ./exports/`, "success");
+      const saved = await downloadTextFile(outName, csvText, "text/csv;charset=utf-8");
+      if (saved) {
+        toast(`Exported ${outName} (${programmer}) & saved to ./exports/`, "success");
+      }
     } catch (err) {
       toast(`Export failed: ${err.message}`, "error");
     }
@@ -1307,7 +1584,7 @@
       offInput.readOnly = false;
       if (Number(offInput.value || 0) === 0) {
         const rx = Number($("editChRx").value || 146.52);
-        offInput.value = rx >= 420 && rx <= 470 ? "5.000" : "0.600";
+        offInput.value = rx >= 1240 ? "20.000" : rx >= 420 && rx <= 470 ? "5.000" : "0.600";
       }
     }
 
@@ -1322,6 +1599,57 @@
         tv.value = tm === "DCS" ? "023" : "100.0";
       }
     }
+
+    const dstarSection = $("editChDstarSection");
+    if (dstarSection) {
+      const isDv = String($("editChMode").value || "").toUpperCase() === "DV";
+      dstarSection.classList.toggle("hidden", !isDv);
+      if (isDv) {
+        const prefUr = (state.prefs && state.prefs.defaultDstarUrcall) || "CQCQCQ";
+        const prefRpt2Mode = (state.prefs && state.prefs.defaultDstarRpt2Mode) || "GATEWAY";
+        if ($("editChUrcall") && !$("editChUrcall").value.trim()) {
+          $("editChUrcall").value = prefUr;
+        }
+        const rawCall = ($("editChCallsign").value || "").trim().toUpperCase().split(/[\s/]+/)[0] || "";
+        const base = rawCall.replace(/[^A-Z0-9-]/g, "").slice(0, 7);
+        if (base) {
+          const rx = Number($("editChRx").value || 146.52);
+          const mod = rx >= 1240 && rx <= 1300 ? "A" : rx >= 420 && rx <= 450 ? "B" : "C";
+          if ($("editChRpt1") && !$("editChRpt1").value.trim()) {
+            $("editChRpt1").value = `${base.padEnd(7, " ")}${mod}`;
+          }
+          if ($("editChRpt2") && !$("editChRpt2").value.trim() && prefRpt2Mode !== "LOCAL") {
+            $("editChRpt2").value = `${base.padEnd(7, " ")}G`;
+          }
+        }
+        renderEditDstarPresetChips();
+      }
+    }
+  }
+
+  /**
+   * Renders clickable D-STAR URCALL quick-preset chips inside the Edit Channel modal.
+   */
+  function renderEditDstarPresetChips() {
+    const wrap = $("editChDstarPresetChips");
+    if (!wrap) return;
+    const presets =
+      Array.isArray(state.prefs?.dstarPresets) && state.prefs.dstarPresets.length
+        ? state.prefs.dstarPresets
+        : [
+            { label: "Use Reflector", urcall: "CQCQCQ" },
+            { label: "Info", urcall: "       I" },
+            { label: "Echo", urcall: "       E" },
+            { label: "Unlink", urcall: "       U" },
+            { label: "REF030C", urcall: "REF030CL" },
+            { label: "REF001C", urcall: "REF001CL" },
+          ];
+    wrap.innerHTML = presets
+      .map(
+        (p) =>
+          `<button type="button" class="dstar-preset-chip mono" data-dstar-urcall="${escHtml(p.urcall)}" title="Set URCALL to '${escHtml(p.urcall)}'">${escHtml(p.label)} (${escHtml(p.urcall.trim())})</button>`
+      )
+      .join("");
   }
 
   /**
@@ -1353,6 +1681,23 @@
           : "None";
     $("editChCity").value = ch.city || "";
     $("editChState").value = ch.state || "";
+    if ($("editChUrcall")) $("editChUrcall").value = ch.urcall || "";
+    if ($("editChRpt1")) $("editChRpt1").value = ch.rpt1Call || "";
+    if ($("editChRpt2")) $("editChRpt2").value = ch.rpt2Call || "";
+    if ($("editChDvSquelch")) {
+      $("editChDvSquelch").value =
+        ch.dvSquelch === "Code" || ch.dvSquelch === "Off"
+          ? ch.dvSquelch
+          : ch.dvCode && ch.dvCode > 0
+            ? "Code"
+            : state.prefs?.defaultDstarDigitalSquelch || "Off";
+    }
+    if ($("editChDvCode")) {
+      $("editChDvCode").value =
+        ch.dvCode !== null && ch.dvCode !== undefined
+          ? String(ch.dvCode)
+          : String(state.prefs?.defaultDstarDvCode ?? 0);
+    }
     $("editChComment").value = ch.comment || "";
 
     updateEditChannelNameCounter();
@@ -1863,9 +2208,8 @@
           <div class="recipe-card-actions">
             <button type="button" class="btn btn-primary btn-xs" data-tpl-action="edit">Edit Channels</button>
             <div class="plan-actions">
-              <button type="button" class="btn btn-xs" data-tpl-action="export" title="Export YAML copy for hand-editing">YAML</button>
-              <button type="button" class="btn btn-xs" data-tpl-action="insert">+ Sequence</button>
-              ${t.is_builtin ? "" : `<button type="button" class="btn btn-danger btn-xs" data-tpl-action="delete">Delete</button>`}
+              <button type="button" class="btn btn-xs" data-tpl-action="insert" title="Add this template block to the Plan Builder channel sequence">+ Sequence</button>
+              <button type="button" class="btn btn-danger btn-xs" data-tpl-action="delete" title="Delete this template">Delete</button>
             </div>
           </div>
         </div>`
@@ -1881,7 +2225,7 @@
   function createTplSheetRowHtml(ch = {}) {
     const offDir = ch.offsetDir || "off";
     const toneMode = ch.toneMode || "None";
-    const modes = ["FM", "NFM", "AM", "DMR", "USB", "LSB", "CW"];
+    const modes = ["FM", "NFM", "AM", "DMR", "DV", "USB", "LSB", "CW"];
     const powers = ["High", "Mid", "Low"];
     const toneModes = ["None", "Tone", "TSQL", "DCS"];
     return `
@@ -2215,7 +2559,6 @@
           <div class="recipe-card-actions">
             <button type="button" class="btn btn-primary btn-xs" data-radio-action="edit">Edit Spec</button>
             <div class="plan-actions">
-              <button type="button" class="btn btn-xs" data-radio-action="export" title="Export YAML copy for hand-editing">YAML</button>
               ${state.activePlan ? `<button type="button" class="btn btn-xs" data-radio-action="target" title="Set this radio as the active codeplug target radio">Target</button>` : ""}
               <button type="button" class="btn btn-danger btn-xs" data-radio-action="delete" title="Delete this radio profile">Delete</button>
             </div>
@@ -2296,13 +2639,19 @@
   // Preferences Modal (9 Themes, Fonts, Operator, API Keys & State Cache)
   // -------------------------------------------------------------------------
   function setPrefTab(tabName) {
+    const resolved = tabName === "system" ? "updates" : tabName;
     document.querySelectorAll("[data-pref-tab]").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.prefTab === tabName);
+      btn.classList.toggle("active", btn.dataset.prefTab === resolved);
     });
-    $("prefTabAppearance").classList.toggle("hidden", tabName !== "appearance");
-    $("prefTabOperator").classList.toggle("hidden", tabName !== "operator");
-    $("prefTabApi").classList.toggle("hidden", tabName !== "api");
-    $("prefTabSystem").classList.toggle("hidden", tabName !== "system");
+    $("prefTabAppearance").classList.toggle("hidden", resolved !== "appearance");
+    $("prefTabOperator").classList.toggle("hidden", resolved !== "operator");
+    $("prefTabPlanner").classList.toggle("hidden", resolved !== "planner");
+    $("prefTabDmr").classList.toggle("hidden", resolved !== "dmr");
+    $("prefTabDstar").classList.toggle("hidden", resolved !== "dstar");
+    $("prefTabQrz").classList.toggle("hidden", resolved !== "qrz");
+    $("prefTabApi").classList.toggle("hidden", resolved !== "api");
+    $("prefTabBackup").classList.toggle("hidden", resolved !== "backup");
+    $("prefTabUpdates").classList.toggle("hidden", resolved !== "updates");
   }
 
   /**
@@ -2338,7 +2687,14 @@
    * Opens preferences modal.
    * @param tab — tab input parameter.
    */
-  function openPreferencesModal(tab = "appearance") {
+  async function openPreferencesModal(tab = "appearance") {
+    try {
+      const fresh = await api("/api/preferences");
+      if (fresh?.preferences) applySavedPrefs(fresh.preferences);
+      if (Array.isArray(fresh?.cached_states)) state.cachedStates = fresh.cached_states;
+    } catch {
+      // fall back to in-memory prefs
+    }
     state.draftTheme = state.prefs.theme || "shack-dark";
     document.querySelectorAll("[data-theme-pick]").forEach((card) => {
       card.classList.toggle("active", card.dataset.themePick === state.draftTheme);
@@ -2372,11 +2728,26 @@
     if ($("prefDefaultCorridorWidth")) $("prefDefaultCorridorWidth").value = String(state.prefs.defaultCorridorWidthMiles || 25);
     if ($("prefDefaultProximityRadius")) $("prefDefaultProximityRadius").value = String(state.prefs.defaultProximityRadiusMiles || 50);
     if ($("prefDefaultDmrTgs")) $("prefDefaultDmrTgs").value = state.prefs.defaultDmrTalkgroups || "Local 9=9:2,Parrot=9990:2,Statewide=3148:1,USA Nationwide=3100:1,TAC 310=310:1";
+    if ($("prefDstarUrcall")) $("prefDstarUrcall").value = state.prefs.defaultDstarUrcall || "CQCQCQ";
+    if ($("prefDstarRpt2Mode")) $("prefDstarRpt2Mode").value = state.prefs.defaultDstarRpt2Mode || "GATEWAY";
+    if ($("prefDstarDigitalSquelch")) $("prefDstarDigitalSquelch").value = state.prefs.defaultDstarDigitalSquelch || "Off";
+    if ($("prefDstarDvCode")) $("prefDstarDvCode").value = String(state.prefs.defaultDstarDvCode ?? 0);
+    if ($("prefDefaultDstarPresets")) {
+      $("prefDefaultDstarPresets").value =
+        state.prefs.defaultDstarPresets ||
+        "Use Reflector=CQCQCQ,Info=       I,Echo=       E,Unlink=       U,REF030C=REF030CL,REF001C=REF001CL";
+    }
     if ($("prefDefaultExportsDir")) $("prefDefaultExportsDir").value = state.prefs.defaultExportsDir || "";
     $("prefWebPort").value = String(state.prefs.webPort || 8000);
 
     $("prefRbKey").value = "";
     $("prefRbKeyStatus").textContent = state.prefs.repeaterBookApiKeySet ? "Configured" : "Not Set";
+    if ($("prefRbUserAgent")) {
+      $("prefRbUserAgent").value = state.prefs.repeaterBookUserAgent || "";
+      if (state.prefs.defaultRepeaterBookUserAgent) {
+        $("prefRbUserAgent").placeholder = `Default: ${state.prefs.defaultRepeaterBookUserAgent}`;
+      }
+    }
     $("prefClearRbKey").checked = false;
     $("rbTestBanner")?.classList.add("hidden");
     $("prefRadioIdUser").value = state.prefs.radioIdUsername || "";
@@ -2387,6 +2758,7 @@
     $("prefQrzPass").value = "";
     $("prefQrzStatus").textContent = state.prefs.qrzConfigured ? "Configured" : "Not Set";
     $("prefClearQrzPass").checked = false;
+    renderQrzStatusPill(state.prefs.qrzStatus || (state.prefs.qrzVerified ? "verified" : "unverified"));
     $("qrzTestBanner").classList.add("hidden");
     renderUpdateState(state.updateInfo);
     if ($("configDirPath")) {
@@ -2523,10 +2895,12 @@
     banner.textContent = "Testing RepeaterBook REST API key...";
     banner.classList.remove("hidden");
     try {
+      const uaInput = $("prefRbUserAgent");
       const res = await api("/api/preferences/test-repeaterbook", {
         method: "POST",
         body: JSON.stringify({
           repeaterBookApiKey: $("prefRbKey").value.trim() || null,
+          repeaterBookUserAgent: uaInput ? uaInput.value.trim() : undefined,
         }),
       });
       banner.className = `qrz-test-banner ${res.ok ? "ok" : "err"}`;
@@ -2545,19 +2919,52 @@
     banner.className = "qrz-test-banner";
     banner.textContent = "Testing QRZ XML login...";
     banner.classList.remove("hidden");
+
+    const userVal = $("prefQrzUser").value.trim();
+    const passVal = $("prefQrzPass").value.trim();
+    const clearPass = $("prefClearQrzPass").checked;
+    if (userVal !== (state.prefs.qrzUsername || "") || passVal || clearPass) {
+      try {
+        const saved = await api("/api/preferences", {
+          method: "PUT",
+          body: JSON.stringify({
+            qrzUsername: userVal,
+            ...(passVal && !clearPass ? { qrzPassword: passVal } : {}),
+            clearQrzPassword: clearPass,
+          }),
+        });
+        if (saved?.preferences) {
+          applySavedPrefs(saved.preferences);
+          $("prefQrzPass").value = "";
+          $("prefQrzStatus").textContent = state.prefs.qrzConfigured ? "Configured" : "Not Set";
+          $("prefClearQrzPass").checked = false;
+        }
+      } catch (err) {
+        banner.className = "qrz-test-banner err";
+        banner.textContent = `Could not save credentials: ${err.message}`;
+        renderQrzStatusPill("invalid");
+        return;
+      }
+    }
+
     try {
       const res = await api("/api/preferences/test-qrz", {
         method: "POST",
-        body: JSON.stringify({
-          qrzUsername: $("prefQrzUser").value.trim() || null,
-          qrzPassword: $("prefQrzPass").value.trim() || null,
-        }),
+        body: JSON.stringify({}),
       });
       banner.className = `qrz-test-banner ${res.ok ? "ok" : "err"}`;
       banner.textContent = res.message || (res.ok ? "QRZ login OK" : "QRZ login failed");
+      state.prefs.qrzVerified = Boolean(res.ok);
+      state.prefs.qrzStatus = res.ok ? "verified" : "invalid";
+      renderQrzStatusPill(state.prefs.qrzStatus);
+      updateLookupSourcePill();
     } catch (err) {
       banner.className = "qrz-test-banner err";
       banner.textContent = `QRZ test failed: ${err.message}`;
+      state.prefs.qrzVerified = false;
+      state.prefs.qrzStatus = "invalid";
+      renderQrzStatusPill("invalid");
+      updateLookupSourcePill();
     }
   }
 
@@ -2640,7 +3047,6 @@
       }[mode] || String(mode).toUpperCase();
 
     if ($("updateVersionPill")) $("updateVersionPill").textContent = `v${curVer}`;
-    if ($("updateModePill")) $("updateModePill").textContent = modeLabel;
 
     const topVerEl = $("rpVersionPill");
     if (topVerEl) {
@@ -2688,8 +3094,8 @@
 
     const banner = $("btnUpdateBanner");
     if (banner) {
-      if (info.update_available) {
-        banner.textContent = `↑ v${info.latest_version} Available`;
+      if (info.update_available && info.latest_version) {
+        banner.textContent = `Update ${info.latest_version} is available`;
         banner.classList.remove("hidden");
       } else {
         banner.classList.add("hidden");
@@ -2701,7 +3107,7 @@
    * Opens updates in preferences.
    */
   function openUpdatesInPreferences() {
-    openPreferencesModal("system");
+    openPreferencesModal("updates");
     if (state.updateInfo) {
       renderUpdateState(state.updateInfo);
     } else {
@@ -2853,7 +3259,7 @@
     const idx = rows.findIndex((c) => c.number === state.selectedSlot);
     const nextIdx = idx === -1 ? (delta > 0 ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, idx + delta));
     state.selectedSlot = rows[nextIdx].number;
-    renderChannelsTable();
+    syncSelectedChannelRow();
     const tr = document.querySelector(`tr[data-slot="${state.selectedSlot}"]`);
     if (tr) tr.scrollIntoView({ block: "nearest" });
   }
@@ -2915,12 +3321,7 @@
         openUpdatesInPreferences();
       }
     });
-    $("operatorCallBadge").addEventListener("click", () => openPreferencesModal("operator"));
-    $("apiStatusPill").addEventListener("click", () => openPreferencesModal("api"));
     $("btnUpdateBanner").addEventListener("click", openUpdatesInPreferences);
-    $("vfoCluster").addEventListener("click", () => $("targetRadioSelect").focus());
-    $("btnTopAssemble").addEventListener("click", assemblePlan);
-    $("btnOpenPanels").addEventListener("click", () => $("panelsModalBackdrop").classList.remove("hidden"));
 
     // Left Navigation Rail
     $("btnToggleRecipes").addEventListener("click", () => toggleRecipesDrawer());
@@ -3082,15 +3483,25 @@
     document.querySelectorAll("[data-builder-mode]").forEach((btn) => {
       btn.addEventListener("click", () => setBuilderMode(btn.dataset.builderMode, false));
     });
+    $("inCenterLocation")?.addEventListener("change", () => {
+      const val = $("inCenterLocation").value.trim();
+      if (val && state.builderMode === "PROXIMITY_SEARCH") {
+        try {
+          localStorage.setItem("rp_last_proximity_location", val);
+        } catch {
+          // ignore
+        }
+      }
+    });
     $("btnResetBuilderDefaults").addEventListener("click", () => {
       state.loadedRecipeFile = null;
       state.loadedRecipeName = "";
       state.loadedRecipeDescription = "";
       $("loadedRecipeBanner").classList.add("hidden");
       state.waypoints = ["Tyler, TX", "Shreveport, LA", "Jackson, MS"];
-      $("inCorridorWidth").value = "25";
-      $("inCenterLocation").value = "Dallas, TX";
-      $("inRadiusMiles").value = "50";
+      $("inCorridorWidth").value = String(state.prefs.defaultCorridorWidthMiles || 25);
+      $("inCenterLocation").value = state.prefs.lastProximityLocation || state.prefs.operatorQth || "Dallas, TX";
+      $("inRadiusMiles").value = String(state.prefs.defaultProximityRadiusMiles || 50);
       state.sequenceOrder = defaultSequenceForMode(state.builderMode);
       renderWaypointsList();
       renderSequenceList();
@@ -3146,16 +3557,41 @@
       assemblePlan();
     });
 
-    // Live Target Radio / Naming / Bands Controls
+    // Live Target Radio / Naming / Bands / Modes Controls
     $("targetRadioSelect").addEventListener("change", () => updateCodeplugTarget(true));
     $("targetNamingSelect").addEventListener("change", () => updateCodeplugTarget(false));
-    $("targetBandsRow").addEventListener("change", () => updateCodeplugTarget(false));
+    $("targetBandsRow").addEventListener("change", (e) => {
+      const target = e.target;
+      if (target && target.dataset && target.dataset.targetBand) {
+        updateCodeplugTarget(false, { kind: "band", value: target.dataset.targetBand, checked: target.checked });
+      } else if (target && target.id === "chkTargetGmrsStd") {
+        updateCodeplugTarget(false, { kind: "band", value: "GMRS", checked: target.checked });
+      } else {
+        updateCodeplugTarget(false);
+      }
+    });
+    $("targetModesRow")?.addEventListener("change", (e) => {
+      const target = e.target;
+      if (target && target.dataset && target.dataset.targetMode) {
+        updateCodeplugTarget(false, { kind: "mode", value: target.dataset.targetMode, checked: target.checked });
+      } else {
+        updateCodeplugTarget(false);
+      }
+    });
 
     // Active Plan Actions
     $("btnPlanWeather")?.addEventListener("click", openNwsWeatherModal);
     $("btnPlanExpandDmr").addEventListener("click", expandDmrTalkgroups);
+    $("btnPlanExpandDstar")?.addEventListener("click", expandDstarPresets);
+    $("editChDstarPresetChips")?.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-dstar-urcall]");
+      if (!btn || !$("editChUrcall")) return;
+      $("editChUrcall").value = btn.dataset.dstarUrcall || "CQCQCQ";
+      $("editChUrcall").focus();
+    });
     $("btnPlanReport").addEventListener("click", openPlanReportModal);
     $("btnPlanExportCsv").addEventListener("click", exportActiveCsv);
+    $("chkExportSplitByBand")?.addEventListener("change", syncExportSplitByBandUi);
     const openSaveRecipeModal = () => {
       if (!state.activePlan) {
         toast("Assemble a plan before saving a recipe", "error");
@@ -3258,6 +3694,7 @@
 
       const act = e.target.closest("[data-row-action]");
       state.selectedSlot = slot;
+      syncSelectedChannelRow();
       if (act) {
         const action = act.dataset.rowAction;
         if (action === "edit") openEditChannelModal(slot);
@@ -3266,13 +3703,15 @@
         else if (action === "delete") deleteSlots([slot]);
         return;
       }
-      renderChannelsTable();
     });
 
     $("channelsTbody").addEventListener("dblclick", (e) => {
       const tr = e.target.closest("tr[data-slot]");
-      if (tr && !e.target.closest("button, input")) {
-        openEditChannelModal(Number(tr.dataset.slot));
+      if (tr && !e.target.closest("button, input, .col-chk")) {
+        const slot = Number(tr.dataset.slot);
+        state.selectedSlot = slot;
+        syncSelectedChannelRow();
+        openEditChannelModal(slot);
       }
     });
 
@@ -3280,6 +3719,7 @@
     $("editChName").addEventListener("input", updateEditChannelNameCounter);
     $("editChOffsetDir").addEventListener("change", syncEditChannelControls);
     $("editChToneMode").addEventListener("change", syncEditChannelControls);
+    $("editChMode").addEventListener("change", syncEditChannelControls);
     $("btnEditLookupCall").addEventListener("click", async () => {
       const res = await lookupCallsign($("editChCallsign").value);
       if (res && res.found) {
@@ -3313,6 +3753,11 @@
             dcs: toneMode === "DCS" ? toneVal : "None",
             city: $("editChCity").value.trim(),
             state: $("editChState").value.trim().toUpperCase(),
+            urcall: $("editChUrcall") ? $("editChUrcall").value.toUpperCase() : undefined,
+            rpt1Call: $("editChRpt1") ? $("editChRpt1").value.toUpperCase() : undefined,
+            rpt2Call: $("editChRpt2") ? $("editChRpt2").value.toUpperCase() : undefined,
+            dvSquelch: $("editChDvSquelch") && $("editChMode").value === "DV" ? $("editChDvSquelch").value : undefined,
+            dvCode: $("editChDvCode") && $("editChMode").value === "DV" ? Number($("editChDvCode").value || 0) : undefined,
             comment: $("editChComment").value.trim(),
           }),
         });
@@ -3444,7 +3889,7 @@
           toast(`Inserted '${tpl.name}' into Plan Sequence`, "success");
         }
       } else if (action === "delete") {
-        if (!window.confirm(`Delete custom template '${tpl.name}'?`)) return;
+        if (!window.confirm(`Delete template '${tpl.name}'?`)) return;
         try {
           const res = await api(`/api/templates/${encodeURIComponent(tpl.id)}`, { method: "DELETE" });
           state.templates = res.templates || [];
@@ -3851,9 +4296,15 @@
             defaultCorridorWidthMiles: $("prefDefaultCorridorWidth") ? (Number($("prefDefaultCorridorWidth").value) || 25) : 25,
             defaultProximityRadiusMiles: $("prefDefaultProximityRadius") ? (Number($("prefDefaultProximityRadius").value) || 50) : 50,
             defaultDmrTalkgroups: $("prefDefaultDmrTgs") ? $("prefDefaultDmrTgs").value.trim() : undefined,
+            defaultDstarUrcall: $("prefDstarUrcall") ? $("prefDstarUrcall").value.toUpperCase() : undefined,
+            defaultDstarRpt2Mode: $("prefDstarRpt2Mode") ? $("prefDstarRpt2Mode").value : undefined,
+            defaultDstarDigitalSquelch: $("prefDstarDigitalSquelch") ? $("prefDstarDigitalSquelch").value : undefined,
+            defaultDstarDvCode: $("prefDstarDvCode") ? Number($("prefDstarDvCode").value || 0) : undefined,
+            defaultDstarPresets: $("prefDefaultDstarPresets") ? $("prefDefaultDstarPresets").value : undefined,
             defaultExportsDir: $("prefDefaultExportsDir") ? $("prefDefaultExportsDir").value.trim() : undefined,
             webPort: Number($("prefWebPort").value) || 8000,
             repeaterBookApiKey: $("prefRbKey").value.trim() || null,
+            repeaterBookUserAgent: $("prefRbUserAgent") ? $("prefRbUserAgent").value.trim() : "",
             clearRepeaterBookApiKey: $("prefClearRbKey").checked,
             radioIdUsername: $("prefRadioIdUser").value.trim(),
             radioIdApiKey: $("prefRadioIdKey").value.trim() || null,
@@ -3888,8 +4339,60 @@
         toast(res.error || `Callsign not found`, "error");
       }
     });
+    $("btnErrorDismiss")?.addEventListener("click", dismissErrorDialog);
+    $("btnErrorCloseTop")?.addEventListener("click", dismissErrorDialog);
+    $("btnErrorCopy")?.addEventListener("click", async () => {
+      try {
+        let textToCopy = lastErrorDialogState.message;
+        try {
+          const rep = await api("/api/diagnostics/bug-report", {
+            method: "POST",
+            body: JSON.stringify({
+              title: lastErrorDialogState.title,
+              error: lastErrorDialogState.message,
+              context: lastErrorDialogState.context,
+            }),
+          });
+          if (rep?.markdown) textToCopy = rep.markdown;
+        } catch {
+          // fall back to raw message
+        }
+        await navigator.clipboard.writeText(textToCopy);
+        $("btnErrorCopy").textContent = "Copied!";
+        setTimeout(() => {
+          if ($("btnErrorCopy")) $("btnErrorCopy").textContent = "Copy Error";
+        }, 1800);
+      } catch {
+        $("btnErrorCopy").textContent = "Copy Failed";
+      }
+    });
+    $("btnErrorReportBug")?.addEventListener("click", () => {
+      void openGitHubBugReport({
+        title: `Bug: ${lastErrorDialogState.message.split(/\r?\n/)[0].slice(0, 72)}`,
+        error: lastErrorDialogState.message,
+        context: lastErrorDialogState.context,
+      });
+    });
+    $("btnHelpReportBug")?.addEventListener("click", () => {
+      void openGitHubBugReport({ context: "Reported from Help dialog" });
+    });
+
     $("btnTestRbKey")?.addEventListener("click", testRepeaterBookKey);
     $("btnTestQrz").addEventListener("click", testQrzCredentials);
+    $("lookupSourcePill")?.addEventListener("click", () => openPreferencesModal("qrz"));
+    const markQrzUnverified = () => renderQrzStatusPill("unverified");
+    $("prefQrzUser")?.addEventListener("input", markQrzUnverified);
+    $("prefQrzPass")?.addEventListener("input", markQrzUnverified);
+    $("prefClearQrzPass")?.addEventListener("change", markQrzUnverified);
+    window.addEventListener("focus", async () => {
+      if (!$("prefsModalBackdrop")?.classList.contains("hidden")) return;
+      try {
+        const res = await api("/api/preferences");
+        if (res?.preferences) applySavedPrefs(res.preferences);
+      } catch {
+        // ignore transient focus refresh errors
+      }
+    });
     $("btnDownloadBackup").addEventListener("click", downloadConfigBackup);
     $("btnOpenConfigFolder")?.addEventListener("click", async () => {
       if (window.desktopApi && typeof window.desktopApi.openDataFolder === "function") {
@@ -4026,8 +4529,24 @@
     });
   }
 
+  const SUITE_RAIL_ORDER = ["Net-Logger", "NTS"];
+  const SUITE_RAIL_META = {
+    "Net-Logger": {
+      label: "Logger",
+      icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>',
+    },
+    NTS: {
+      label: "NTS",
+      icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4z"/><path d="M4 7l8 6 8-6"/></svg>',
+    },
+    RadioPlanner: {
+      label: "Planner",
+      icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4l-6 2v14l6-2 6 2 6-2V4l-6 2-6-2z"/><path d="M9 4v14M15 6v14"/></svg>',
+    },
+  };
+
   /**
-   * Refreshs suite app switcher asynchronously.
+   * Refreshes the left-rail sibling tools launcher asynchronously.
    */
   async function refreshSuiteAppSwitcher() {
     const switcher = $("suiteAppSwitcher");
@@ -4040,15 +4559,21 @@
         switcher.innerHTML = "";
         return;
       }
+      const orderedApps = [...otherApps].sort((a, b) => {
+        const ia = SUITE_RAIL_ORDER.indexOf(a.id);
+        const ib = SUITE_RAIL_ORDER.indexOf(b.id);
+        return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+      });
       switcher.classList.remove("hidden");
-      switcher.innerHTML =
-        `<span class="suite-switcher-label">SUITE</span>` +
-        otherApps
-          .map(
-            (app) =>
-              `<button type="button" class="suite-app-btn" data-suite-launch="${escHtml(app.id)}" title="Launch ${escHtml(app.name)}">${escHtml(app.shortLabel)} ↗</button>`,
-          )
-          .join("");
+      switcher.innerHTML = orderedApps
+        .map((app) => {
+          const meta = SUITE_RAIL_META[app.id] || {
+            label: app.shortLabel || app.id,
+            icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5h5v5M10 14L19 5M19 13v6H5V5h6"/></svg>',
+          };
+          return `<button type="button" class="rail-btn rail-suite-btn" data-suite-launch="${escHtml(app.id)}" title="Launch ${escHtml(app.name)}">${meta.icon}<span class="rail-label">${escHtml(meta.label)}</span><span class="rail-suite-ext" aria-hidden="true">↗</span></button>`;
+        })
+        .join("");
       switcher.querySelectorAll("[data-suite-launch]").forEach((btn) => {
         btn.addEventListener("click", async () => {
           const targetId = btn.dataset.suiteLaunch;
@@ -4070,6 +4595,7 @@
   }
 
   window.refreshSuiteAppSwitcher = refreshSuiteAppSwitcher;
+  window.showErrorDialog = showErrorDialog;
 
   // -------------------------------------------------------------------------
   // Boot
@@ -4084,7 +4610,7 @@
     try {
       await refreshSuiteAppSwitcher();
       const cfg = await api("/api/config");
-      state.appVersion = cfg.version || "0.5.0";
+      state.appVersion = cfg.version || "0.6.0";
       state.installMode = cfg.install_mode || "source";
       state.configDir = cfg.config_dir || "";
       if ($("rpVersionPill")) $("rpVersionPill").textContent = `v${state.appVersion}`;

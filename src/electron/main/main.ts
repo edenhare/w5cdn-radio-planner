@@ -37,8 +37,8 @@ import {
   loadSuiteWindowState,
   saveSuiteWindowState,
 } from "w5cdn-suite-core";
-import { sanitizeFilename, sanitizeHttpUrl } from "../shared/sanitize";
-import { getConfigDir, resolveStaticDir } from "./paths";
+import { safeChildPath, sanitizeFilename, sanitizeHttpUrl } from "../shared/sanitize";
+import { getConfigDir, getRadioPlannerCacheDir, resolveStaticDir } from "./paths";
 import { ApiRouter } from "./router";
 import { WebWorkspace } from "./workspace";
 
@@ -54,6 +54,13 @@ const MIME_TYPES: Record<string, string> = {
   ".yaml": "application/x-yaml; charset=utf-8",
 };
 
+const RADIOPLANNER_DESKTOP_CSP = SUITE_DESKTOP_CSP.includes("https://*.tile.openstreetmap.org")
+  ? SUITE_DESKTOP_CSP.replace(
+      "https://*.tile.openstreetmap.org",
+      "blob: https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://*.basemaps.cartocdn.com",
+    )
+  : SUITE_DESKTOP_CSP;
+
 // Must be called before app.whenReady()
 protocol.registerSchemesAsPrivileged([
   {
@@ -67,9 +74,13 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
-// Align Electron's own userData folder with the unified W5CDN\RadioPlanner config directory
+// Separate Electron's Chromium runtime cache from user data in W5CDN/data/radioplanner
 const resolvedConfigDir = getConfigDir();
-if (app.isPackaged || process.env.RADIOPLANNER_HOME || process.env.W5CDN_SUITE_DIR) {
+if (app.isPackaged || process.env.W5CDN_SUITE_DIR) {
+  const cacheDir = process.env.RADIOPLANNER_HOME ? resolvedConfigDir : getRadioPlannerCacheDir();
+  fs.mkdirSync(cacheDir, { recursive: true });
+  app.setPath("userData", cacheDir);
+} else if (process.env.RADIOPLANNER_HOME) {
   app.setPath("userData", resolvedConfigDir);
 }
 
@@ -111,7 +122,7 @@ function registerProtocolHandler(apiRouter: ApiRouter, staticDir: string): void 
         headers: {
           ...res.headers,
           "X-Content-Type-Options": "nosniff",
-          "Content-Security-Policy": SUITE_DESKTOP_CSP,
+          "Content-Security-Policy": RADIOPLANNER_DESKTOP_CSP,
         },
       });
     }
@@ -136,7 +147,7 @@ function registerProtocolHandler(apiRouter: ApiRouter, staticDir: string): void 
         headers: {
           "Content-Type": cached.contentType,
           "X-Content-Type-Options": "nosniff",
-          "Content-Security-Policy": SUITE_DESKTOP_CSP,
+          "Content-Security-Policy": RADIOPLANNER_DESKTOP_CSP,
         },
       });
     }
@@ -156,7 +167,7 @@ function registerProtocolHandler(apiRouter: ApiRouter, staticDir: string): void 
       headers: {
         "Content-Type": contentType,
         "X-Content-Type-Options": "nosniff",
-        "Content-Security-Policy": SUITE_DESKTOP_CSP,
+        "Content-Security-Policy": RADIOPLANNER_DESKTOP_CSP,
       },
     });
   });
@@ -201,6 +212,50 @@ function registerIpcHandlers(apiRouter: ApiRouter): void {
       return { saved: false, error: err instanceof Error ? err.message : "Write failed" };
     }
   });
+
+  ipcMain.handle(
+    "desktop:saveTextFilesToFolder",
+    async (event, files: Array<{ filename: string; content: string }>, defaultDir?: string) => {
+      assertTrustedSender(event);
+      if (!Array.isArray(files) || files.length === 0) {
+        return { saved: false, error: "No files to save." };
+      }
+      const initialDir =
+        defaultDir && fs.existsSync(defaultDir)
+          ? defaultDir
+          : (() => {
+              try {
+                return app.getPath("downloads");
+              } catch {
+                return undefined;
+              }
+            })();
+
+      const result = await dialog.showOpenDialog(mainWindow ?? undefined!, {
+        title: `Select Folder for ${files.length} Band CSV Files`,
+        defaultPath: initialDir,
+        buttonLabel: "Save Band CSVs Here",
+        properties: ["openDirectory", "createDirectory"],
+      });
+      if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
+        return { saved: false, cancelled: true };
+      }
+      const targetDir = result.filePaths[0];
+      try {
+        fs.mkdirSync(targetDir, { recursive: true });
+        const writtenPaths: string[] = [];
+        for (const item of files) {
+          const safeName = sanitizeFilename(item?.filename || "export.csv", "export.csv");
+          const dest = safeChildPath(targetDir, safeName);
+          fs.writeFileSync(dest, String(item?.content ?? ""), "utf-8");
+          writtenPaths.push(dest);
+        }
+        return { saved: true, dir: targetDir, paths: writtenPaths };
+      } catch (err) {
+        return { saved: false, error: err instanceof Error ? err.message : "Write failed" };
+      }
+    },
+  );
 
   ipcMain.handle("desktop:openDataFolder", async () => {
     const dir = apiRouter.workspace.baseDir;
@@ -271,6 +326,7 @@ function createMainWindow(isSmokeTest: boolean): BrowserWindow {
     minHeight: 700,
     title: "W5CDN RadioPlanner",
     show: !isSmokeTest,
+    autoHideMenuBar: true,
     icon: fs.existsSync(iconCandidate) ? iconCandidate : undefined,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
@@ -280,6 +336,11 @@ function createMainWindow(isSmokeTest: boolean): BrowserWindow {
       spellcheck: true,
     },
   });
+
+  if (process.platform !== "darwin") {
+    Menu.setApplicationMenu(null);
+    win.removeMenu();
+  }
 
   if (savedState.isMaximized && !isSmokeTest) {
     win.maximize();
@@ -456,6 +517,23 @@ if (!hasSingleInstanceLock) {
     session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => {
       callback(false);
     });
+
+    session.defaultSession.webRequest.onBeforeSendHeaders(
+      {
+        urls: [
+          "https://tile.openstreetmap.org/*",
+          "https://*.tile.openstreetmap.org/*",
+          "https://*.basemaps.cartocdn.com/*",
+        ],
+      },
+      (details, callback) => {
+        const headers = { ...details.requestHeaders };
+        headers["User-Agent"] = `W5CDN-RadioPlanner/${router?.appVersion || app.getVersion()} (Amateur Radio Codeplug Studio)`;
+        delete headers["Referer"];
+        delete headers["referer"];
+        callback({ requestHeaders: headers });
+      },
+    );
 
     workspace = new WebWorkspace({
       baseDir: resolvedConfigDir,

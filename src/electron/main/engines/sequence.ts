@@ -25,7 +25,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { channelBand } from "../../shared/sanitize";
+import { DstarDefaultsConfig, applyDstarDefaultsToChannel, channelBand } from "../../shared/sanitize";
 import { RadioChannel, TargetRadioSpec, createRadioChannel } from "../../shared/types";
 import { NameCondenser } from "../condenser";
 import { resolveResourcesDir } from "../paths";
@@ -107,6 +107,9 @@ export function filterChannelsForRadio(
       if ((modeUp === "DMR" || modeUp === "DIGITAL") && (set.has("DMR") || set.has("DIGITAL"))) {
         return true;
       }
+      if ((modeUp === "DV" || modeUp === "D-STAR" || modeUp === "DSTAR") && (set.has("DV") || set.has("D-STAR") || set.has("DSTAR"))) {
+        return true;
+      }
       return false;
     };
 
@@ -138,6 +141,7 @@ export interface AssembleOptions {
   allowedModes?: string[] | null;
   deduplicate?: boolean;
   namingFormat?: string;
+  dstarDefaults?: DstarDefaultsConfig;
 }
 
 /**
@@ -193,11 +197,14 @@ export class SequenceOrganizer {
     const namingFormat = opts.namingFormat ?? "CITY_FREQ";
     const startSlot = Math.max(0, opts.targetSpec.startChannel ?? 1);
     const maxSlots = Math.max(1, opts.targetSpec.maxChannels || 999);
-    const condensed = filtered.slice(0, maxSlots).map((ch, idx) => ({
-      ...ch,
-      number: startSlot + idx,
-      name: NameCondenser.condenseChannel(ch, opts.targetSpec, namingFormat),
-    }));
+    const condensed = filtered.slice(0, maxSlots).map((ch, idx) => {
+      const normalized = applyDstarDefaultsToChannel(ch, opts.dstarDefaults);
+      return {
+        ...normalized,
+        number: startSlot + idx,
+        name: NameCondenser.condenseChannel(normalized, opts.targetSpec, namingFormat),
+      };
+    });
 
     return {
       name: opts.codeplugName,

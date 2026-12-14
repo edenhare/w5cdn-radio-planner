@@ -71,6 +71,7 @@ describe("Phase 2: ApiRouter Full Parity, Hand-Edit YAML & Backup/Restore", () =
       colorTheme: "amber-crt",
       uiFontSize: 16,
       repeaterBookApiKey: "secret-rb-token",
+      repeaterBookUserAgent: "MyHamApp/1.0 (w5cdn@example.org)",
       qrzUsername: "W5CDN",
       qrzPassword: "qrz-secret-password",
     });
@@ -79,9 +80,15 @@ describe("Phase 2: ApiRouter Full Parity, Hand-Edit YAML & Backup/Restore", () =
     expect(prefs.callsign).toBe("W5CDN");
     expect(prefs.theme).toBe("amber-crt");
     expect(prefs.repeaterBookApiKeySet).toBe(true);
+    expect(prefs.repeaterBookUserAgent).toBe("MyHamApp/1.0 (w5cdn@example.org)");
     expect(prefs.qrzConfigured).toBe(true);
     expect(fs.existsSync(path.join(tmpDir, "preferences.yaml"))).toBe(true);
     expect(fs.existsSync(path.join(tmpDir, "tokens"))).toBe(true);
+
+    const testRb = await apiJson("POST", "/api/preferences/test-repeaterbook", {});
+    expect(testRb.status).toBe(200);
+    expect(testRb.data.ok).toBe(true);
+    expect(testRb.data.userAgent).toBe("MyHamApp/1.0 (w5cdn@example.org)");
   });
 
   it("generates Route Corridor, Proximity, and Aviation plans + edits, deletes, undoes, reports & exports CSV", async () => {
@@ -185,6 +192,160 @@ describe("Phase 2: ApiRouter Full Parity, Hand-Edit YAML & Backup/Restore", () =
     expect(dm32Header).toContain("No.,Channel Name,Channel Type,RX Frequency[MHz],TX Frequency[MHz],Power,Band Width");
     expect(dm32Header).toContain("TX Contact,RX Group List,Color Code,Time Slot");
 
+    // Verify built-in Icom IC-9700 profiles for RT Systems and CHIRP (including 23cm band support)
+    expect(workspace.radioMgr.hasRadio("icom_ic9700")).toBe(true);
+    expect(workspace.radioMgr.hasRadio("icom_ic9700_chirp")).toBe(true);
+    const ic9700RtSpec = workspace.radioMgr.getRadio("icom_ic9700");
+    const ic9700ChirpSpec = workspace.radioMgr.getRadio("icom_ic9700_chirp");
+    expect(ic9700RtSpec.programmerType).toBe("RT_SYSTEMS");
+    expect(ic9700ChirpSpec.programmerType).toBe("CHIRP");
+    expect(ic9700RtSpec.maxNameLength).toBe(16);
+    expect(ic9700RtSpec.supportedBands).toEqual(["2m", "70cm", "23cm"]);
+    expect(ic9700RtSpec.bandMemoryBanks).toEqual({ "2m": 99, "70cm": 99, "23cm": 99 });
+    expect(ic9700ChirpSpec.supportedBands).toEqual(["2m", "70cm", "23cm"]);
+
+    await apiJson("POST", "/api/codeplug/update", { radio_id: "icom_ic9700", radio_changed: true });
+    // Edit slot #1 to D-STAR (DV) mode with a comma in Comment and verify WCS-9700 exact headers,
+    // comma-safe comment sanitization, and per-band CSV export
+    const dstarEdit = await apiJson("PATCH", "/api/codeplug/channels/1", {
+      callsign: "W5ETX",
+      rxFreq: 444.125,
+      offsetDir: "+",
+      offset: 5.0,
+      mode: "DV",
+      comment: "W5ETX - Tyler, Texas",
+    });
+    expect(dstarEdit.status).toBe(200);
+    const dstarCh = ((dstarEdit.data.codeplug as { channels: Array<Record<string, unknown>> }).channels)[0];
+    expect(dstarCh.mode).toBe("DV");
+    expect(dstarCh.urcall).toBe("CQCQCQ");
+    expect(dstarCh.rpt1Call).toBe("W5ETX  B");
+    expect(dstarCh.rpt2Call).toBe("W5ETX  G");
+    expect(dstarCh.dvCode).toBe(0);
+
+    const ic9700RtExp = await router.handle({
+      method: "POST",
+      pathname: "/api/codeplug/export",
+      query: new URLSearchParams(),
+      bodyText: JSON.stringify({ programmer_type: "RT_SYSTEMS", filename: "ic9700_rt.csv" }),
+    });
+    expect(ic9700RtExp.status).toBe(200);
+    const ic9700RtBody = String(ic9700RtExp.body);
+    expect(ic9700RtBody.split("\n")[0]).toBe(
+      "Channel Number,Receive Frequency,Transmit Frequency,Offset Frequency,Offset Direction,Operating Mode,Data Mode,Filter,Name,Tone Mode,CTCSS,Rx CTCSS,DCS,DCS Polarity,Scan Select,Digital Squelch,Digital Code,Your Callsign,Rpt-1 CallSign,Rpt-2 CallSign,Comment",
+    );
+    expect(ic9700RtBody).toContain(",Off,0,CQCQCQ,W5ETX  B,W5ETX  G,W5ETX - Tyler Texas");
+    expect(ic9700RtBody).not.toContain('"W5ETX - Tyler, Texas"');
+    expect(ic9700RtBody).toContain("1294.50000");
+
+    const ic9700ByBand = await apiJson("POST", "/api/codeplug/export-by-band", {
+      programmer_type: "RT_SYSTEMS",
+      filename: "ic9700_rt.csv",
+    });
+    expect(ic9700ByBand.status).toBe(200);
+    const bandFiles = ic9700ByBand.data.files as Array<{
+      band: string;
+      filename: string;
+      channelCount: number;
+      maxChannels: number;
+      csvContent: string;
+    }>;
+    expect(bandFiles.map((f) => f.band)).toEqual(["2m", "70cm", "23cm"]);
+    expect(bandFiles.map((f) => f.filename)).toEqual([
+      "ic9700_rt-2m_144MHz.csv",
+      "ic9700_rt-70cm_430MHz.csv",
+      "ic9700_rt-23cm_1200MHz.csv",
+    ]);
+    for (const bf of bandFiles) {
+      expect(bf.maxChannels).toBe(99);
+      const dataLines = bf.csvContent.trim().split("\n").slice(1);
+      expect(dataLines.length).toBe(bf.channelCount);
+      expect(dataLines[0].startsWith("1,")).toBe(true);
+    }
+
+    // Update D-STAR preferences, verify 8-char URCALL alignment preservation, and expand D-STAR presets
+    const dstarPrefSave = await apiJson("PUT", "/api/preferences", {
+      defaultDstarUrcall: "CQCQCQ",
+      defaultDstarRpt2Mode: "LOCAL",
+      defaultDstarDigitalSquelch: "Code",
+      defaultDstarDvCode: 17,
+      defaultDstarPresets: "Use Reflector=CQCQCQ,Info=       I,Unlink=       U,REF030C=REF030CL",
+    });
+    expect(dstarPrefSave.status).toBe(200);
+    const savedPrefs = dstarPrefSave.data.preferences as Record<string, unknown>;
+    expect(savedPrefs.defaultDstarRpt2Mode).toBe("LOCAL");
+    expect(savedPrefs.defaultDstarDigitalSquelch).toBe("Code");
+    expect(savedPrefs.defaultDstarDvCode).toBe(17);
+
+    const dstarCmdEdit = await apiJson("PATCH", "/api/codeplug/channels/1", {
+      urcall: "       I",
+      dvSquelch: "Code",
+      dvCode: 17,
+    });
+    expect(dstarCmdEdit.status).toBe(200);
+    const cmdCh = ((dstarCmdEdit.data.codeplug as { channels: Array<Record<string, unknown>> }).channels)[0];
+    expect(cmdCh.urcall).toBe("       I");
+    expect(cmdCh.dvSquelch).toBe("Code");
+    expect(cmdCh.dvCode).toBe(17);
+
+    const expDstar = await apiJson("POST", "/api/codeplug/expand-dstar");
+    expect(expDstar.status).toBe(200);
+    const expChannels = (expDstar.data.codeplug as { channels: Array<Record<string, unknown>> }).channels;
+    expect(expChannels.some((c) => c.urcall === "REF030CL")).toBe(true);
+    expect(expChannels.some((c) => c.urcall === "       U")).toBe(true);
+
+    // Restore default GATEWAY D-STAR prefs so subsequent assertions start clean
+    await apiJson("PUT", "/api/preferences", {
+      defaultDstarRpt2Mode: "GATEWAY",
+      defaultDstarDigitalSquelch: "Off",
+      defaultDstarDvCode: 0,
+    });
+
+    await apiJson("POST", "/api/codeplug/update", { radio_id: "icom_ic9700_chirp", radio_changed: true });
+    await apiJson("PATCH", "/api/codeplug/channels/1", {
+      callsign: "W5ETX",
+      rxFreq: 444.125,
+      offsetDir: "+",
+      offset: 5.0,
+      mode: "DV",
+    });
+    const ic9700Report = await apiJson("GET", "/api/codeplug/report");
+    expect(String(ic9700Report.data.text)).toContain("W5ETX  B");
+    const ic9700ChirpExp = await router.handle({
+      method: "POST",
+      pathname: "/api/codeplug/export",
+      query: new URLSearchParams(),
+      bodyText: JSON.stringify({ programmer_type: "CHIRP", filename: "ic9700_chirp.csv" }),
+    });
+    expect(ic9700ChirpExp.status).toBe(200);
+    const ic9700ChirpBody = String(ic9700ChirpExp.body);
+    expect(ic9700ChirpBody.split("\n")[0]).toContain("Location,Name,Frequency,Duplex,Offset");
+    expect(ic9700ChirpBody).toContain("CQCQCQ,W5ETX  B,W5ETX  G,0");
+    expect(ic9700ChirpBody).toContain("1294.500000");
+
+    // Toggle Airband on Baofeng 5RM via /api/codeplug/update and verify AM mode couples automatically
+    const airToggle = await apiJson("POST", "/api/codeplug/update", {
+      radio_id: "baofeng_5rm",
+      bands: ["2m", "70cm", "Airband", "WX"],
+      modes: ["FM"],
+      changed: { kind: "band", value: "Airband", checked: true },
+    });
+    expect(airToggle.status).toBe(200);
+    const airTarget = (airToggle.data.recipe as { radio_target: { bands: string[]; modes: string[] } }).radio_target;
+    expect(airTarget.bands).toContain("Airband");
+    expect(airTarget.modes).toContain("AM");
+
+    const amUntoggle = await apiJson("POST", "/api/codeplug/update", {
+      radio_id: "baofeng_5rm",
+      bands: airTarget.bands,
+      modes: ["FM"],
+      changed: { kind: "mode", value: "AM", checked: false },
+    });
+    expect(amUntoggle.status).toBe(200);
+    const amOffTarget = (amUntoggle.data.recipe as { radio_target: { bands: string[]; modes: string[] } }).radio_target;
+    expect(amOffTarget.bands).not.toContain("Airband");
+    expect(amOffTarget.modes).not.toContain("AM");
+
     // Save custom radio with CPS columnMappings, target it, and export VENDOR_CPS CSV
     const cpsSave = await apiJson("POST", "/api/radios", {
       id: "custom_cps_rig",
@@ -220,12 +381,14 @@ describe("Phase 2: ApiRouter Full Parity, Hand-Edit YAML & Backup/Restore", () =
     // 2. Proximity Search
     const prox = await apiJson("POST", "/api/plan/generate", {
       mode: "PROXIMITY_SEARCH",
-      center_location: "Dallas, TX",
+      center_location: "Tyler, TX",
       radius_miles: 50,
       radio_id: "baofeng_5rm",
     });
     expect(prox.status).toBe(200);
     expect(Array.isArray((prox.data.map_data as { rings: unknown[] }).rings)).toBe(true);
+    const savedPrefsAfterProx = await apiJson("GET", "/api/preferences");
+    expect((savedPrefsAfterProx.data.preferences as { lastProximityLocation: string }).lastProximityLocation).toBe("Tyler, TX");
 
     // 3. Aviation Planner
     const air = await apiJson("POST", "/api/plan/generate", {
@@ -510,5 +673,64 @@ describe("Phase 2: ApiRouter Full Parity, Hand-Edit YAML & Backup/Restore", () =
     } finally {
       await srv.close();
     }
+  });
+
+  it("synchronizes QRZ credentials and invalid/verified status two-way via shared qrz-credentials.json", async () => {
+    const saveRes = await apiJson("PUT", "/api/preferences", {
+      qrzUsername: "W5CDN",
+      qrzPassword: "bad-password",
+    });
+    expect(saveRes.status).toBe(200);
+    const sharedQrzPath = workspace.prefsMgr.getSharedQrzConfigPath();
+    expect(fs.existsSync(sharedQrzPath)).toBe(true);
+    let written = JSON.parse(fs.readFileSync(sharedQrzPath, "utf-8")) as Record<string, unknown>;
+    expect(written.qrz_user).toBe("W5CDN");
+    expect(written.qrz_pass).toBe("bad-password");
+    expect(written.qrz_status).toBe("unverified");
+
+    // Mark invalid locally -> synced to shared qrz-credentials.json
+    workspace.prefsMgr.recordQrzVerificationResult(false);
+    written = JSON.parse(fs.readFileSync(sharedQrzPath, "utf-8")) as Record<string, unknown>;
+    expect(written.qrz_status).toBe("invalid");
+    const afterInvalid = await apiJson("GET", "/api/preferences");
+    expect((afterInvalid.data.preferences as { qrzStatus: string }).qrzStatus).toBe("invalid");
+
+    // External update from Net Logger / NTS marking verified is immediately read by RadioPlanner
+    fs.writeFileSync(
+      sharedQrzPath,
+      JSON.stringify({
+        qrz_user: "W5CDN",
+        qrz_pass: "good-password",
+        qrz_status: "verified",
+        updated_at: "2099-01-01T00:00:00.000Z",
+      }),
+      "utf-8",
+    );
+    const reloaded = await apiJson("GET", "/api/preferences");
+    const prefs = reloaded.data.preferences as {
+      qrzUsername: string;
+      qrzConfigured: boolean;
+      qrzStatus: string;
+      qrzVerified: boolean;
+    };
+    expect(prefs.qrzUsername).toBe("W5CDN");
+    expect(prefs.qrzConfigured).toBe(true);
+    expect(prefs.qrzStatus).toBe("verified");
+    expect(prefs.qrzVerified).toBe(true);
+  });
+
+  it("builds a sanitized GitHub bug report URL via POST /api/diagnostics/bug-report", async () => {
+    const res = await apiJson("POST", "/api/diagnostics/bug-report", {
+      title: "Planner Issue",
+      error: "RepeaterBook failed api_key=rpsecret123 password=pw999",
+      context: "Plan Assembly",
+    });
+    expect(res.status).toBe(200);
+    expect(res.data.ok).toBe(true);
+    expect(res.data.repo).toBe("edenhare/w5cdn-radio-planner");
+    expect(String(res.data.url)).toContain("https://github.com/edenhare/w5cdn-radio-planner/issues/new?");
+    expect(String(res.data.markdown)).not.toContain("rpsecret123");
+    expect(String(res.data.markdown)).not.toContain("pw999");
+    expect(String(res.data.markdown)).toContain("[REDACTED]");
   });
 });

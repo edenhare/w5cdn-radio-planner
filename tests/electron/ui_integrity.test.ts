@@ -77,6 +77,9 @@ describe("UI Integrity & Offline Assets", () => {
 
     const requiredIds = [
       "rpVersionPill",
+      "lookupSourcePill",
+      "qrzStatusPill",
+      "btnUpdateBanner",
       "suiteAppSwitcher",
       "btnImportRadioYaml",
       "radioImportYamlFile",
@@ -85,16 +88,48 @@ describe("UI Integrity & Offline Assets", () => {
       "configDirPath",
       "plannerForm",
       "targetRadioSelect",
+      "targetModesRow",
+      "memoryChannelPill",
+      "chkExportSplitByBand",
+      "btnPlanExpandDstar",
+      "prefDstarUrcall",
+      "prefDstarRpt2Mode",
+      "prefDstarDigitalSquelch",
+      "prefDstarDvCode",
+      "prefDefaultDstarPresets",
+      "editChDvSquelch",
+      "editChDstarPresetChips",
       "channelsTbody",
       "planLeafletMap",
     ];
     for (const id of requiredIds) {
       expect(html).toContain(`id="${id}"`);
     }
+    expect(html).not.toContain('id="operatorCallBadge"');
+    expect(html).not.toContain('id="apiStatusPill"');
+    expect(html).not.toContain('id="updateModePill"');
+    expect(html).toContain('class="prefs-nav"');
+    expect(html).toContain('id="prefTabDmr"');
+    expect(html).toContain('id="prefTabDstar"');
     expect(html).toContain('id="templateEditorBackdrop"');
     expect(html).toContain('id="radioEditorBackdrop"');
     expect(html).not.toContain('id="panelTemplates"');
     expect(html).not.toContain('id="panelRadios"');
+    expect(html).not.toContain('id="vfoCluster"');
+    expect(html).not.toContain('id="btnTopAssemble"');
+    expect(html).not.toContain('id="btnOpenPanels"');
+
+    const topbarMatch = /<header class="topbar">([\s\S]*?)<\/header>/i.exec(html);
+    expect(topbarMatch).not.toBeNull();
+    expect(topbarMatch![1]).not.toContain("suiteAppSwitcher");
+    expect(topbarMatch![1]).not.toContain("suite-switcher");
+
+    const navRailMatch = /<nav class="nav-rail"[\s\S]*?<\/nav>/i.exec(html);
+    expect(navRailMatch).not.toBeNull();
+    const switcherIdx = navRailMatch![0].indexOf('id="suiteAppSwitcher"');
+    const helpIdx = navRailMatch![0].indexOf('id="btnShortcuts"');
+    expect(switcherIdx).toBeGreaterThan(-1);
+    expect(helpIdx).toBeGreaterThan(switcherIdx);
 
     const css = fs.readFileSync(path.join(staticDir, "styles.css"), "utf-8");
     for (const theme of [
@@ -110,6 +145,12 @@ describe("UI Integrity & Offline Assets", () => {
     ]) {
       expect(css).toContain(theme);
     }
+  });
+
+  it("allows OSM and CARTO Leaflet map tile hosts in Electron desktop CSP", () => {
+    const mainTs = fs.readFileSync(path.resolve(staticDir, "..", "electron", "main", "main.ts"), "utf-8");
+    expect(mainTs).toContain("https://tile.openstreetmap.org");
+    expect(mainTs).toContain("https://*.basemaps.cartocdn.com");
   });
 
   it("ensures Linux launcher scripts exist and use LF line endings", () => {

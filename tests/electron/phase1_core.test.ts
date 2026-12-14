@@ -33,13 +33,17 @@ import {
 import {
   exportChirpCsv,
   exportCodeplugCsv,
+  exportCodeplugCsvByBand,
   exportGenericCsv,
   exportRtSystemsCsv,
 } from "../../src/electron/main/exporters";
 import {
   getConfigDir,
+  getRadioPlannerCacheDir,
   getSharedSuiteDir,
+  getW5cdnDataRoot,
   getW5cdnSuiteRoot,
+  migrateLegacyRadioPlannerData,
   readSharedSuiteConfig,
 } from "../../src/electron/main/paths";
 import {
@@ -52,15 +56,24 @@ import { RadioIdProvider } from "../../src/electron/main/providers/radioId";
 import {
   RepeaterBookProvider,
   extractStateFromText,
+  identifyStatesForPointAndRadius,
   identifyStatesForProximity,
   identifyStatesForRoute,
   resolveStateCode,
 } from "../../src/electron/main/providers/repeaterbook";
 import {
+  applyDstarDefaultsToChannel,
   channelBand,
   channelIsSimplex,
   cleanSingleLine,
   csvSafeCell,
+  defaultModesForRadio,
+  dstarBandModule,
+  formatDstarCall8,
+  formatDstarUrcall,
+  normalizeSupportedModes,
+  parseDstarPresets,
+  reconcileBandsAndModes,
   safeChildPath,
   sanitizeChannelsForRadio,
   sanitizeFilename,
@@ -120,10 +133,20 @@ describe("Phase 1: Core Sanitization, Paths & YAML Diagnostics", () => {
     expect(channelBand(223.5)).toBe("1.25m");
     expect(channelBand(446.0)).toBe("70cm");
     expect(channelBand(462.675)).toBe("GMRS");
+    expect(channelBand(1294.5)).toBe("23cm");
     expect(channelBand(902.5)).toBe("Other");
 
     expect(channelIsSimplex({ rxFreq: 146.52, txFreq: 146.52, offsetDir: "off" })).toBe(true);
     expect(channelIsSimplex({ rxFreq: 147.2, txFreq: 147.8, offsetDir: "+" })).toBe(false);
+
+    expect(dstarBandModule(146.52)).toBe("C");
+    expect(dstarBandModule(444.0)).toBe("B");
+    expect(dstarBandModule(1294.5)).toBe("A");
+    expect(formatDstarCall8("W5ETX", "B")).toBe("W5ETX  B");
+    expect(formatDstarCall8("KD4IZ", "G")).toBe("KD4IZ  G");
+    expect(formatDstarCall8("W5ETX C")).toBe("W5ETX  C");
+    expect(formatDstarCall8("W5ETX  A")).toBe("W5ETX  A");
+    expect(formatDstarCall8("")).toBeNull();
   });
 
   it("sanitizes filenames, CSV formula cells, URLs, and rejects path traversal", () => {
@@ -142,21 +165,37 @@ describe("Phase 1: Core Sanitization, Paths & YAML Diagnostics", () => {
     expect(() => safeChildPath(base, "sub/file.yaml")).toThrow();
   });
 
-  it("resolves unified W5CDN Suite directories and shared config.txt", () => {
+  it("resolves unified W5CDN/data directories, migrates legacy data non-destructively, and loads shared config.txt", () => {
     const tmpSuite = fs.mkdtempSync(path.join(os.tmpdir(), "rp_suite_"));
     try {
       delete process.env.RADIOPLANNER_HOME;
       process.env.W5CDN_SUITE_DIR = tmpSuite;
-      expect(getW5cdnSuiteRoot()).toBe(path.resolve(tmpSuite));
-      expect(getConfigDir()).toBe(path.join(path.resolve(tmpSuite), "RadioPlanner"));
-      expect(getSharedSuiteDir()).toBe(path.join(path.resolve(tmpSuite), "shared"));
 
-      fs.mkdirSync(getSharedSuiteDir(), { recursive: true });
+      // Seed legacy RadioPlanner user files + disposable Chromium Cache folder
+      const legacyRpDir = path.join(tmpSuite, "RadioPlanner");
+      const legacySharedDir = path.join(tmpSuite, "shared");
+      fs.mkdirSync(path.join(legacyRpDir, "Cache"), { recursive: true });
+      fs.mkdirSync(legacySharedDir, { recursive: true });
+      fs.writeFileSync(path.join(legacyRpDir, "preferences.yaml"), "callsign: W5CDN\n", "utf-8");
+      fs.writeFileSync(path.join(legacyRpDir, "Cache", "junk.bin"), "DISPOSABLE");
       fs.writeFileSync(
-        path.join(getSharedSuiteDir(), "config.txt"),
+        path.join(legacySharedDir, "config.txt"),
         "# Shared W5CDN config\nOPERATOR_CALL=W5CDN\nQRZ_USER=W5CDN\n",
         "utf-8",
       );
+
+      expect(getW5cdnSuiteRoot()).toBe(path.resolve(tmpSuite));
+      expect(getW5cdnDataRoot()).toBe(path.join(path.resolve(tmpSuite), "data"));
+      expect(getRadioPlannerCacheDir()).toBe(path.join(path.resolve(tmpSuite), "cache", "RadioPlanner"));
+      expect(getConfigDir()).toBe(path.join(path.resolve(tmpSuite), "data", "radioplanner"));
+      expect(getSharedSuiteDir()).toBe(path.join(path.resolve(tmpSuite), "data", "shared"));
+
+      migrateLegacyRadioPlannerData();
+      expect(fs.readFileSync(path.join(getConfigDir(), "preferences.yaml"), "utf-8")).toContain("callsign: W5CDN");
+      expect(fs.existsSync(path.join(getConfigDir(), "Cache"))).toBe(false);
+      // Original legacy file remains untouched
+      expect(fs.existsSync(path.join(legacyRpDir, "preferences.yaml"))).toBe(true);
+
       const shared = readSharedSuiteConfig();
       expect(shared.OPERATOR_CALL).toBe("W5CDN");
       expect(shared.QRZ_USER).toBe("W5CDN");
@@ -277,6 +316,18 @@ describe("Phase 1: NameCondenser, Engines, Providers & Exporters", () => {
 
     const proxStates = identifyStatesForProximity(tyler![0], tyler![1], 50, "Tyler, TX");
     expect(proxStates).toContain("TX");
+
+    // Verify coordinate-only state lookup (e.g. ZIP codes or lat/lon without state text) and border overlap
+    const coordOnlyStates = identifyStatesForPointAndRadius(tyler![0], tyler![1], 50);
+    expect(coordOnlyStates).toContain("TX");
+    const zipOnlyStates = identifyStatesForProximity(tyler![0], tyler![1], 50, "75701");
+    expect(zipOnlyStates).toContain("TX");
+    const borderStates = identifyStatesForPointAndRadius(32.5, -94.0, 50);
+    expect(borderStates).toContain("TX");
+    expect(borderStates).toContain("LA");
+
+    // Offline city lookup must not silently match a same-named city in a different state
+    expect(await geo.geocode("Tyler, ZZ")).toBeNull();
   });
 
   it("runs RouteCorridor, Proximity, Aviation, and SequenceOrganizer engines offline", async () => {
@@ -413,8 +464,223 @@ describe("Phase 1: NameCondenser, Engines, Providers & Exporters", () => {
       validateRadioSpec({ ...cpsSpec, columnMappings: [{ header: "Bad", source: "nonexistentField" }] }, "bad.yaml"),
     ).toThrow(YamlDiagnosticError);
 
+    // Per-band memory bank export & validation
+    const bankedSpec: TargetRadioSpec = {
+      ...SAMPLE_SPEC,
+      bandMemoryBanks: { "2m": 1, "70cm": 99 },
+    };
+    const ch1Extra = createRadioChannel({
+      number: 3,
+      name: "2m Extra",
+      rxFreq: 146.52,
+      txFreq: 146.52,
+      offset: 0,
+      offsetDir: "off",
+      mode: "FM",
+      comment: "Tyler, TX, USA",
+    });
+    const byBand = exportCodeplugCsvByBand([ch1, ch2, ch1Extra], bankedSpec, "RT_SYSTEMS", "Tyler.csv");
+    expect(byBand.map((b) => b.band)).toEqual(["2m", "70cm"]);
+    expect(byBand[0].channelCount).toBe(1);
+    expect(byBand[0].truncatedCount).toBe(1);
+    expect(byBand[0].filename).toBe("Tyler-2m_144MHz.csv");
+    expect(byBand[1].channelCount).toBe(1);
+    expect(byBand[1].truncatedCount).toBe(0);
+    expect(byBand[1].filename).toBe("Tyler-70cm_430MHz.csv");
+    expect(exportRtSystemsCsv([ch1Extra], SAMPLE_SPEC)).toContain("Tyler TX USA");
+    expect(validateRadioSpec(bankedSpec, "banked.yaml").bandMemoryBanks).toEqual({ "2m": 1, "70cm": 99 });
+    expect(() => validateRadioSpec({ ...SAMPLE_SPEC, bandMemoryBanks: ["2m"] }, "bad_banks.yaml")).toThrow(
+      YamlDiagnosticError,
+    );
+    expect(() => validateRadioSpec({ ...SAMPLE_SPEC, bandMemoryBanks: { "2m": 0 } }, "bad_bank_num.yaml")).toThrow(
+      YamlDiagnosticError,
+    );
+
+    // D-STAR URCALL alignment, preset parsing, and defaults application
+    expect(formatDstarUrcall("i")).toBe("       I");
+    expect(formatDstarUrcall("       u")).toBe("       U");
+    expect(formatDstarUrcall("ref030cl")).toBe("REF030CL");
+    const dstarPresets = parseDstarPresets("CQ=CQCQCQ,Info=I,Unlink=       U,REF030C=REF030CL");
+    expect(dstarPresets).toEqual([
+      { label: "CQ", urcall: "CQCQCQ" },
+      { label: "Info", urcall: "       I" },
+      { label: "Unlink", urcall: "       U" },
+      { label: "REF030C", urcall: "REF030CL" },
+    ]);
+    const dvBase = createRadioChannel({
+      name: "Tyler DV",
+      callsign: "W5ETX",
+      rxFreq: 147.12,
+      txFreq: 147.87,
+      offset: 0.75,
+      offsetDir: "+",
+      mode: "DV",
+      urcall: "CQCQCQ",
+      rpt1Call: "W5ETX  C",
+      rpt2Call: "W5ETX  G",
+    });
+    const dvLocal = applyDstarDefaultsToChannel(dvBase, {
+      urcall: "REF030CL",
+      rpt2Mode: "LOCAL",
+      digitalSquelch: "Code",
+      dvCode: 42,
+    });
+    expect(dvLocal.urcall).toBe("REF030CL");
+    expect(dvLocal.rpt1Call).toBe("W5ETX  C");
+    expect(dvLocal.rpt2Call).toBeNull();
+    expect(dvLocal.dvSquelch).toBe("Code");
+    expect(dvLocal.dvCode).toBe(42);
+    const dvPrefsNorm = normalizeUserPreferences({
+      defaultDstarUrcall: "e",
+      defaultDstarRpt2Mode: "LOCAL",
+      defaultDstarDigitalSquelch: "Code",
+      defaultDstarDvCode: 12,
+      defaultDstarPresets: "Echo=E,Unlink=U",
+    });
+    expect(dvPrefsNorm.defaultDstarUrcall).toBe("       E");
+    expect(dvPrefsNorm.defaultDstarRpt2Mode).toBe("LOCAL");
+    expect(dvPrefsNorm.defaultDstarDigitalSquelch).toBe("Code");
+    expect(dvPrefsNorm.defaultDstarDvCode).toBe(12);
+    expect(dvPrefsNorm.defaultDstarPresets).toBe("Echo=E,Unlink=U");
+
     const expanded = RadioIdProvider.duplicateChannelForTalkgroups(ch2);
     expect(expanded.length).toBe(5);
     expect(expanded[0].dmrId).toBe("9");
+  });
+
+  it("couples target radio bands and modes bidirectionally (Airband<->AM, WX/GMRS<->FM, DMR/DV<->amateur)", () => {
+    const fmAmAirSpec: TargetRadioSpec = {
+      ...SAMPLE_SPEC,
+      supportedBands: ["2m", "70cm", "GMRS", "Airband", "WX"],
+      supportedModes: ["FM", "AM", "DMR"],
+    };
+    expect(normalizeSupportedModes(["FM", "ANALOG", "D-STAR"])).toEqual(["FM", "DV"]);
+    // Non-aviation default omits AM when Airband is unselected
+    expect(defaultModesForRadio(fmAmAirSpec, ["2m", "70cm", "WX"], "ROUTE_CORRIDOR")).toEqual(["FM", "DMR"]);
+
+    // Selecting Airband auto-selects AM
+    const airOn = reconcileBandsAndModes({
+      spec: fmAmAirSpec,
+      bands: ["2m", "70cm", "Airband", "WX"],
+      modes: ["FM", "DMR"],
+      changed: { kind: "band", value: "Airband", checked: true },
+    });
+    expect(airOn.bands).toContain("Airband");
+    expect(airOn.modes).toContain("AM");
+
+    // Deselecting Airband on FM+AM rig auto-deselects AM
+    const airOff = reconcileBandsAndModes({
+      spec: fmAmAirSpec,
+      bands: ["2m", "70cm", "WX"],
+      modes: ["FM", "DMR", "AM"],
+      changed: { kind: "band", value: "Airband", checked: false },
+    });
+    expect(airOff.bands).not.toContain("Airband");
+    expect(airOff.modes).not.toContain("AM");
+
+    // Selecting AM auto-selects Airband on FM+AM Airband rig
+    const amOn = reconcileBandsAndModes({
+      spec: fmAmAirSpec,
+      bands: ["2m", "70cm", "WX"],
+      modes: ["FM", "DMR", "AM"],
+      changed: { kind: "mode", value: "AM", checked: true },
+    });
+    expect(amOn.bands).toContain("Airband");
+    expect(amOn.modes).toContain("AM");
+
+    // Deselecting AM auto-deselects Airband
+    const amOff = reconcileBandsAndModes({
+      spec: fmAmAirSpec,
+      bands: ["2m", "70cm", "Airband", "WX"],
+      modes: ["FM", "DMR"],
+      changed: { kind: "mode", value: "AM", checked: false },
+    });
+    expect(amOff.bands).not.toContain("Airband");
+
+    // Deselecting FM auto-deselects WX and GMRS (FM-only bands)
+    const fmOff = reconcileBandsAndModes({
+      spec: fmAmAirSpec,
+      bands: ["2m", "70cm", "GMRS", "WX"],
+      modes: ["DMR"],
+      changed: { kind: "mode", value: "FM", checked: false },
+    });
+    expect(fmOff.bands).toEqual(["2m", "70cm"]);
+    expect(fmOff.modes).toEqual(["DMR"]);
+
+    // Selecting WX auto-selects FM
+    const wxOn = reconcileBandsAndModes({
+      spec: fmAmAirSpec,
+      bands: ["2m", "70cm", "WX"],
+      modes: ["DMR"],
+      changed: { kind: "band", value: "WX", checked: true },
+    });
+    expect(wxOn.modes).toContain("FM");
+
+    // Unchecking all amateur bands auto-deselects DMR
+    const noHam = reconcileBandsAndModes({
+      spec: fmAmAirSpec,
+      bands: ["WX"],
+      modes: ["FM", "DMR"],
+      changed: { kind: "band", value: "2m", checked: false },
+    });
+    expect(noHam.modes).toEqual(["FM"]);
+
+    // Selecting DMR when only WX is active auto-adds compatible amateur bands
+    const dmrOn = reconcileBandsAndModes({
+      spec: fmAmAirSpec,
+      bands: ["WX"],
+      modes: ["FM", "DMR"],
+      changed: { kind: "mode", value: "DMR", checked: true },
+    });
+    expect(dmrOn.bands).toContain("2m");
+    expect(dmrOn.bands).toContain("70cm");
+
+    // All-mode D-STAR rig (IC-9700): DV/SSB/CW coupling & consistency pass without change hint
+    const ic9700Spec: TargetRadioSpec = {
+      ...SAMPLE_SPEC,
+      supportedBands: ["2m", "70cm", "23cm"],
+      supportedModes: ["FM", "AM", "SSB", "CW", "DV", "ANALOG"],
+    };
+    expect(defaultModesForRadio(ic9700Spec, ["2m", "70cm", "23cm"], "PROXIMITY_SEARCH")).toEqual([
+      "FM",
+      "DV",
+      "AM",
+      "SSB",
+      "CW",
+    ]);
+    const dvOn = reconcileBandsAndModes({
+      spec: ic9700Spec,
+      bands: [],
+      modes: ["DV"],
+      changed: { kind: "mode", value: "DV", checked: true },
+    });
+    expect(dvOn.bands).toEqual(["2m", "70cm", "23cm"]);
+    expect(dvOn.modes).toEqual(["DV"]);
+
+    const ssbOn = reconcileBandsAndModes({
+      spec: ic9700Spec,
+      bands: [],
+      modes: ["SSB"],
+      changed: { kind: "mode", value: "SSB", checked: true },
+    });
+    expect(ssbOn.bands).toEqual(["2m", "70cm", "23cm"]);
+
+    // Consistency pass without changed hint and empty fallback safety
+    const consistent = reconcileBandsAndModes({
+      spec: fmAmAirSpec,
+      bands: ["Airband", "WX"],
+      modes: ["FM"],
+    });
+    expect(consistent.bands).toContain("Airband");
+    expect(consistent.modes).toContain("AM");
+
+    const emptySafe = reconcileBandsAndModes({
+      spec: fmAmAirSpec,
+      bands: [],
+      modes: [],
+      changed: { kind: "mode", value: "FM", checked: false },
+    });
+    expect(emptySafe.bands.length).toBeGreaterThan(0);
+    expect(emptySafe.modes.length).toBeGreaterThan(0);
   });
 });

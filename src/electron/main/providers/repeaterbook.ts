@@ -23,6 +23,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { dstarBandModule, formatDstarCall8 } from "../../shared/sanitize";
 import { RadioChannel, createRadioChannel } from "../../shared/types";
 import { getCacheDir, resolveResourcesDir } from "../paths";
 
@@ -33,7 +34,7 @@ interface StateGeoData {
   US_STATE_ABBR: Record<string, string>;
   FIPS_STATE_ABBR: Record<string, string>;
   STATE_TO_FIPS: Record<string, string>;
-  US_STATE_REGIONS: Record<string, [number, number, number, number]>;
+  US_STATE_REGIONS: Record<string, Array<[number, number, number, number]> | [number, number, number, number]>;
 }
 
 /**
@@ -194,11 +195,17 @@ export function identifyStatesForPointAndRadius(lat: number, lon: number, radius
   const maxLon = lon + degLon;
 
   const states: string[] = [];
-  for (const [abbr, [sMinLat, sMaxLat, sMinLon, sMaxLon]] of Object.entries(geo.US_STATE_REGIONS)) {
-    const latOverlap = maxLat >= sMinLat && minLat <= sMaxLat;
-    const lonOverlap = maxLon >= sMinLon && minLon <= sMaxLon;
-    if (latOverlap && lonOverlap) {
-      states.push(abbr);
+  for (const [abbr, rawRegion] of Object.entries(geo.US_STATE_REGIONS)) {
+    const boxes: Array<[number, number, number, number]> = Array.isArray(rawRegion[0])
+      ? (rawRegion as Array<[number, number, number, number]>)
+      : [rawRegion as [number, number, number, number]];
+    for (const [sMinLat, sMaxLat, sMinLon, sMaxLon] of boxes) {
+      const latOverlap = maxLat >= sMinLat && minLat <= sMaxLat;
+      const lonOverlap = maxLon >= sMinLon && minLon <= sMaxLon;
+      if (latOverlap && lonOverlap) {
+        states.push(abbr);
+        break;
+      }
     }
   }
   return states.sort();
@@ -254,8 +261,15 @@ export function identifyStatesForProximity(
  * @param index — index input parameter.
  * @param allowedUseSet — allowed use set input parameter.
  */
+function parseCoord(val: unknown): number | null {
+  if (val === undefined || val === null) return null;
+  if (typeof val === "string" && !val.trim()) return null;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : null;
+}
+
 function normalizeRepeaterRecord(raw: RawRepeaterRecord, index: number, allowedUseSet: Set<string>): RadioChannel | null {
-  const useVal = String(raw.Use ?? raw.use ?? "OPEN").trim().toUpperCase();
+  const useVal = String(raw.Use || raw.use || "OPEN").trim().toUpperCase();
   if (allowedUseSet.size > 0 && !allowedUseSet.has(useVal)) {
     return null;
   }
@@ -276,8 +290,8 @@ function normalizeRepeaterRecord(raw: RawRepeaterRecord, index: number, allowedU
   const callsign = String(raw.Callsign ?? raw.callsign ?? "").trim() || null;
   const city = String(raw["Nearest City"] ?? raw.city ?? "").trim() || null;
   const state = String(raw.State ?? raw.state ?? "").trim() || null;
-  const lat = raw.Lat !== undefined ? Number(raw.Lat) : raw.lat !== undefined ? Number(raw.lat) : null;
-  const lon = raw.Long !== undefined ? Number(raw.Long) : raw.lon !== undefined ? Number(raw.lon) : null;
+  const lat = parseCoord(raw.Lat ?? raw.lat);
+  const lon = parseCoord(raw.Long ?? raw.lon ?? raw.Lon);
 
   const pl = String(raw.PL ?? raw.ctcss ?? "").trim();
   const tsq = String(raw.TSQ ?? raw.rxCtcss ?? "").trim();
@@ -305,13 +319,66 @@ function normalizeRepeaterRecord(raw: RawRepeaterRecord, index: number, allowedU
     }
   }
 
-  const isDmr =
-    String(raw.DMR ?? "").toUpperCase() === "YES" ||
-    String(raw.mode ?? "").toUpperCase() === "DMR" ||
-    raw["DMR Color Code"] !== undefined;
-  const mode = isDmr ? "DMR" : String(raw.mode ?? "FM").trim().toUpperCase() || "FM";
+  const rawDmrFlag = String(raw.DMR ?? "").trim().toUpperCase();
+  const dmrCcRaw = raw["DMR Color Code"];
+  const dmrCcText = dmrCcRaw !== undefined && dmrCcRaw !== null ? String(dmrCcRaw).trim() : "";
+  const hasDmrColorCode =
+    rawDmrFlag !== "NO" &&
+    dmrCcText !== "" &&
+    dmrCcText.toUpperCase() !== "NONE" &&
+    !Number.isNaN(Number(dmrCcText));
+  const rawModeUp = String(raw.mode ?? "").trim().toUpperCase();
+  const isDmr = rawDmrFlag === "YES" || rawModeUp === "DMR" || hasDmrColorCode;
+  const rawDstar = String(raw["D-Star"] ?? raw.DStar ?? raw.dstar ?? "").trim().toUpperCase();
+  const rawFmAnalog = String(raw["FM Analog"] ?? "").trim().toUpperCase();
+  const isExplicitDv = rawModeUp === "DV" || rawModeUp === "D-STAR" || rawModeUp === "DSTAR";
+  const isDstar = !isDmr && (isExplicitDv || (rawDstar === "YES" && rawFmAnalog !== "YES"));
+
+  const mode = isDmr
+    ? "DMR"
+    : isDstar
+      ? "DV"
+      : String(raw.mode ?? "FM").trim().toUpperCase() || "FM";
   const colorCodeRaw = raw["DMR Color Code"] ?? raw.colorCode;
-  const colorCode = colorCodeRaw !== undefined && colorCodeRaw !== null && colorCodeRaw !== "" ? Number(colorCodeRaw) : null;
+  const colorCodeText = colorCodeRaw !== undefined && colorCodeRaw !== null ? String(colorCodeRaw).trim() : "";
+  const colorCode = isDmr && colorCodeText !== "" && Number.isFinite(Number(colorCodeText)) ? Number(colorCodeText) : null;
+
+  let urcall: string | null = null;
+  let rpt1Call: string | null = null;
+  let rpt2Call: string | null = null;
+  let dvCode: number | null = null;
+  if (isDstar) {
+    // D-STAR repeaters use digital voice routing instead of analog CTCSS/DCS
+    toneMode = "None";
+    ctcss = "None";
+    rxCtcss = "None";
+    dcs = "None";
+    rxDcs = "None";
+
+    const mod = dstarBandModule(rxFreq);
+    const rawUrcall = String(raw.urcall ?? raw.URCALL ?? "").trim().toUpperCase().slice(0, 8);
+    const rawRpt1 = raw.rpt1Call ?? raw.RPT1CALL;
+    const rawRpt2 = raw.rpt2Call ?? raw.RPT2CALL;
+    const rawDvCode = raw.dvCode ?? raw.DVCODE;
+
+    urcall = rawUrcall || "CQCQCQ";
+    rpt1Call =
+      rawRpt1 !== undefined && rawRpt1 !== null && String(rawRpt1).trim()
+        ? formatDstarCall8(String(rawRpt1))
+        : callsign
+          ? formatDstarCall8(callsign, mod)
+          : null;
+    rpt2Call =
+      rawRpt2 !== undefined && rawRpt2 !== null && String(rawRpt2).trim()
+        ? formatDstarCall8(String(rawRpt2))
+        : callsign
+          ? formatDstarCall8(callsign, "G")
+          : null;
+    dvCode =
+      rawDvCode !== undefined && rawDvCode !== null && rawDvCode !== "" && Number.isFinite(Number(rawDvCode))
+        ? Math.max(0, Math.min(99, Math.round(Number(rawDvCode))))
+        : 0;
+  }
 
   const isGmrs = rxFreq >= 462.0 && rxFreq <= 468.0;
   const specialType = isGmrs ? "GMRS" : "REPEATERS";
@@ -342,6 +409,10 @@ function normalizeRepeaterRecord(raw: RawRepeaterRecord, index: number, allowedU
     specialType,
     colorCode: colorCode !== null && Number.isFinite(colorCode) ? colorCode : null,
     timeSlot: isDmr ? 1 : null,
+    urcall,
+    rpt1Call,
+    rpt2Call,
+    dvCode,
     comment: commentParts.join(" - "),
   });
 }
@@ -357,12 +428,70 @@ export interface CachedStateFileInfo {
   count: number;
 }
 
+export const DEFAULT_REPEATERBOOK_USER_AGENT = "W5CDN-RadioPlanner/0.6.0 (Amateur Radio Codeplug Studio)";
+
+function extractHttpErrorDetails(rawText: string): { errorCode?: string; detail?: string } {
+  const trimmed = (rawText || "").trim();
+  if (!trimmed) return {};
+
+  try {
+    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const pickStr = (val: unknown): string | undefined =>
+        typeof val === "string" && val.trim() ? val.trim() : undefined;
+      const errorCode = pickStr(parsed.error_code) ?? pickStr(parsed.code);
+      const parts: string[] = [];
+      for (const candidate of [parsed.error, parsed.message, parsed.detail, parsed.reason]) {
+        const s = pickStr(candidate);
+        if (s && s !== errorCode && !parts.includes(s)) {
+          parts.push(s);
+        }
+      }
+      return {
+        errorCode,
+        detail: parts.length > 0 ? parts.join(" — ") : undefined,
+      };
+    }
+  } catch {
+    // Non-JSON response body
+  }
+
+  let snippet = trimmed;
+  if (/<[a-z][\s\S]*>/i.test(snippet)) {
+    const titleMatch = snippet.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    if (titleMatch && titleMatch[1].trim()) {
+      snippet = titleMatch[1].trim();
+    } else {
+      snippet = snippet.replace(/<[^>]+>/g, " ");
+    }
+  }
+  snippet = snippet.replace(/\s+/g, " ").trim();
+  if (snippet.length > 180) {
+    snippet = `${snippet.slice(0, 177)}...`;
+  }
+  return snippet ? { detail: snippet } : {};
+}
+
+/**
+ * Result payload returned when verifying a RepeaterBook API token.
+ */
+export interface RepeaterBookKeyTestResult {
+  ok: boolean;
+  message: string;
+  count?: number;
+  httpStatus?: number;
+  errorCode?: string;
+  detail?: string;
+  userAgent?: string;
+}
+
 /**
  * Encapsulates repeater book provider state, persistence, and domain operations.
  */
 export class RepeaterBookProvider {
   private cacheDir: string;
   apiKey: string | null;
+  userAgent: string | null;
   lastStatus: string;
   private maxAgeDays: number;
   private offlineOnly: boolean;
@@ -370,11 +499,13 @@ export class RepeaterBookProvider {
   constructor(opts?: {
     cacheDir?: string;
     apiKey?: string | null;
+    userAgent?: string | null;
     maxAgeDays?: number;
     offlineOnly?: boolean;
   }) {
     this.cacheDir = opts?.cacheDir ?? getCacheDir();
     this.apiKey = opts?.apiKey ?? null;
+    this.userAgent = opts?.userAgent ?? null;
     this.lastStatus = this.apiKey ? "CONFIGURED" : "NO_KEY";
     this.maxAgeDays = opts?.maxAgeDays ?? 30;
     this.offlineOnly = opts?.offlineOnly ?? false;
@@ -387,20 +518,33 @@ export class RepeaterBookProvider {
     return Boolean(this.apiKey && this.apiKey.trim().length > 0);
   }
 
-  async testApiKey(candidateKey?: string | null): Promise<{ ok: boolean; message: string; count?: number }> {
+  /**
+   * Resolves the effective User-Agent string sent to RepeaterBook API endpoints.
+   */
+  effectiveUserAgent(candidateUserAgent?: string | null): string {
+    const ua = (candidateUserAgent !== undefined ? candidateUserAgent : this.userAgent) || "";
+    return ua.trim() || DEFAULT_REPEATERBOOK_USER_AGENT;
+  }
+
+  async testApiKey(
+    candidateKey?: string | null,
+    candidateUserAgent?: string | null,
+  ): Promise<RepeaterBookKeyTestResult> {
     const keyToTest = (candidateKey !== undefined && candidateKey !== null ? candidateKey : this.apiKey || "").trim();
     if (!keyToTest) {
       return { ok: false, message: "Enter a RepeaterBook API Key first (or save one in Preferences)." };
     }
+    const ua = this.effectiveUserAgent(candidateUserAgent);
     if (this.offlineOnly) {
       return {
         ok: true,
+        userAgent: ua,
         message: "Offline test mode — RepeaterBook API key format accepted (live network check skipped).",
       };
     }
 
     const headers: Record<string, string> = {
-      "User-Agent": "W5CDN-RadioPlanner/0.2.0 (Amateur Radio Codeplug Studio)",
+      "User-Agent": ua,
       Accept: "application/json",
       "X-RB-App-Token": keyToTest,
     };
@@ -409,48 +553,94 @@ export class RepeaterBookProvider {
       // Delaware (FIPS 10) is a small, fast state export query for verifying token auth
       const url = "https://www.repeaterbook.com/api/export.php?state_id=10";
       const res = await fetch(url, { headers, signal: AbortSignal.timeout(8000) });
+      const text = await res.text().catch(() => "");
+
       if (res.status === 401 || res.status === 403) {
+        const parsedErr = extractHttpErrorDetails(text);
+        const wwwAuth = (res.headers.get("www-authenticate") || "").trim();
+        const detailText = parsedErr.detail || (wwwAuth ? `WWW-Authenticate: ${wwwAuth}` : undefined);
+        const serverReason =
+          parsedErr.errorCode && detailText
+            ? `[${parsedErr.errorCode}] ${detailText}`
+            : parsedErr.errorCode
+              ? `[${parsedErr.errorCode}]`
+              : detailText || "no error details returned in response body";
+        const statusLabel = res.statusText ? `HTTP ${res.status} ${res.statusText}` : `HTTP ${res.status}`;
+        const hint =
+          parsedErr.errorCode === "ua_mismatch"
+            ? `Your User-Agent must exactly match the User-Agent registered for this token in RepeaterBook API Apps. Sent User-Agent: "${ua}".`
+            : `Verify your RepeaterBook API token (sent via X-RB-App-Token) and ensure the User-Agent matches your registered RepeaterBook API application. Sent User-Agent: "${ua}".`;
+        const cleanServerReason = serverReason.replace(/\.+$/, "");
         return {
           ok: false,
-          message: `RepeaterBook rejected this API key (HTTP ${res.status} Unauthorized/Forbidden).`,
+          httpStatus: res.status,
+          errorCode: parsedErr.errorCode,
+          detail: detailText,
+          userAgent: ua,
+          message: `RepeaterBook rejected this request (${statusLabel}): ${cleanServerReason}.\n${hint}`,
         };
       }
       if (!res.ok) {
+        const parsedErr = extractHttpErrorDetails(text);
+        const serverReason =
+          parsedErr.errorCode && parsedErr.detail
+            ? `[${parsedErr.errorCode}] ${parsedErr.detail}`
+            : parsedErr.errorCode
+              ? `[${parsedErr.errorCode}]`
+              : parsedErr.detail;
+        const statusLabel = res.statusText ? `HTTP ${res.status} ${res.statusText}` : `HTTP ${res.status}`;
         return {
           ok: false,
-          message: `RepeaterBook API returned HTTP ${res.status}.`,
+          httpStatus: res.status,
+          errorCode: parsedErr.errorCode,
+          detail: parsedErr.detail,
+          userAgent: ua,
+          message: serverReason
+            ? `RepeaterBook API returned ${statusLabel}: ${serverReason}.`
+            : `RepeaterBook API returned ${statusLabel}.`,
         };
       }
-      const text = await res.text();
-      let body: { results?: unknown[]; count?: number; error?: string; message?: string } | null = null;
+      let body: { results?: unknown[]; count?: number; error?: string; error_code?: string; message?: string } | null = null;
       try {
-        body = JSON.parse(text) as { results?: unknown[]; count?: number; error?: string; message?: string };
+        body = JSON.parse(text) as { results?: unknown[]; count?: number; error?: string; error_code?: string; message?: string };
       } catch {
         return {
           ok: false,
+          httpStatus: res.status,
+          userAgent: ua,
           message: `RepeaterBook returned non-JSON response: ${text.slice(0, 120).trim()}`,
         };
       }
-      if (body && (body.error || body.message) && !Array.isArray(body.results)) {
+      if (body && (body.error || body.error_code || body.message) && !Array.isArray(body.results)) {
+        const errCode = body.error_code ? `[${body.error_code}] ` : "";
         return {
           ok: false,
-          message: `RepeaterBook API error: ${String(body.error || body.message)}`,
+          httpStatus: res.status,
+          errorCode: body.error_code,
+          detail: String(body.error || body.message || ""),
+          userAgent: ua,
+          message: `RepeaterBook API error: ${errCode}${String(body.error || body.message || "Unknown error")}`,
         };
       }
       if (!body || !Array.isArray(body.results)) {
         return {
           ok: false,
+          httpStatus: res.status,
+          userAgent: ua,
           message: "RepeaterBook API response did not contain a valid repeater results array.",
         };
       }
       return {
         ok: true,
+        httpStatus: res.status,
         count: body.results.length,
+        userAgent: ua,
         message: `RepeaterBook API key verified (${body.results.length} repeaters returned in test query).`,
       };
     } catch (err) {
       return {
         ok: false,
+        userAgent: ua,
         message: `Could not reach RepeaterBook API: ${err instanceof Error ? err.message : "Network error"}`,
       };
     }
@@ -493,10 +683,11 @@ export class RepeaterBookProvider {
   }
 
   /**
-   * Finds fresh cache file.
+   * Finds the most recent cached state file (fresh or stale fallback).
    * @param stateAbbr — state abbr input parameter.
+   * @param allowStale — when true, returns the newest cache file even if older than maxAgeDays.
    */
-  private findFreshCacheFile(stateAbbr: string): string | null {
+  private findCacheFile(stateAbbr: string, allowStale = false): string | null {
     if (!fs.existsSync(this.cacheDir)) return null;
     const prefix = `rb_${stateAbbr.toUpperCase()}_`;
     const files = fs
@@ -507,6 +698,7 @@ export class RepeaterBookProvider {
 
     if (files.length === 0) return null;
     const latest = path.join(this.cacheDir, files[0]);
+    if (allowStale) return latest;
     try {
       const stat = fs.statSync(latest);
       const ageDays = (Date.now() - stat.mtimeMs) / (1000 * 60 * 60 * 24);
@@ -523,14 +715,16 @@ export class RepeaterBookProvider {
    * Handles download state repeaters asynchronously.
    * @param stateAbbr — state abbr input parameter.
    */
-  private async downloadStateRepeaters(stateAbbr: string): Promise<RawRepeaterRecord[] | null> {
-    if (this.offlineOnly) return null;
+  private async downloadStateRepeaters(
+    stateAbbr: string,
+  ): Promise<{ records: RawRepeaterRecord[] | null; error?: string }> {
+    if (this.offlineOnly) return { records: null };
     const geo = loadStateGeo();
     const fips = geo.STATE_TO_FIPS[stateAbbr.toUpperCase()];
-    if (!fips) return null;
+    if (!fips) return { records: null };
 
     const headers: Record<string, string> = {
-      "User-Agent": "W5CDN-RadioPlanner/0.2.0 (Amateur Radio Codeplug Studio)",
+      "User-Agent": this.effectiveUserAgent(),
       Accept: "application/json",
     };
     if (this.apiKey) {
@@ -538,19 +732,33 @@ export class RepeaterBookProvider {
     }
 
     try {
-      const url = `https://www.repeaterbook.com/api/export.php?state_id=${encodeURIComponent(fips)}`;
-      const res = await fetch(url, { headers, signal: AbortSignal.timeout(8000) });
-      if (!res.ok) return null;
+      const url = fips.startsWith("CA")
+        ? `https://www.repeaterbook.com/api/export.php?state_id=${encodeURIComponent(fips)}&country=Canada`
+        : `https://www.repeaterbook.com/api/export.php?state_id=${encodeURIComponent(fips)}`;
+      const res = await fetch(url, { headers, signal: AbortSignal.timeout(20000) });
+      if (!res.ok) {
+        const errText = await res.text().catch(() => "");
+        const parsedErr = extractHttpErrorDetails(errText);
+        const detail =
+          parsedErr.errorCode && parsedErr.detail
+            ? `[${parsedErr.errorCode}] ${parsedErr.detail}`
+            : parsedErr.errorCode
+              ? `[${parsedErr.errorCode}]`
+              : parsedErr.detail || res.statusText || "request rejected";
+        return { records: null, error: `HTTP ${res.status} (${detail})` };
+      }
       const body = (await res.json()) as { results?: RawRepeaterRecord[] };
-      if (!body || !Array.isArray(body.results)) return null;
+      if (!body || !Array.isArray(body.results)) {
+        return { records: null, error: "unexpected response format" };
+      }
 
       fs.mkdirSync(this.cacheDir, { recursive: true });
       const dateStr = new Date().toISOString().slice(0, 10);
       const outPath = path.join(this.cacheDir, `rb_${stateAbbr.toUpperCase()}_${dateStr}.json`);
       fs.writeFileSync(outPath, JSON.stringify(body.results), "utf-8");
-      return body.results;
-    } catch {
-      return null;
+      return { records: body.results };
+    } catch (err) {
+      return { records: null, error: err instanceof Error ? err.message : "network error" };
     }
   }
 
@@ -570,8 +778,9 @@ export class RepeaterBookProvider {
     );
 
     let gotLiveOrCache = false;
+    const failedStates: string[] = [];
     for (const st of normalizedStates) {
-      const cacheFile = this.findFreshCacheFile(st);
+      const cacheFile = this.findCacheFile(st, false);
       if (cacheFile) {
         try {
           const parsed = JSON.parse(fs.readFileSync(cacheFile, "utf-8")) as RawRepeaterRecord[];
@@ -587,11 +796,37 @@ export class RepeaterBookProvider {
       }
 
       const live = await this.downloadStateRepeaters(st);
-      if (live && live.length > 0) {
-        rawRecords.push(...live);
+      if (live.records && live.records.length > 0) {
+        rawRecords.push(...live.records);
         sources.push(`live:${st}`);
         gotLiveOrCache = true;
+        continue;
       }
+
+      // Fall back to stale disk cache for this state if live download failed
+      const staleFile = this.findCacheFile(st, true);
+      if (staleFile) {
+        try {
+          const parsed = JSON.parse(fs.readFileSync(staleFile, "utf-8")) as RawRepeaterRecord[];
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            rawRecords.push(...parsed);
+            sources.push(`stale_cache:${st}`);
+            gotLiveOrCache = true;
+            warnings.push(`Using older cached RepeaterBook dataset for ${st}${live.error ? ` (live refresh failed: ${live.error})` : ""}.`);
+            continue;
+          }
+        } catch {
+          // Ignore corrupt stale cache
+        }
+      }
+
+      if (live.error) {
+        failedStates.push(`${st}: ${live.error}`);
+      }
+    }
+
+    if (failedStates.length > 0 && !this.offlineOnly) {
+      warnings.push(`RepeaterBook live download failed for ${failedStates.join("; ")}.`);
     }
 
     // Always merge offline dataset when live/cache wasn't available for all requested states
