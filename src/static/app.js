@@ -2132,6 +2132,7 @@
           <div class="recipe-card-actions">
             <button type="button" class="btn btn-primary btn-xs" data-recipe-action="load">▶ Load in Builder</button>
             <div class="plan-actions">
+              <button type="button" class="btn btn-xs" data-recipe-action="save-template" title="Save this recipe's channels as a reusable Preset Template">→ Template</button>
               <button type="button" class="btn btn-xs" data-recipe-action="export" title="Export YAML copy for hand-editing">YAML</button>
               <button type="button" class="btn btn-danger btn-xs" data-recipe-action="delete">Delete</button>
             </div>
@@ -2228,8 +2229,30 @@
     const modes = ["FM", "NFM", "AM", "DMR", "DV", "USB", "LSB", "CW"];
     const powers = ["High", "Mid", "Low"];
     const toneModes = ["None", "Tone", "TSQL", "DCS"];
+    const extraMeta = {};
+    for (const k of [
+      "callsign",
+      "city",
+      "state",
+      "lat",
+      "lon",
+      "colorCode",
+      "timeSlot",
+      "dmrId",
+      "contact",
+      "urcall",
+      "rpt1Call",
+      "rpt2Call",
+      "dvSquelch",
+      "dvCode",
+    ]) {
+      if (ch[k] !== undefined && ch[k] !== null && ch[k] !== "") {
+        extraMeta[k] = ch[k];
+      }
+    }
+    const metaAttr = Object.keys(extraMeta).length ? ` data-tpl-meta="${escHtml(JSON.stringify(extraMeta))}"` : "";
     return `
-      <tr class="tpl-sheet-row">
+      <tr class="tpl-sheet-row"${metaAttr}>
         <td>
           <div class="row-actions">
             <button type="button" class="btn btn-ghost btn-xs" data-tpl-row="up" title="Move Up">▲</button>
@@ -3253,6 +3276,7 @@
     "templateImportBackdrop",
     "radioEditorBackdrop",
     "saveRecipeBackdrop",
+    "saveRecipeAsTemplateBackdrop",
     "nwsAlertsBackdrop",
     "shortcutsBackdrop",
     "recipesDrawerBackdrop",
@@ -3644,6 +3668,147 @@
     };
     $("btnPlanSaveRecipe").addEventListener("click", openSaveRecipeModal);
     $("btnDrawerSaveRecipe").addEventListener("click", openSaveRecipeModal);
+
+    // Save Recipe / Active Plan as Preset Template Modal
+    const slugifyTemplateId = (raw) =>
+      String(raw || "")
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "_")
+        .replace(/^_+|_+$/g, "")
+        .slice(0, 64);
+
+    const defaultTagForMode = (mode) => {
+      const up = String(mode || "").toUpperCase();
+      if (up === "ROUTE_CORRIDOR") return "ROUTE";
+      if (up === "PROXIMITY_SEARCH") return "PROX";
+      if (up === "AVIATION_PLANNER") return "AIR";
+      return "RECIPE";
+    };
+
+    const isEmbeddedTemplateCh = (ch) => {
+      if (ch.specialType === "CALLING" || ch.specialType === "CUSTOM") return true;
+      if ((ch.specialType === "WX" || ch.specialType === "GMRS") && (ch.lat === null || ch.lat === undefined) && (ch.lon === null || ch.lon === undefined)) {
+        return true;
+      }
+      return false;
+    };
+
+    let saveTplIdTouched = false;
+    const syncSaveTplOverwriteHint = () => {
+      const slug = slugifyTemplateId($("saveTplId").value);
+      const exists = Boolean(slug && state.templates.some((t) => t.id === slug));
+      $("saveTplOverwriteHint").classList.toggle("hidden", !exists);
+    };
+
+    const openSaveAsTemplateModal = (savedRecipeItem = null) => {
+      saveTplIdTouched = false;
+      $("saveTplInsertSequence").checked = false;
+      $("saveTplOpenEditor").checked = false;
+
+      if (savedRecipeItem) {
+        const defaultName = savedRecipeItem.name || savedRecipeItem.filename.replace(/\.(yaml|yml)$/i, "");
+        $("saveTplSourceRecipe").value = savedRecipeItem.filename;
+        $("saveTplSourceInfo").textContent = `Source: Saved Recipe (${savedRecipeItem.filename}) • Resolves channels on save`;
+        $("saveTplName").value = defaultName;
+        $("saveTplId").value = slugifyTemplateId(defaultName) || "recipe_template";
+        $("saveTplTag").value = defaultTagForMode(savedRecipeItem.mode);
+        $("saveTplColor").value = "#10b981";
+        $("saveTplDesc").value = savedRecipeItem.description || `Saved from recipe ${savedRecipeItem.filename}`;
+        $("saveTplScopePrimaryLabel").textContent = "Primary recipe channels only (excludes Calling, WX & template blocks)";
+        $("saveTplScopeAllLabel").textContent = "All assembled channels (includes Calling, WX & template blocks)";
+        const isPresetOnly = String(savedRecipeItem.mode || "").toUpperCase() === "PRESET_TEMPLATES";
+        $("saveTplScopePrimary").checked = !isPresetOnly;
+        $("saveTplScopeAll").checked = isPresetOnly;
+      } else {
+        if (!state.activePlan) {
+          toast("Assemble a plan before saving as a template", "error");
+          return;
+        }
+        const rec = state.activePlan.recipe || {};
+        const channels = state.activePlan.codeplug?.channels || [];
+        const totalCount = channels.length;
+        const primaryCount = channels.filter((c) => !isEmbeddedTemplateCh(c)).length;
+        const defaultName = rec.name || "Saved_Plan_Template";
+        $("saveTplSourceRecipe").value = "";
+        $("saveTplSourceInfo").textContent = `Source: Active Plan (${rec.mode || "PLAN"}) • ${primaryCount} primary / ${totalCount} total channels`;
+        $("saveTplName").value = defaultName;
+        $("saveTplId").value = slugifyTemplateId(defaultName) || "plan_template";
+        $("saveTplTag").value = defaultTagForMode(rec.mode);
+        $("saveTplColor").value = "#10b981";
+        $("saveTplDesc").value = rec.description || state.activePlan.summary?.subtitle || "";
+        $("saveTplScopePrimaryLabel").textContent = `Primary recipe channels only (${primaryCount} ch — excludes Calling, WX & template blocks)`;
+        $("saveTplScopeAllLabel").textContent = `All assembled channels (${totalCount} ch — entire current codeplug)`;
+        $("saveTplScopePrimary").checked = primaryCount > 0;
+        $("saveTplScopeAll").checked = primaryCount === 0;
+      }
+
+      syncSaveTplOverwriteHint();
+      $("saveRecipeAsTemplateBackdrop").classList.remove("hidden");
+      $("saveTplName").focus();
+      $("saveTplName").select();
+    };
+
+    $("btnPlanSaveTemplate").addEventListener("click", () => openSaveAsTemplateModal(null));
+    $("saveTplName").addEventListener("input", () => {
+      if (!saveTplIdTouched) {
+        $("saveTplId").value = slugifyTemplateId($("saveTplName").value);
+        syncSaveTplOverwriteHint();
+      }
+    });
+    $("saveTplId").addEventListener("input", () => {
+      saveTplIdTouched = true;
+      syncSaveTplOverwriteHint();
+    });
+    $("saveRecipeAsTemplateForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const submitBtn = $("btnConfirmSaveAsTemplate");
+      const prevText = submitBtn.textContent;
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Saving...";
+      try {
+        const sourceRecipe = $("saveTplSourceRecipe").value.trim();
+        const scope = $("saveTplScopeAll").checked ? "all" : "primary";
+        const payload = {
+          id: slugifyTemplateId($("saveTplId").value.trim()),
+          name: $("saveTplName").value.trim(),
+          tagText: $("saveTplTag").value.trim().toUpperCase() || "RECIPE",
+          tagColorHex: $("saveTplColor").value || "#10b981",
+          description: $("saveTplDesc").value.trim(),
+          scope,
+        };
+        const endpoint = sourceRecipe
+          ? `/api/recipes/${encodeURIComponent(sourceRecipe)}/save-as-template`
+          : "/api/plan/save-as-template";
+        const res = await api(endpoint, {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        state.templates = res.templates || state.templates;
+        renderTemplatesPanel();
+        if ($("saveTplInsertSequence").checked && res.id) {
+          const seqKey = `TEMPLATE:${res.id}`;
+          if (!state.sequenceOrder.includes(seqKey)) {
+            state.sequenceOrder.push(seqKey);
+            renderSequenceList();
+          }
+        }
+        $("saveRecipeAsTemplateBackdrop").classList.add("hidden");
+        toast(res.message || `Saved template '${payload.name}'`, "success");
+        if ($("saveTplOpenEditor").checked && res.id) {
+          const savedTpl = state.templates.find((t) => t.id === res.id) || null;
+          if (savedTpl) {
+            toggleRecipesDrawer(false);
+            openTemplateEditorModal(savedTpl);
+          }
+        }
+      } catch (err) {
+        toast(`Save as template failed: ${err.message}`, "error");
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = prevText;
+      }
+    });
     $("saveRecipeForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       try {
@@ -3867,6 +4032,11 @@
         } catch (err) {
           toast(`Load failed: ${err.message}`, "error");
         }
+      } else if (btn.dataset.recipeAction === "save-template") {
+        const recItem = state.recipes.find((r) => r.filename === filename);
+        if (recItem) {
+          openSaveAsTemplateModal(recItem);
+        }
       } else if (btn.dataset.recipeAction === "export") {
         try {
           const resp = await fetch(`/api/recipes/${encodeURIComponent(filename)}/export`);
@@ -3987,17 +4157,28 @@
     });
     $("templateEditorForm").addEventListener("submit", async (e) => {
       e.preventDefault();
-      const rows = Array.from($("tplEditorTbody").querySelectorAll("tr.tpl-sheet-row")).map((tr) => ({
-        name: tr.querySelector('[data-f="name"]').value.trim(),
-        rxFreq: Number(tr.querySelector('[data-f="rxFreq"]').value),
-        offsetDir: tr.querySelector('[data-f="offsetDir"]').value,
-        offset: Number(tr.querySelector('[data-f="offset"]').value || 0),
-        mode: tr.querySelector('[data-f="mode"]').value,
-        power: tr.querySelector('[data-f="power"]').value,
-        toneMode: tr.querySelector('[data-f="toneMode"]').value,
-        toneVal: tr.querySelector('[data-f="toneVal"]').value.trim() || "None",
-        comment: tr.querySelector('[data-f="comment"]').value.trim(),
-      }));
+      const rows = Array.from($("tplEditorTbody").querySelectorAll("tr.tpl-sheet-row")).map((tr) => {
+        let extraMeta = {};
+        if (tr.dataset.tplMeta) {
+          try {
+            extraMeta = JSON.parse(tr.dataset.tplMeta);
+          } catch {
+            extraMeta = {};
+          }
+        }
+        return {
+          ...extraMeta,
+          name: tr.querySelector('[data-f="name"]').value.trim(),
+          rxFreq: Number(tr.querySelector('[data-f="rxFreq"]').value),
+          offsetDir: tr.querySelector('[data-f="offsetDir"]').value,
+          offset: Number(tr.querySelector('[data-f="offset"]').value || 0),
+          mode: tr.querySelector('[data-f="mode"]').value,
+          power: tr.querySelector('[data-f="power"]').value,
+          toneMode: tr.querySelector('[data-f="toneMode"]').value,
+          toneVal: tr.querySelector('[data-f="toneVal"]').value.trim() || "None",
+          comment: tr.querySelector('[data-f="comment"]').value.trim(),
+        };
+      });
       try {
         const savedId = $("tplEditId").value.trim();
         const res = await api("/api/templates", {

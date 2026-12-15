@@ -41,6 +41,8 @@ describe("UI Integrity & Offline Assets", () => {
     expect(js).toContain("window.desktopApi");
     expect(js).toContain("/api/radios/import");
     expect(js).toContain("/api/workspace/reload");
+    expect(js).toContain("/api/plan/save-as-template");
+    expect(js).toContain("/save-as-template");
   });
 
   it("includes all 9 W5CDN Suite cockpit themes and required hand-edit UI controls in index.html", () => {
@@ -99,6 +101,11 @@ describe("UI Integrity & Offline Assets", () => {
       "prefDefaultDstarPresets",
       "editChDvSquelch",
       "editChDstarPresetChips",
+      "btnPlanSaveTemplate",
+      "saveRecipeAsTemplateBackdrop",
+      "saveRecipeAsTemplateForm",
+      "saveTplScopePrimary",
+      "saveTplScopeAll",
       "channelsTbody",
       "planLeafletMap",
     ];

@@ -181,6 +181,33 @@ async function run() {
     await page.waitForSelector("#saveRecipeBackdrop", { state: "hidden" });
     assert.equal(await page.locator("#planTitle").textContent(), "Custom_Corridor_Name");
 
+    // Verify Save as Template from Active Plan header
+    await page.click("#btnPlanSaveTemplate");
+    await page.waitForSelector("#saveRecipeAsTemplateBackdrop:not(.hidden)");
+    assert.equal(await page.locator("#saveTplName").inputValue(), "Custom_Corridor_Name");
+    assert.equal(await page.locator("#saveTplId").inputValue(), "custom_corridor_name");
+    await page.fill("#saveTplName", "Custom Corridor Template");
+    assert.equal(await page.locator("#saveTplId").inputValue(), "custom_corridor_template");
+    await page.click("#btnConfirmSaveAsTemplate");
+    await page.waitForSelector("#saveRecipeAsTemplateBackdrop", { state: "hidden" });
+    const tplPickerHasSaved = await page.locator('#addTemplateSelect option[value="TEMPLATE:custom_corridor_template"]').count();
+    assert.equal(tplPickerHasSaved, 1, "Saved template from active plan should appear in Plan Builder template picker");
+
+    // Verify Save as Template from Saved Recipes Drawer
+    await page.click("#btnToggleRecipes");
+    await page.waitForSelector("#recipesDrawerBackdrop:not(.hidden)");
+    const saveFromRecipeBtn = page.locator('#recipesList [data-recipe-action="save-template"]').first();
+    assert.ok(await saveFromRecipeBtn.isVisible(), "Saved recipe card should expose '→ Template' button");
+    await saveFromRecipeBtn.click();
+    await page.waitForSelector("#saveRecipeAsTemplateBackdrop:not(.hidden)");
+    await page.fill("#saveTplName", "Saved Recipe Snapshot");
+    await page.click("#btnConfirmSaveAsTemplate");
+    await page.waitForSelector("#saveRecipeAsTemplateBackdrop", { state: "hidden" });
+    const tplPickerHasRecipeSnap = await page.locator('#addTemplateSelect option[value="TEMPLATE:saved_recipe_snapshot"]').count();
+    assert.equal(tplPickerHasRecipeSnap, 1, "Saved template from Saved Recipes drawer should appear in template picker");
+    await page.click("#btnCloseRecipesDrawer");
+    await page.waitForSelector("#recipesDrawerBackdrop", { state: "hidden" });
+
     // 2. Switch target radio live
     await page.selectOption("#targetRadioSelect", "btech_dmr6x2");
     await page.waitForTimeout(400);

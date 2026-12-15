@@ -58,6 +58,7 @@ import {
   RadioPlannerRecipe,
   TargetRadioSpec,
   TemplateChannelItem,
+  radioChannelToTemplateItem,
   resolveCockpitTheme,
   resolveUiFont,
   sanitizePanelLayout,
@@ -453,6 +454,20 @@ function renumberChannels(channels: RadioChannel[], startSlot: number): RadioCha
   return channels.map((ch, idx) => ({ ...ch, number: startSlot + idx }));
 }
 
+function isEmbeddedTemplateChannel(ch: RadioChannel): boolean {
+  if (ch.specialType === "CALLING" || ch.specialType === "CUSTOM") return true;
+  if ((ch.specialType === "WX" || ch.specialType === "GMRS") && ch.lat === null && ch.lon === null) return true;
+  return false;
+}
+
+function defaultTagForRecipeMode(mode: string): string {
+  const up = String(mode || "").toUpperCase();
+  if (up === "ROUTE_CORRIDOR") return "ROUTE";
+  if (up === "PROXIMITY_SEARCH") return "PROX";
+  if (up === "AVIATION_PLANNER") return "AIR";
+  return "RECIPE";
+}
+
 function parseNetLoggerJsonToTemplate(opts: {
   cleanId: string;
   name: string;
@@ -818,7 +833,7 @@ export class ApiRouter {
         else if (ch.rxFreq - txF > 0.0001) effDir = "-";
         const effTone =
           ch.toneMode === "DCS" ? ch.dcs : ch.toneMode === "Tone" || ch.toneMode === "TSQL" ? ch.ctcss : "None";
-        return {
+        const row: Record<string, unknown> = {
           name: ch.name,
           rxFreq: ch.rxFreq,
           txFreq: txF,
@@ -830,6 +845,21 @@ export class ApiRouter {
           toneVal: effTone,
           comment: ch.comment,
         };
+        if (ch.callsign) row.callsign = ch.callsign;
+        if (ch.city) row.city = ch.city;
+        if (ch.state) row.state = ch.state;
+        if (ch.lat !== null && ch.lat !== undefined) row.lat = ch.lat;
+        if (ch.lon !== null && ch.lon !== undefined) row.lon = ch.lon;
+        if (ch.colorCode !== null && ch.colorCode !== undefined) row.colorCode = ch.colorCode;
+        if (ch.timeSlot !== null && ch.timeSlot !== undefined) row.timeSlot = ch.timeSlot;
+        if (ch.dmrId) row.dmrId = ch.dmrId;
+        if (ch.contact) row.contact = ch.contact;
+        if (ch.urcall) row.urcall = ch.urcall;
+        if (ch.rpt1Call) row.rpt1Call = ch.rpt1Call;
+        if (ch.rpt2Call) row.rpt2Call = ch.rpt2Call;
+        if (ch.dvSquelch) row.dvSquelch = ch.dvSquelch;
+        if (ch.dvCode !== null && ch.dvCode !== undefined) row.dvCode = ch.dvCode;
+        return row;
       });
       return {
         id: tpl.id,
@@ -1307,6 +1337,10 @@ export class ApiRouter {
         return jsonResponse(await this.handlePlanGenerate(parseJsonBody(req.bodyText)));
       }
 
+      if (method === "POST" && p === "/api/plan/save-as-template") {
+        return jsonResponse(this.handleSavePlanAsTemplate(parseJsonBody(req.bodyText)));
+      }
+
       // ─── Codeplug Operations ──────────────────────────────────────────────
       if (method === "POST" && p === "/api/codeplug/update") {
         return jsonResponse(this.handleCodeplugUpdate(parseJsonBody(req.bodyText)));
@@ -1398,6 +1432,12 @@ export class ApiRouter {
           recipe: imported.recipe,
           recipes: this.serializeRecipes(),
         });
+      }
+
+      const recipeSaveTemplateMatch = p.match(/^\/api\/recipes\/([^/]+)\/save-as-template$/);
+      if (method === "POST" && recipeSaveTemplateMatch) {
+        const fname = decodeURIComponent(recipeSaveTemplateMatch[1]);
+        return jsonResponse(await this.handleSaveRecipeAsTemplate(fname, parseJsonBody(req.bodyText)));
       }
 
       const recipeExportMatch = p.match(/^\/api\/recipes\/([^/]+)\/export$/);
@@ -2779,7 +2819,7 @@ export class ApiRouter {
         rxDcs = dcs;
       }
 
-      return {
+      const tplCh: TemplateChannelItem = {
         name: cleanSingleLine(item.name ?? `CH ${idx + 1}`, 64) || `CH ${idx + 1}`,
         rxFreq: rx,
         txFreq: tx,
@@ -2797,6 +2837,34 @@ export class ApiRouter {
         specialType: null,
         comment: cleanSingleLine(item.comment ?? "", 240),
       };
+      if (typeof item.callsign === "string" && item.callsign.trim()) {
+        tplCh.callsign = cleanSingleLine(item.callsign, 16).toUpperCase();
+      }
+      if (typeof item.city === "string" && item.city.trim()) {
+        tplCh.city = cleanSingleLine(item.city, 64);
+      }
+      if (typeof item.state === "string" && item.state.trim()) {
+        tplCh.state = cleanSingleLine(item.state, 8).toUpperCase();
+      }
+      const latNum = item.lat !== undefined && item.lat !== null && item.lat !== "" ? Number(item.lat) : NaN;
+      const lonNum = item.lon !== undefined && item.lon !== null && item.lon !== "" ? Number(item.lon) : NaN;
+      if (Number.isFinite(latNum) && Number.isFinite(lonNum) && latNum >= -90 && latNum <= 90 && lonNum >= -180 && lonNum <= 180) {
+        tplCh.lat = Number(latNum.toFixed(5));
+        tplCh.lon = Number(lonNum.toFixed(5));
+      }
+      const ccNum = item.colorCode !== undefined && item.colorCode !== null && item.colorCode !== "" ? Number(item.colorCode) : NaN;
+      if (Number.isFinite(ccNum)) tplCh.colorCode = Math.round(ccNum);
+      const tsNum = item.timeSlot !== undefined && item.timeSlot !== null && item.timeSlot !== "" ? Number(item.timeSlot) : NaN;
+      if (Number.isFinite(tsNum)) tplCh.timeSlot = Math.round(tsNum);
+      if (typeof item.dmrId === "string" && item.dmrId.trim()) tplCh.dmrId = cleanSingleLine(item.dmrId, 32);
+      if (typeof item.contact === "string" && item.contact.trim()) tplCh.contact = cleanSingleLine(item.contact, 64);
+      if (typeof item.urcall === "string" && item.urcall.trim()) tplCh.urcall = formatDstarUrcall(item.urcall);
+      if (typeof item.rpt1Call === "string" && item.rpt1Call.trim()) tplCh.rpt1Call = formatDstarCall8(item.rpt1Call);
+      if (typeof item.rpt2Call === "string" && item.rpt2Call.trim()) tplCh.rpt2Call = formatDstarCall8(item.rpt2Call);
+      if (typeof item.dvSquelch === "string" && item.dvSquelch.trim()) tplCh.dvSquelch = cleanSingleLine(item.dvSquelch, 16);
+      const dvCodeNum = item.dvCode !== undefined && item.dvCode !== null && item.dvCode !== "" ? Number(item.dvCode) : NaN;
+      if (Number.isFinite(dvCodeNum)) tplCh.dvCode = Math.max(0, Math.min(99, Math.round(dvCodeNum)));
+      return tplCh;
     });
 
     const tpl: PresetTemplateFile = {
@@ -2816,6 +2884,269 @@ export class ApiRouter {
       id: cleanId,
       filename: path.basename(dest),
       message: `Saved ${items.length} channel(s) to template ${path.basename(dest)}`,
+      templates: this.serializeTemplates(),
+    };
+  }
+
+  /**
+   * Saves the active plan's assembled channels as a reusable Preset Template YAML.
+   */
+  private handleSavePlanAsTemplate(body: Record<string, unknown>): Record<string, unknown> {
+    const sess = this.workspace.session;
+    if (!sess.recipe || !sess.codeplug || !sess.radio_spec) {
+      throw new ApiError(400, "No active plan to save as a template.");
+    }
+
+    const scope = String(body.scope ?? "primary").trim().toLowerCase() === "all" ? "all" : "primary";
+    const hasAlignedRaw = sess.raw_channels.length === sess.codeplug.channels.length;
+    const paired = sess.codeplug.channels.map((ch, idx) => {
+      const rawCh = hasAlignedRaw ? sess.raw_channels[idx] : null;
+      const fullName =
+        rawCh && Math.abs(rawCh.rxFreq - ch.rxFreq) < 1e-4 && rawCh.name.trim()
+          ? rawCh.name
+          : ch.name;
+      return { ch, fullName };
+    });
+
+    const selected = scope === "primary" ? paired.filter(({ ch }) => !isEmbeddedTemplateChannel(ch)) : paired;
+    if (selected.length === 0) {
+      if (scope === "primary" && paired.length > 0) {
+        throw new ApiError(
+          400,
+          "No primary recipe channels found in the active plan. Choose 'All assembled channels' to include template blocks.",
+        );
+      }
+      throw new ApiError(400, "Active plan has no channels to save as a template.");
+    }
+
+    const displayName = cleanSingleLine(body.name ?? sess.recipe.name, 100) || sess.recipe.name || "Recipe Template";
+    const cleanId = sanitizeSlug(String(body.id ?? displayName), "");
+    if (!cleanId) {
+      throw new ApiError(400, "Template ID slug is required.");
+    }
+
+    const defaultDesc =
+      sess.recipe.description ||
+      (typeof sess.summary_data?.subtitle === "string" ? sess.summary_data.subtitle : "") ||
+      `Saved from ${sess.recipe.mode} plan '${sess.recipe.name}'`;
+    const description = cleanSingleLine(body.description !== undefined ? body.description : defaultDesc, 240);
+    const tagText =
+      cleanSingleLine(body.tagText ?? defaultTagForRecipeMode(sess.recipe.mode), 24).toUpperCase() || "RECIPE";
+    const rawColor = cleanSingleLine(body.tagColorHex ?? "#10b981", 16);
+    const tagColorHex = /^#[0-9a-fA-F]{3,8}$/.test(rawColor) ? rawColor : "#10b981";
+
+    const tpl: PresetTemplateFile = {
+      id: cleanId,
+      name: displayName,
+      description,
+      tagText,
+      tagColorHex,
+      channels: selected.map(({ ch, fullName }) => radioChannelToTemplateItem(ch, { name: fullName })),
+      fileName: null,
+      rawCsvContent: null,
+    };
+
+    const dest = this.workspace.templateMgr.saveTemplate(tpl);
+    return {
+      saved: true,
+      id: tpl.id,
+      filename: path.basename(dest),
+      channel_count: tpl.channels.length,
+      scope,
+      message: `Saved template '${tpl.name}' (${tpl.channels.length} channels) to ${path.basename(dest)}`,
+      templates: this.serializeTemplates(),
+    };
+  }
+
+  /**
+   * Resolves a saved YAML recipe without altering the active session and saves its channels as a Preset Template YAML.
+   */
+  private async handleSaveRecipeAsTemplate(
+    filename: string,
+    body: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    const item = this.workspace.recipeMgr.getRecipe(filename);
+    const recipe = item.recipe;
+    const scope = String(body.scope ?? "primary").trim().toLowerCase() === "all" ? "all" : "primary";
+
+    const includeSimplex = recipe.radio_target.include_simplex !== false;
+    const repeaterAccess =
+      recipe.radio_target.repeater_access && recipe.radio_target.repeater_access.length > 0
+        ? recipe.radio_target.repeater_access.map((a) => String(a).trim().toUpperCase()).filter(Boolean)
+        : ["OPEN"];
+
+    let primaryChannels: RadioChannel[] = [];
+    let primaryBlockKey = "ROUTE_PLAN";
+
+    if (recipe.mode === "ROUTE_CORRIDOR" && recipe.corridor) {
+      primaryBlockKey = "ROUTE_PLAN";
+      const waypoints = recipe.corridor.waypoints.map((w) => cleanSingleLine(w, 120)).filter(Boolean);
+      const corridorWidth = Math.max(1, Math.min(200, Number(recipe.corridor.corridor_width_miles || 25)));
+      const resolvedPts: Array<{ name: string; lat: number; lon: number }> = [];
+      for (const wp of waypoints) {
+        const coords = await this.workspace.geocoder.geocode(wp);
+        if (coords) resolvedPts.push({ name: wp, lat: coords[0], lon: coords[1] });
+      }
+      if (resolvedPts.length < 2) {
+        throw new ApiError(400, `Could not geocode at least 2 waypoints from saved recipe '${recipe.name}'.`);
+      }
+      const routeCoords: Array<[number, number]> = resolvedPts.map((pt) => [pt.lat, pt.lon]);
+      const routeStates = identifyStatesForRoute(routeCoords, corridorWidth, waypoints);
+      const rbRes = await this.workspace.repeaterProvider.getRepeatersForStates(routeStates, {
+        allowedUse: repeaterAccess,
+        includeGmrs: true,
+      });
+      const candidates = includeSimplex
+        ? rbRes.channels
+        : rbRes.channels.filter((ch) => !channelIsSimplex(ch));
+      const matches = RouteCorridorEngine.filterAndOrder(candidates, routeCoords, corridorWidth);
+      const wxMatches = RouteCorridorEngine.filterAndOrder(
+        getOfflineWxStations(),
+        routeCoords,
+        Math.max(corridorWidth, 45),
+      );
+      primaryChannels = [...matches.map((m) => m.channel), ...wxMatches.map((m) => m.channel)];
+    } else if (recipe.mode === "PROXIMITY_SEARCH" && recipe.proximity) {
+      primaryBlockKey = "PROXIMITY_PLAN";
+      const centerLoc = cleanSingleLine(recipe.proximity.center_location, 120);
+      const radiusMiles = Math.max(1, Math.min(300, Number(recipe.proximity.radius_miles || 50)));
+      const centerCoords = await this.workspace.geocoder.geocode(centerLoc);
+      if (!centerCoords) {
+        throw new ApiError(400, `Could not geocode center location '${centerLoc}' from saved recipe '${recipe.name}'.`);
+      }
+      const proxStates = identifyStatesForProximity(centerCoords[0], centerCoords[1], radiusMiles, centerLoc);
+      const rbRes = await this.workspace.repeaterProvider.getRepeatersForStates(proxStates, {
+        allowedUse: repeaterAccess,
+        includeGmrs: true,
+      });
+      const candidates = includeSimplex
+        ? rbRes.channels
+        : rbRes.channels.filter((ch) => !channelIsSimplex(ch));
+      const matches = ProximityEngine.filterAndOrder(candidates, centerCoords[0], centerCoords[1], radiusMiles);
+      const wxMatches = ProximityEngine.filterAndOrder(
+        getOfflineWxStations(),
+        centerCoords[0],
+        centerCoords[1],
+        Math.max(radiusMiles, 50),
+      );
+      primaryChannels = [...matches.map((m) => m.channel), ...wxMatches.map((m) => m.channel)];
+    } else if (recipe.mode === "AVIATION_PLANNER" && recipe.aviation) {
+      primaryBlockKey = "AVIATION_BLOCK";
+      const centerLoc = cleanSingleLine(recipe.aviation.center_location, 120);
+      const radiusMiles = Math.max(1, Math.min(300, Number(recipe.aviation.radius_miles || 35)));
+      const centerCoords = await this.workspace.geocoder.geocode(centerLoc);
+      if (!centerCoords) {
+        throw new ApiError(400, `Could not geocode center location '${centerLoc}' from saved recipe '${recipe.name}'.`);
+      }
+      const engine = new AviationEngine(this.workspace.airportsProvider);
+      primaryChannels = engine.discover(centerCoords[0], centerCoords[1], radiusMiles).channels;
+    }
+
+    const defaultAllBands = ["10m", "6m", "2m", "1.25m", "70cm", "23cm", "GMRS", "Airband", "WX"];
+    const defaultAllModes = ["FM", "NFM", "AM", "DMR", "DV", "USB", "LSB", "CW"];
+    const recipeBands =
+      recipe.radio_target.bands && recipe.radio_target.bands.length > 0
+        ? Array.from(
+            new Set(
+              recipe.mode === "AVIATION_PLANNER"
+                ? [...recipe.radio_target.bands, "Airband"]
+                : recipe.radio_target.bands,
+            ),
+          )
+        : defaultAllBands;
+    const recipeModes =
+      recipe.radio_target.modes && recipe.radio_target.modes.length > 0
+        ? Array.from(
+            new Set(
+              recipe.mode === "AVIATION_PLANNER"
+                ? [...recipe.radio_target.modes, "AM"]
+                : recipe.radio_target.modes,
+            ),
+          )
+        : defaultAllModes;
+
+    const wideSpec: TargetRadioSpec = {
+      id: "recipe_template_export",
+      brand: "Generic",
+      model: "Template",
+      description: "Radio-agnostic template assembly spec",
+      startChannel: 1,
+      maxChannels: 10000,
+      maxNameLength: 64,
+      allowDots: true,
+      allowSpaces: true,
+      allowedSpecialChars: " -_./#",
+      supportedBands: scope === "all" ? Array.from(new Set([...recipeBands, ...defaultAllBands])) : recipeBands,
+      supportedModes: scope === "all" ? Array.from(new Set([...recipeModes, ...defaultAllModes])) : recipeModes,
+      programmerType: "GENERIC_CSV",
+      columns: [],
+    };
+
+    const sequenceKeys =
+      recipe.mode === "PRESET_TEMPLATES" || scope === "all"
+        ? recipe.sequence_order.length > 0
+          ? recipe.sequence_order
+          : [primaryBlockKey]
+        : [primaryBlockKey];
+
+    const assembled = SequenceOrganizer.assemble({
+      codeplugName: recipe.name,
+      sequenceKeys,
+      primaryChannels,
+      targetSpec: wideSpec,
+      templateManager: this.workspace.templateMgr,
+      allowedBands: recipeBands,
+      allowedModes: recipeModes,
+      namingFormat: recipe.mode === "AVIATION_PLANNER" ? "IDENT_TYPE" : "STANDARD",
+      dstarDefaults: this.getDstarDefaults(),
+    });
+
+    if (assembled.channels.length === 0) {
+      throw new ApiError(
+        400,
+        scope === "primary"
+          ? `Saved recipe '${recipe.name}' produced 0 primary channels. Try 'All assembled channels' or verify repeater cache.`
+          : `Saved recipe '${recipe.name}' produced 0 channels.`,
+      );
+    }
+
+    const displayName = cleanSingleLine(body.name ?? recipe.name, 100) || recipe.name || "Recipe Template";
+    const cleanId = sanitizeSlug(String(body.id ?? displayName), "");
+    if (!cleanId) {
+      throw new ApiError(400, "Template ID slug is required.");
+    }
+
+    const description = cleanSingleLine(
+      body.description !== undefined
+        ? body.description
+        : recipe.description || `Saved from recipe ${item.filename}`,
+      240,
+    );
+    const tagText =
+      cleanSingleLine(body.tagText ?? defaultTagForRecipeMode(recipe.mode), 24).toUpperCase() || "RECIPE";
+    const rawColor = cleanSingleLine(body.tagColorHex ?? "#10b981", 16);
+    const tagColorHex = /^#[0-9a-fA-F]{3,8}$/.test(rawColor) ? rawColor : "#10b981";
+
+    const tpl: PresetTemplateFile = {
+      id: cleanId,
+      name: displayName,
+      description,
+      tagText,
+      tagColorHex,
+      channels: assembled.channels.map((ch) => radioChannelToTemplateItem(ch)),
+      fileName: null,
+      rawCsvContent: null,
+    };
+
+    const dest = this.workspace.templateMgr.saveTemplate(tpl);
+    return {
+      saved: true,
+      id: tpl.id,
+      filename: path.basename(dest),
+      source_recipe: item.filename,
+      channel_count: tpl.channels.length,
+      scope,
+      message: `Saved recipe '${recipe.name}' as template '${tpl.name}' (${tpl.channels.length} channels)`,
       templates: this.serializeTemplates(),
     };
   }

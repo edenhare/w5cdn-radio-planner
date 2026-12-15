@@ -49,6 +49,14 @@ See also: [**System Architecture & Editable draw.io Diagram (`docs/ARCHITECTURE.
   - **Inline Edit:** Click **Edit** on any channel row to modify its LCD Name, Frequency, Tone, Power, or Comment, or click **Lookup** to resolve the trustee callsign.
   - **Delete & Undo:** Select one or more rows and click **Delete Selected**; click **↩ Undo** to restore up to 20 previous channel operations.
 
+### How do I save a recipe or active plan as a reusable Preset Template?
+- **Outcome:** Captures the assembled channels from any active plan (including your inline edits, deletions, and DMR/D-STAR expansions) or any saved YAML recipe as a standalone Preset Template YAML block you can drop into other plans' sequences.
+- **How to Achieve It:**
+  1. **From an active plan:** Click **Save as Template** in the active plan header (next to **Save Recipe**).
+  2. **From Saved Recipes:** Open **Recipes** (`Alt+S`) and click **→ Template** on any saved recipe card.
+  3. Choose a **Template Display Name**, **ID Slug**, **Badge Tag & Color**, and whether to include **Primary recipe channels only** (repeaters/airfields, excluding Calling/WX/template blocks) or **All assembled channels**, then click **Save Template YAML**.
+  4. Optionally check **Insert into Plan Builder sequence** or **Open in Templates Manager** to immediately reuse or fine-tune the saved channels.
+
 ### How do I hand-edit YAML radio profiles, channel templates, or saved recipes?
 - **Outcome:** Allows full customization of radio hardware specs, custom CSV column mappings, preset channel templates, and replayable recipes in any text editor with line-accurate validation diagnostics.
 - **How to Achieve It:**

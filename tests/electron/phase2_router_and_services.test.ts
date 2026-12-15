@@ -737,4 +737,158 @@ describe("Phase 2: ApiRouter Full Parity, Hand-Edit YAML & Backup/Restore", () =
     expect(progRes.status).toBe(200);
     expect(progRes.data.stage).toBe("idle");
   });
+
+  it("saves an active plan or saved YAML recipe as a reusable Preset Template preserving channel metadata", async () => {
+    // 1. Fails cleanly when no active plan exists
+    const noActive = await apiJson("POST", "/api/plan/save-as-template", {
+      id: "empty_attempt",
+      name: "Empty Attempt",
+    });
+    expect(noActive.status).toBe(400);
+
+    // 2. Generate a Route Corridor plan on a short-LCD radio (Baofeng 5RM, 10-char LCD)
+    const route = await apiJson("POST", "/api/plan/generate", {
+      mode: "ROUTE_CORRIDOR",
+      waypoints: ["Tyler, TX", "Shreveport, LA"],
+      corridor_width: 25,
+      radio_id: "baofeng_5rm",
+      plan_name: "I20_East_TX",
+      plan_description: "Tyler to Shreveport I-20 repeaters",
+    });
+    expect(route.status).toBe(200);
+    const routeChannels = (route.data.codeplug as { channels: Array<Record<string, unknown>> }).channels;
+    const totalCount = routeChannels.length;
+
+    // Save the route plan as a YAML recipe first so we can also test converting from Saved Recipes
+    const savedRec = await apiJson("POST", "/api/recipes/save", {
+      name: "I20_East_TX",
+      description: "Tyler to Shreveport I-20 repeaters",
+    });
+    expect(savedRec.status).toBe(200);
+    const savedRecipeFilename = String(savedRec.data.filename);
+
+    // 3. Save active plan as template with scope='primary' (excludes Calling/WX template blocks)
+    const savePrimary = await apiJson("POST", "/api/plan/save-as-template", {
+      id: "i20_corridor_rpts",
+      name: "I-20 Corridor Repeaters",
+      description: "Primary repeaters along I-20",
+      tagText: "ROUTE",
+      tagColorHex: "#10b981",
+      scope: "primary",
+    });
+    expect(savePrimary.status).toBe(200);
+    expect(savePrimary.data.saved).toBe(true);
+    expect(savePrimary.data.id).toBe("i20_corridor_rpts");
+    expect(savePrimary.data.scope).toBe("primary");
+    const primaryCount = Number(savePrimary.data.channel_count);
+    expect(primaryCount).toBeGreaterThan(0);
+    expect(primaryCount).toBeLessThan(totalCount);
+
+    // Reload TemplateManager from disk and verify YAML round-trip preserves callsign/city/lat/lon
+    workspace.templateMgr.reload();
+    expect(workspace.templateMgr.hasTemplate("i20_corridor_rpts")).toBe(true);
+    const loadedTpl = workspace.templateMgr.getTemplate("i20_corridor_rpts");
+    expect(loadedTpl.name).toBe("I-20 Corridor Repeaters");
+    expect(loadedTpl.tagText).toBe("ROUTE");
+    expect(loadedTpl.channels.length).toBe(primaryCount);
+    expect(loadedTpl.channels.some((c) => Boolean(c.callsign))).toBe(true);
+    expect(loadedTpl.channels.some((c) => Boolean(c.city))).toBe(true);
+    expect(loadedTpl.channels.some((c) => c.lat !== null && c.lat !== undefined && c.lon !== null && c.lon !== undefined)).toBe(true);
+
+    // 4. Save active plan as template with scope='all' (includes full codeplug)
+    const saveAll = await apiJson("POST", "/api/plan/save-as-template", {
+      id: "i20_corridor_full",
+      name: "I-20 Corridor Full",
+      scope: "all",
+    });
+    expect(saveAll.status).toBe(200);
+    expect(Number(saveAll.data.channel_count)).toBe(totalCount);
+
+    // 5. Insert the newly saved template into a brand-new Proximity plan on a different radio
+    const proxWithTpl = await apiJson("POST", "/api/plan/generate", {
+      mode: "PROXIMITY_SEARCH",
+      center_location: "Dallas, TX",
+      radius_miles: 25,
+      radio_id: "icom_ic9700",
+      sequence_order: ["TEMPLATE:i20_corridor_rpts", "PROXIMITY_PLAN"],
+    });
+    expect(proxWithTpl.status).toBe(200);
+    const proxChannels = (proxWithTpl.data.codeplug as { channels: Array<Record<string, unknown>> }).channels;
+    const taggedFromTpl = proxChannels.filter((c) => String(c.comment || "").includes("[ROUTE]"));
+    expect(taggedFromTpl.length).toBeGreaterThan(0);
+    expect(taggedFromTpl.some((c) => Boolean(c.callsign) && Boolean(c.city))).toBe(true);
+    const proxMapChannels = (proxWithTpl.data.map_data as { channels: Array<Record<string, unknown>> }).channels;
+    expect(proxMapChannels.some((mc) => taggedFromTpl.some((tc) => tc.number === mc.number))).toBe(true);
+
+    // 6. Convert the saved YAML recipe directly into a template WITHOUT disturbing the active Dallas Proximity session
+    const activeNameBefore = (workspace.session.recipe?.name) || "";
+    const fromSaved = await apiJson("POST", `/api/recipes/${encodeURIComponent(savedRecipeFilename)}/save-as-template`, {
+      id: "i20_from_saved_recipe",
+      name: "I-20 From Saved Recipe",
+      tagText: "I20",
+      scope: "primary",
+    });
+    expect(fromSaved.status).toBe(200);
+    expect(fromSaved.data.saved).toBe(true);
+    expect(fromSaved.data.id).toBe("i20_from_saved_recipe");
+    expect(fromSaved.data.source_recipe).toBe(savedRecipeFilename);
+    expect(Number(fromSaved.data.channel_count)).toBeGreaterThan(0);
+    expect(workspace.session.recipe?.name).toBe(activeNameBefore);
+    expect(workspace.session.recipe?.mode).toBe("PROXIMITY_SEARCH");
+
+    // Also test converting a saved Aviation recipe directly to a template
+    const airPlan = await apiJson("POST", "/api/plan/generate", {
+      mode: "AVIATION_PLANNER",
+      center_location: "Tyler, TX",
+      radius_miles: 35,
+      radio_id: "baofeng_5rm",
+      plan_name: "Tyler_Airfields",
+    });
+    expect(airPlan.status).toBe(200);
+    const savedAir = await apiJson("POST", "/api/recipes/save", {
+      name: "Tyler_Airfields",
+      description: "Local East TX aviation frequencies",
+    });
+    expect(savedAir.status).toBe(200);
+    const airTpl = await apiJson(
+      "POST",
+      `/api/recipes/${encodeURIComponent(String(savedAir.data.filename))}/save-as-template`,
+      {
+        id: "tyler_air_tpl",
+        name: "Tyler Airfields Template",
+        scope: "primary",
+      },
+    );
+    expect(airTpl.status).toBe(200);
+    expect(Number(airTpl.data.channel_count)).toBeGreaterThan(0);
+    const airLoaded = workspace.templateMgr.getTemplate("tyler_air_tpl");
+    expect(airLoaded.tagText).toBe("AIR");
+    expect(airLoaded.channels.every((c) => c.mode === "AM")).toBe(true);
+
+    // 7. Re-saving from Template Editor endpoint preserves callsign/city/lat/lon metadata
+    const serializedTpls = (fromSaved.data.templates as Array<Record<string, unknown>>);
+    const i20Serialized = serializedTpls.find((t) => t.id === "i20_corridor_rpts") as {
+      channels: Array<Record<string, unknown>>;
+    };
+    expect(i20Serialized).toBeDefined();
+    expect(i20Serialized.channels.some((c) => Boolean(c.callsign))).toBe(true);
+    const reSaved = await apiJson("POST", "/api/templates", {
+      id: "i20_corridor_rpts",
+      name: "I-20 Corridor Repeaters Edited",
+      tagText: "ROUTE",
+      tagColorHex: "#10b981",
+      description: "Edited in spreadsheet",
+      channels: i20Serialized.channels,
+    });
+    expect(reSaved.status).toBe(200);
+    const afterEditTpl = workspace.templateMgr.getTemplate("i20_corridor_rpts");
+    expect(afterEditTpl.channels.some((c) => Boolean(c.callsign) && c.lat !== null && c.lat !== undefined)).toBe(true);
+
+    // 8. Missing saved recipe returns 404
+    const missingRec = await apiJson("POST", "/api/recipes/does_not_exist.yaml/save-as-template", {
+      id: "nope",
+      name: "Nope",
+    });
+    expect(missingRec.status).toBe(404);
+  });
 });
