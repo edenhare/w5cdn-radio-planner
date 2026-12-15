@@ -189,7 +189,7 @@
       panel_layout: sanitizePanelLayout(DEFAULT_PANEL_LAYOUT),
       repeaterBookApiKeySet: false,
       repeaterBookUserAgent: "",
-      defaultRepeaterBookUserAgent: "W5CDN-RadioPlanner/0.6.1 (Amateur Radio Codeplug Studio)",
+      defaultRepeaterBookUserAgent: "W5CDN-RadioPlanner/0.6.2 (Amateur Radio Codeplug Studio)",
       radioIdUsername: "",
       radioIdApiKeySet: false,
       qrzUsername: "",
@@ -3084,11 +3084,8 @@
     if (applyBtn) {
       applyBtn.classList.toggle("hidden", !canInstall);
       if (canInstall) {
-        const hasInstallerAsset = Boolean(info.asset_url && info.checksum_url);
-        applyBtn.textContent =
-          mode === "standalone" || mode === "electron" || hasInstallerAsset
-            ? `Download & Install v${info.latest_version}`
-            : `Update to v${info.latest_version}`;
+        const verLabel = info.latest_version ? ` v${String(info.latest_version).replace(/^v/i, "")}` : "";
+        applyBtn.textContent = `Download & Install${verLabel}`;
       }
     }
 
@@ -3157,6 +3154,22 @@
     }
   }
 
+  function renderUpdateProgress(prog) {
+    const wrap = $("updateProgressWrap");
+    const bar = $("updateProgressBar");
+    const meta = $("updateProgressMeta");
+    if (!wrap || !bar || !meta) return;
+    if (!prog || prog.stage === "idle") {
+      wrap.classList.add("hidden");
+      return;
+    }
+    wrap.classList.remove("hidden");
+    const pct = typeof prog.percent === "number" ? Math.max(0, Math.min(100, prog.percent)) : (prog.stage === "installing" ? 100 : 12);
+    bar.style.width = `${pct}%`;
+    meta.textContent = prog.message || "Updating...";
+    if (prog.message) $("updateStatusText").textContent = prog.message;
+  }
+
   /**
    * Applys app update asynchronously.
    */
@@ -3165,9 +3178,9 @@
     const mode = info?.install_mode || state.installMode || "source";
     const hasInstallerAsset = Boolean(info?.asset_url && info?.checksum_url);
     const useInstaller = mode === "standalone" || mode === "electron" || hasInstallerAsset;
-    const targetVer = info?.latest_version ? `v${info.latest_version}` : "the latest version";
+    const targetVer = info?.latest_version ? `v${String(info.latest_version).replace(/^v/i, "")}` : "the latest version";
     const promptText = useInstaller
-      ? `Download, SHA-256 verify, and install ${targetVer}?\n\nA backup (radioplanner.pre_update.bak) will be created automatically, and W5CDN RadioPlanner will close to launch the installer.`
+      ? `Download, SHA-256 verify, and install ${targetVer}?\n\nA backup (radioplanner.pre_update.bak) will be created automatically, and W5CDN RadioPlanner will install the update and restart.`
       : `Fast-forward this Git checkout to ${targetVer}?\n\nA backup (radioplanner.pre_update.bak) will be created automatically before pulling.`;
     if (!window.confirm(promptText)) {
       return;
@@ -3176,21 +3189,46 @@
     const checkBtn = $("btnCheckUpdate");
     if (applyBtn) {
       applyBtn.disabled = true;
-      applyBtn.textContent = useInstaller ? "Downloading & Verifying..." : "Updating...";
+      applyBtn.textContent = "Downloading...";
     }
     if (checkBtn) checkBtn.disabled = true;
-    $("updateStatusText").textContent = "Applying update & verifying SHA-256 integrity...";
+    renderUpdateProgress({ stage: "checking", percent: 5, message: `Starting update to ${targetVer}...` });
+
+    const pollTimer = setInterval(async () => {
+      try {
+        const p = await api("/api/update/progress");
+        if (p && p.stage && p.stage !== "idle") {
+          renderUpdateProgress(p);
+          if (applyBtn) {
+            if (p.stage === "downloading" && typeof p.percent === "number") {
+              applyBtn.textContent = `Downloading ${p.percent}%...`;
+            } else if (p.stage === "verifying") {
+              applyBtn.textContent = "Verifying SHA-256...";
+            } else if (p.stage === "backing_up") {
+              applyBtn.textContent = "Backing up...";
+            } else if (p.stage === "installing") {
+              applyBtn.textContent = "Installing & Restarting...";
+            }
+          }
+        }
+      } catch {
+        // ignore transient poll errors while closing
+      }
+    }, 250);
+
     try {
       const res = await api("/api/update/apply", { method: "POST" });
       $("updateStatusText").textContent = res.message || "Update applied. Restarting...";
+      renderUpdateProgress({ stage: "installing", percent: 100, message: res.message || "Installing update and restarting..." });
       $("btnUpdateBanner")?.classList.add("hidden");
       $("rpVersionPill")?.classList.remove("update-available");
       $("rpVersionPill")?.classList.add("up-to-date");
-      toast(res.message || "Update applied", "success");
+      toast(res.message || "Update verified. Installing and restarting...", "success");
       if (applyBtn) {
-        applyBtn.textContent = res.mode === "standalone" ? "Restarting..." : "Updated — Restart App";
+        applyBtn.textContent = "Installing & Restarting...";
       }
     } catch (err) {
+      renderUpdateProgress({ stage: "idle" });
       $("updateStatusText").textContent = `Update failed: ${err.message}`;
       toast(`Update failed: ${err.message}`, "error");
       if (applyBtn) {
@@ -3198,6 +3236,7 @@
         renderUpdateState(state.updateInfo);
       }
     } finally {
+      clearInterval(pollTimer);
       if (checkBtn) checkBtn.disabled = false;
     }
   }
@@ -4610,7 +4649,7 @@
     try {
       await refreshSuiteAppSwitcher();
       const cfg = await api("/api/config");
-      state.appVersion = cfg.version || "0.6.1";
+      state.appVersion = cfg.version || "0.6.2";
       state.installMode = cfg.install_mode || "source";
       state.configDir = cfg.config_dir || "";
       if ($("rpVersionPill")) $("rpVersionPill").textContent = `v${state.appVersion}`;
