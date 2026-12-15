@@ -33,6 +33,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, session, shell } f
 import {
   SUITE_DESKTOP_CSP,
   appendSuiteDiagnosticLog,
+  cleanupUpdateStaging,
   isTrustedDesktopIpcSender,
   loadSuiteWindowState,
   saveSuiteWindowState,
@@ -496,6 +497,7 @@ if (!hasSingleInstanceLock) {
 
   app.whenReady().then(async () => {
     const isSmokeTest = process.env.RADIOPLANNER_SMOKE_TEST === "1";
+    cleanupUpdateStaging(resolvedConfigDir);
 
     process.on("uncaughtException", (err) => {
       appendSuiteDiagnosticLog({
