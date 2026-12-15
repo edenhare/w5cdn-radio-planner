@@ -732,5 +732,9 @@ describe("Phase 2: ApiRouter Full Parity, Hand-Edit YAML & Backup/Restore", () =
     expect(String(res.data.markdown)).not.toContain("rpsecret123");
     expect(String(res.data.markdown)).not.toContain("pw999");
     expect(String(res.data.markdown)).toContain("[REDACTED]");
+
+    const progRes = await apiJson("GET", "/api/update/progress");
+    expect(progRes.status).toBe(200);
+    expect(progRes.data.stage).toBe("idle");
   });
 });

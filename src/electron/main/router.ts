@@ -92,6 +92,7 @@ import {
 } from "./providers/repeaterbook";
 import {
   UpdateError,
+  type UpdateProgressEvent,
   applyGitUpdate,
   applyStandaloneUpdate,
   checkForUpdate,
@@ -685,6 +686,13 @@ export class ApiRouter {
   readonly appVersion: string;
   updateFetchFn?: typeof fetch;
   onUpdateRestartRequested?: () => void;
+  private updateProgress: UpdateProgressEvent = {
+    stage: "idle",
+    percent: null,
+    downloaded_bytes: 0,
+    total_bytes: 0,
+    message: "",
+  };
   private suiteDiscoveryOpts: SuiteDiscoveryOptions;
 
   constructor(workspace: WebWorkspace, appVersion = readAppVersion()) {
@@ -1555,6 +1563,10 @@ export class ApiRouter {
       // ─── Update Check & Apply (GitHub Releases) ───────────────────────────
       if (method === "GET" && p === "/api/update/check") {
         return jsonResponse(await this.handleUpdateCheck());
+      }
+
+      if (method === "GET" && p === "/api/update/progress") {
+        return jsonResponse({ ...this.updateProgress });
       }
 
       if (method === "POST" && p === "/api/update/apply") {
@@ -2977,6 +2989,13 @@ export class ApiRouter {
    * Handles update apply asynchronously.
    */
   private async handleUpdateApply(): Promise<Record<string, unknown>> {
+    this.updateProgress = {
+      stage: "checking",
+      percent: 0,
+      downloaded_bytes: 0,
+      total_bytes: 0,
+      message: "Checking latest GitHub Release...",
+    };
     const info = await checkForUpdate({
       currentVersion: this.appVersion,
       offlineOnly: this.workspace.offlineOnly,
@@ -2984,6 +3003,13 @@ export class ApiRouter {
     });
 
     if (!info.update_available) {
+      this.updateProgress = {
+        stage: "idle",
+        percent: null,
+        downloaded_bytes: 0,
+        total_bytes: 0,
+        message: info.message || "",
+      };
       return {
         ok: true,
         mode: info.install_mode,
@@ -2991,6 +3017,10 @@ export class ApiRouter {
         message: info.message || `W5CDN RadioPlanner v${this.appVersion} is already up to date.`,
       };
     }
+
+    const onProgress = (ev: UpdateProgressEvent): void => {
+      this.updateProgress = ev;
+    };
 
     try {
       if (info.asset_url && info.checksum_url && (info.install_mode === "standalone" || info.install_mode === "source")) {
@@ -3002,6 +3032,7 @@ export class ApiRouter {
           checksumUrl: info.checksum_url,
           fetchFn: this.updateFetchFn,
           spawnHelper: !this.workspace.offlineOnly && process.env.VITEST === undefined,
+          onProgress,
           onRestartRequested: this.onUpdateRestartRequested,
         });
       }
@@ -3023,6 +3054,7 @@ export class ApiRouter {
               checksumUrl: info.checksum_url,
               fetchFn: this.updateFetchFn,
               spawnHelper: !this.workspace.offlineOnly && process.env.VITEST === undefined,
+              onProgress,
               onRestartRequested: this.onUpdateRestartRequested,
             });
           }
@@ -3039,11 +3071,19 @@ export class ApiRouter {
           checksumUrl: info.checksum_url,
           fetchFn: this.updateFetchFn,
           spawnHelper: !this.workspace.offlineOnly && process.env.VITEST === undefined,
+          onProgress,
           onRestartRequested: this.onUpdateRestartRequested,
         });
       }
     } catch (err) {
       if (err instanceof UpdateError) {
+        this.updateProgress = {
+          stage: "error",
+          percent: null,
+          downloaded_bytes: 0,
+          total_bytes: 0,
+          message: safeUpdateErrorMessage(err),
+        };
         throw new ApiError(400, safeUpdateErrorMessage(err));
       }
       throw err;

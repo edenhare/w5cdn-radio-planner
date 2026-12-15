@@ -43,6 +43,7 @@ import {
   type InstallMode,
   type ReleaseAssetItem,
   type UpdateCheckResult,
+  type UpdateProgressEvent,
 } from "w5cdn-suite-core";
 import { createConfigBackupZipBytes } from "./backup";
 import { WebWorkspace } from "./workspace";
@@ -65,6 +66,7 @@ export {
   type InstallMode,
   type ReleaseAssetItem,
   type UpdateCheckResult,
+  type UpdateProgressEvent,
 };
 
 /**
@@ -133,8 +135,11 @@ export async function applyStandaloneUpdate(opts: {
   assetUrl: string;
   checksumUrl: string;
   platformName?: string;
+  installDir?: string;
+  relaunchExePath?: string;
   fetchFn?: typeof fetch;
   spawnHelper?: boolean;
+  onProgress?: (event: UpdateProgressEvent) => void;
   onRestartRequested?: () => void;
 }): Promise<Record<string, unknown>> {
   return coreApplyStandaloneUpdate({
@@ -145,9 +150,12 @@ export async function applyStandaloneUpdate(opts: {
     assetUrl: opts.assetUrl,
     checksumUrl: opts.checksumUrl,
     platformName: opts.platformName,
+    installDir: opts.installDir,
+    relaunchExePath: opts.relaunchExePath,
     fetchFn: opts.fetchFn,
     createPreUpdateBackupFn: () => createPreUpdateBackup(opts.workspace, opts.currentVersion),
     spawnHelper: opts.spawnHelper,
+    onProgress: opts.onProgress,
     onRestartRequested: opts.onRestartRequested,
   });
 }
