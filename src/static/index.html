@@ -305,6 +305,7 @@
                     <button type="button" class="btn btn-violet btn-sm" id="btnPlanExpandDmr" title="Expand DMR channels across standard talkgroups">Expand DMR</button>
                     <button type="button" class="btn btn-violet btn-sm hidden" id="btnPlanExpandDstar" title="Expand D-STAR (DV) channels across your configured reflector &amp; command presets">Expand D-STAR</button>
                     <button type="button" class="btn btn-sm" id="btnPlanSaveRecipe" title="Save radio-agnostic YAML recipe">Save Recipe</button>
+                    <button type="button" class="btn btn-sm" id="btnPlanSaveTemplate" title="Save assembled plan channels as a reusable Preset Template (YAML)">Save as Template</button>
                     <button type="button" class="btn btn-amber btn-sm" id="btnPlanReport" title="View &amp; print Channel Listing and Pocket Reference Card">Channel Listing</button>
                     <div class="export-inline-group">
                       <select id="exportProgrammerSelect" class="select select-sm export-prog-select" aria-label="Export CSV Format">
@@ -1548,6 +1549,77 @@
         <div class="modal-footer">
           <button type="button" class="btn" data-close-modal="saveRecipeBackdrop">Cancel</button>
           <button type="submit" class="btn btn-primary">Save Recipe YAML</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Save Recipe / Active Plan as Preset Template -->
+  <div class="modal-backdrop hidden" id="saveRecipeAsTemplateBackdrop">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="saveRecipeAsTemplateTitle">
+      <div class="modal-header">
+        <h2 id="saveRecipeAsTemplateTitle">Save Recipe as Preset Template (YAML)</h2>
+        <button type="button" class="btn btn-ghost btn-sm" data-close-modal="saveRecipeAsTemplateBackdrop">✕</button>
+      </div>
+      <form id="saveRecipeAsTemplateForm">
+        <div class="modal-body">
+          <input type="hidden" id="saveTplSourceRecipe" value="" />
+          <div class="system-card" style="padding:8px 11px;">
+            <div class="mgr-card-sub mono" id="saveTplSourceInfo">Source: Active Plan</div>
+          </div>
+          <div class="form-grid-2">
+            <div class="field">
+              <label for="saveTplName">Template Display Name *</label>
+              <input type="text" id="saveTplName" class="input" required placeholder="e.g. East Texas Corridor Repeaters" />
+            </div>
+            <div class="field">
+              <label for="saveTplId">Template ID Slug *</label>
+              <input type="text" id="saveTplId" class="input mono" required placeholder="e.g. east_tx_corridor_repeaters" />
+            </div>
+          </div>
+          <div id="saveTplOverwriteHint" class="mgr-card-sub hidden" style="color:var(--amber);">
+            Note: A template with this ID already exists and will be updated.
+          </div>
+          <div class="form-grid-2">
+            <div class="field">
+              <label for="saveTplTag">Badge Tag &amp; Color</label>
+              <div class="secret-input-wrap">
+                <input type="text" id="saveTplTag" class="input mono" value="ROUTE" maxlength="24" required />
+                <input type="color" id="saveTplColor" value="#10b981" style="width:40px; height:34px; border:1px solid var(--border-strong); border-radius:var(--radius-sm); background:var(--bg-input);" />
+              </div>
+            </div>
+            <div class="field">
+              <label for="saveTplDesc">Description</label>
+              <input type="text" id="saveTplDesc" class="input" placeholder="Purpose or coverage area of this template" />
+            </div>
+          </div>
+          <div class="field">
+            <label>Channels to Include</label>
+            <div class="builder-list">
+              <label class="check-card">
+                <input type="radio" name="saveTplScope" id="saveTplScopePrimary" value="primary" checked />
+                <span id="saveTplScopePrimaryLabel">Primary recipe channels only (excludes Calling, WX &amp; template blocks)</span>
+              </label>
+              <label class="check-card">
+                <input type="radio" name="saveTplScope" id="saveTplScopeAll" value="all" />
+                <span id="saveTplScopeAllLabel">All assembled channels (includes Calling, WX &amp; template blocks)</span>
+              </label>
+            </div>
+          </div>
+          <div class="form-grid-2">
+            <label class="check-card">
+              <input type="checkbox" id="saveTplInsertSequence" />
+              <span>Insert into Plan Builder sequence</span>
+            </label>
+            <label class="check-card">
+              <input type="checkbox" id="saveTplOpenEditor" />
+              <span>Open in Templates Manager</span>
+            </label>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn" data-close-modal="saveRecipeAsTemplateBackdrop">Cancel</button>
+          <button type="submit" class="btn btn-success" id="btnConfirmSaveAsTemplate">Save Template YAML</button>
         </div>
       </form>
     </div>

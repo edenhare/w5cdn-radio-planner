@@ -159,7 +159,7 @@ export class NameCondenser {
   static condenseChannel(ch: RadioChannel, spec: TargetRadioSpec, namingFormat = "CITY_FREQ"): string {
     const specialType = ch.specialType;
     const city = ch.city;
-    if (specialType === "CALLING" || specialType === "WX" || (specialType === "GMRS" && !city)) {
+    if (specialType === "CALLING" || specialType === "WX" || specialType === "CUSTOM" || (specialType === "GMRS" && !city)) {
       return this.condense(ch.name, spec);
     }
 

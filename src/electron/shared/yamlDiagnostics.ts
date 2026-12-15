@@ -527,7 +527,37 @@ export function validateTemplateFile(raw: Record<string, unknown>, sourceLabel?:
         issues.push(`channels[${idx}].offsetDir must be '+', '-', or 'off' (got '${offsetDir}').`);
       }
 
-      channels.push({
+      const callsign = ch.callsign !== undefined && ch.callsign !== null ? asString(ch.callsign).toUpperCase() : "";
+      const city = ch.city !== undefined && ch.city !== null ? asString(ch.city) : "";
+      const state = ch.state !== undefined && ch.state !== null ? asString(ch.state).toUpperCase() : "";
+      const lat = ch.lat !== undefined && ch.lat !== null ? asNumber(ch.lat) : null;
+      const lon = ch.lon !== undefined && ch.lon !== null ? asNumber(ch.lon) : null;
+      if (lat !== null && (lat < -90 || lat > 90)) {
+        issues.push(`channels[${idx}].lat must be between -90 and 90.`);
+      }
+      if (lon !== null && (lon < -180 || lon > 180)) {
+        issues.push(`channels[${idx}].lon must be between -180 and 180.`);
+      }
+      const colorCode = ch.colorCode !== undefined && ch.colorCode !== null ? asNumber(ch.colorCode) : null;
+      const timeSlot = ch.timeSlot !== undefined && ch.timeSlot !== null ? asNumber(ch.timeSlot) : null;
+      const dmrId = ch.dmrId !== undefined && ch.dmrId !== null ? asString(ch.dmrId) : "";
+      const contact = ch.contact !== undefined && ch.contact !== null ? asString(ch.contact) : "";
+      const urcall =
+        ch.urcall !== undefined && ch.urcall !== null && String(ch.urcall).trim()
+          ? String(ch.urcall).toUpperCase().slice(0, 8)
+          : null;
+      const rpt1Call =
+        ch.rpt1Call !== undefined && ch.rpt1Call !== null && String(ch.rpt1Call).trim()
+          ? String(ch.rpt1Call).toUpperCase().slice(0, 8)
+          : null;
+      const rpt2Call =
+        ch.rpt2Call !== undefined && ch.rpt2Call !== null && String(ch.rpt2Call).trim()
+          ? String(ch.rpt2Call).toUpperCase().slice(0, 8)
+          : null;
+      const dvSquelch = ch.dvSquelch !== undefined && ch.dvSquelch !== null ? asString(ch.dvSquelch) : "";
+      const dvCode = asNumber(ch.dvCode);
+
+      const tplItem: TemplateChannelItem = {
         name: chName || `CH ${idx + 1}`,
         rxFreq,
         txFreq,
@@ -543,12 +573,26 @@ export function validateTemplateFile(raw: Record<string, unknown>, sourceLabel?:
         dcsPolarity: asString(ch.dcsPolarity || "NN") || "NN",
         bandwidth: asString(ch.bandwidth || "25KHz") || "25KHz",
         specialType: ch.specialType ? asString(ch.specialType) : null,
-        urcall: ch.urcall !== undefined && ch.urcall !== null && String(ch.urcall).trim() ? String(ch.urcall).trim().toUpperCase().slice(0, 8) : null,
-        rpt1Call: ch.rpt1Call !== undefined && ch.rpt1Call !== null && String(ch.rpt1Call).trim() ? String(ch.rpt1Call).toUpperCase().slice(0, 8) : null,
-        rpt2Call: ch.rpt2Call !== undefined && ch.rpt2Call !== null && String(ch.rpt2Call).trim() ? String(ch.rpt2Call).toUpperCase().slice(0, 8) : null,
-        dvCode: asNumber(ch.dvCode),
         comment: asString(ch.comment),
-      });
+      };
+      if (callsign) tplItem.callsign = callsign;
+      if (city) tplItem.city = city;
+      if (state) tplItem.state = state;
+      if (lat !== null && lon !== null) {
+        tplItem.lat = lat;
+        tplItem.lon = lon;
+      }
+      if (colorCode !== null) tplItem.colorCode = Math.round(colorCode);
+      if (timeSlot !== null) tplItem.timeSlot = Math.round(timeSlot);
+      if (dmrId) tplItem.dmrId = dmrId;
+      if (contact) tplItem.contact = contact;
+      if (urcall) tplItem.urcall = urcall;
+      if (rpt1Call) tplItem.rpt1Call = rpt1Call;
+      if (rpt2Call) tplItem.rpt2Call = rpt2Call;
+      if (dvSquelch) tplItem.dvSquelch = dvSquelch;
+      if (dvCode !== null) tplItem.dvCode = Math.max(0, Math.min(99, Math.round(dvCode)));
+
+      channels.push(tplItem);
     });
   } else if (rawCsvContent) {
     channels.push(...parseLegacyRawCsv(rawCsvContent));

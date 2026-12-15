@@ -226,6 +226,7 @@ export interface TargetRadioSpec {
  */
 export interface TemplateChannelItem {
   name: string;
+  callsign?: string | null;
   rxFreq: number;
   txFreq: number | null;
   offset: number | null;
@@ -239,10 +240,19 @@ export interface TemplateChannelItem {
   rxDcs: string;
   dcsPolarity: string;
   bandwidth: string;
+  city?: string | null;
+  state?: string | null;
+  lat?: number | null;
+  lon?: number | null;
   specialType: string | null;
+  colorCode?: number | null;
+  timeSlot?: number | null;
+  dmrId?: string | null;
+  contact?: string | null;
   urcall?: string | null;
   rpt1Call?: string | null;
   rpt2Call?: string | null;
+  dvSquelch?: string | null;
   dvCode?: number | null;
   comment: string;
 }
@@ -526,6 +536,7 @@ export function templateItemToRadioChannel(
   return createRadioChannel({
     number,
     name: item.name,
+    callsign: item.callsign ?? null,
     rxFreq: item.rxFreq,
     txFreq,
     offset,
@@ -539,13 +550,87 @@ export function templateItemToRadioChannel(
     rxDcs: item.rxDcs || "None",
     dcsPolarity: item.dcsPolarity || "NN",
     bandwidth: item.bandwidth || "25KHz",
+    city: item.city ?? null,
+    state: item.state ?? null,
+    lat: item.lat ?? null,
+    lon: item.lon ?? null,
     specialType: specType,
+    colorCode: item.colorCode ?? null,
+    timeSlot: item.timeSlot ?? null,
+    dmrId: item.dmrId ?? null,
+    contact: item.contact ?? null,
     urcall: item.urcall ?? null,
     rpt1Call: item.rpt1Call ?? null,
     rpt2Call: item.rpt2Call ?? null,
+    dvSquelch: item.dvSquelch ?? null,
     dvCode: item.dvCode ?? null,
     comment: commentStr,
   });
+}
+
+/**
+ * Converts an assembled RadioChannel into a portable TemplateChannelItem,
+ * preserving repeater/location/DMR/D-STAR metadata while keeping optional fields tidy in YAML.
+ */
+export function radioChannelToTemplateItem(
+  ch: RadioChannel,
+  opts?: { name?: string; preserveSpecialType?: boolean },
+): TemplateChannelItem {
+  const rx = Number(Number(ch.rxFreq).toFixed(5));
+  const rawTx = Number(Number(ch.txFreq).toFixed(5));
+  const tx = Number.isFinite(rawTx) && rawTx > 0 ? rawTx : rx;
+  let offDir = ch.offsetDir === "+" || ch.offsetDir === "-" ? ch.offsetDir : "off";
+  const rawOff = Number(Math.abs(Number(ch.offset ?? Math.abs(tx - rx))).toFixed(5));
+  if (offDir === "off" && Math.abs(tx - rx) > 1e-5) {
+    offDir = tx > rx ? "+" : "-";
+  }
+  const offset = offDir !== "off" && Number.isFinite(rawOff) && rawOff > 0 ? rawOff : null;
+
+  const item: TemplateChannelItem = {
+    name: (opts?.name ?? ch.name ?? "CH").trim() || "CH",
+    rxFreq: rx,
+    txFreq: tx,
+    offset,
+    offsetDir: offDir,
+    mode: ch.mode || "FM",
+    power: ch.power || "High",
+    toneMode: ch.toneMode || "None",
+    ctcss: ch.ctcss || "None",
+    rxCtcss: ch.rxCtcss || "None",
+    dcs: ch.dcs || "None",
+    rxDcs: ch.rxDcs || "None",
+    dcsPolarity: ch.dcsPolarity || "NN",
+    bandwidth: ch.bandwidth || "25KHz",
+    specialType: opts?.preserveSpecialType ? ch.specialType || null : null,
+    comment: ch.comment || "",
+  };
+
+  if (ch.callsign) item.callsign = ch.callsign;
+  if (ch.city) item.city = ch.city;
+  if (ch.state) item.state = ch.state;
+  if (ch.lat !== null && ch.lat !== undefined && Number.isFinite(Number(ch.lat))) {
+    item.lat = Number(Number(ch.lat).toFixed(5));
+  }
+  if (ch.lon !== null && ch.lon !== undefined && Number.isFinite(Number(ch.lon))) {
+    item.lon = Number(Number(ch.lon).toFixed(5));
+  }
+  if (ch.colorCode !== null && ch.colorCode !== undefined && Number.isFinite(Number(ch.colorCode))) {
+    item.colorCode = Math.round(Number(ch.colorCode));
+  }
+  if (ch.timeSlot !== null && ch.timeSlot !== undefined && Number.isFinite(Number(ch.timeSlot))) {
+    item.timeSlot = Math.round(Number(ch.timeSlot));
+  }
+  if (ch.dmrId) item.dmrId = ch.dmrId;
+  if (ch.contact) item.contact = ch.contact;
+  if (ch.urcall) item.urcall = ch.urcall;
+  if (ch.rpt1Call) item.rpt1Call = ch.rpt1Call;
+  if (ch.rpt2Call) item.rpt2Call = ch.rpt2Call;
+  if (ch.dvSquelch) item.dvSquelch = ch.dvSquelch;
+  if (ch.dvCode !== null && ch.dvCode !== undefined && Number.isFinite(Number(ch.dvCode))) {
+    item.dvCode = Math.max(0, Math.min(99, Math.round(Number(ch.dvCode))));
+  }
+
+  return item;
 }
 
 /**
