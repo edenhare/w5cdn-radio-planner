@@ -41,6 +41,20 @@ export function readRecentDiagnosticLog(dirs: string[], maxLines = 25): string {
   return "";
 }
 
+export function formatDiagnosticsDetails(details?: Record<string, unknown> | string | null): string {
+  if (!details) return "";
+  if (typeof details === "string") {
+    return redactDiagnosticsText(details.trim()).slice(0, 1200);
+  }
+  const lines: string[] = [];
+  for (const [k, v] of Object.entries(details)) {
+    if (v === undefined || v === null || v === "") continue;
+    const valStr = typeof v === "string" ? v : JSON.stringify(v);
+    lines.push(`- **${k}:** ${redactDiagnosticsText(valStr)}`);
+  }
+  return lines.join("\n").slice(0, 1200);
+}
+
 export function buildGitHubBugReport(opts: {
   appName: string;
   appVersion: string;
@@ -48,11 +62,13 @@ export function buildGitHubBugReport(opts: {
   title?: string;
   errorMessage?: string;
   context?: string;
+  details?: Record<string, unknown> | string | null;
   logDirs?: string[];
 }): { ok: true; repo: string; url: string; markdown: string } {
   const repo = opts.repo || BUG_REPORT_REPO;
   const cleanErr = redactDiagnosticsText((opts.errorMessage || "").trim()).slice(0, 1200);
   const cleanCtx = redactDiagnosticsText((opts.context || "").trim()).slice(0, 400);
+  const cleanDetails = formatDiagnosticsDetails(opts.details);
   const logTail = readRecentDiagnosticLog(opts.logDirs || [], 20).slice(0, 1400);
 
   const rawTitle =
@@ -67,6 +83,9 @@ export function buildGitHubBugReport(opts: {
   ];
   if (cleanErr) {
     sections.push("### Error Message", "```", cleanErr, "```", "");
+  }
+  if (cleanDetails) {
+    sections.push("### Technical Details", cleanDetails, "");
   }
   if (cleanCtx) {
     sections.push("### Context", cleanCtx, "");

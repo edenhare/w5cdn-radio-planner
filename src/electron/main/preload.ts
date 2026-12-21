@@ -41,6 +41,13 @@ interface SaveMultipleFilesResult {
   error?: string;
 }
 
+interface SelectDirectoryResult {
+  selected: boolean;
+  path?: string;
+  cancelled?: boolean;
+  error?: string;
+}
+
 const desktopApi = {
   isElectron: true,
   platform: process.platform,
@@ -51,6 +58,8 @@ const desktopApi = {
     defaultDir?: string,
   ): Promise<SaveMultipleFilesResult> =>
     ipcRenderer.invoke("desktop:saveTextFilesToFolder", files, defaultDir),
+  selectDirectory: (opts?: { title?: string; defaultPath?: string }): Promise<SelectDirectoryResult> =>
+    ipcRenderer.invoke("desktop:selectDirectory", opts),
   openDataFolder: (): Promise<{ ok: boolean; path?: string; error?: string }> =>
     ipcRenderer.invoke("desktop:openDataFolder"),
   getAppInfo: (): Promise<{ version: string; configDir: string; platform: string }> =>

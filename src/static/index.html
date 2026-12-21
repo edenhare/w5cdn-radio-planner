@@ -95,6 +95,11 @@
             <span class="rail-label">Radios</span>
             <span class="rail-badge" id="railRadioBadge">0</span>
           </button>
+          <button type="button" class="rail-btn" id="btnToggleDmrStudio" title="Open DMR Studio: Local Repeater Overrides, Contacts/Zones, CPS Export &amp; Hotspot Sync (Alt+D)">
+            <svg viewBox="0 0 24 24"><path d="M5 12a7 7 0 0 1 14 0"/><path d="M8.5 12a3.5 3.5 0 0 1 7 0"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><path d="M12 13.5V20M9 20h6"/></svg>
+            <span class="rail-label">DMR</span>
+            <span class="rail-badge" id="railDmrBadge">0</span>
+          </button>
           <button type="button" class="rail-btn" id="btnRailPanels" title="Configure Panels &amp; Dock Positions (Alt+L)">
             <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
             <span class="rail-label">Panels</span>
@@ -313,6 +318,8 @@
                         <option value="RT_SYSTEMS">RT Systems CSV</option>
                         <option value="VENDOR_CPS">Custom / Vendor CPS CSV</option>
                         <option value="GENERIC_CSV">Generic CSV</option>
+                        <option value="DMR_BUNDLE_BTECH">DMR Linked Bundle — BTECH / RT (ZIP)</option>
+                        <option value="DMR_BUNDLE_OPENGD77">DMR Linked Bundle — OpenGD77 (ZIP)</option>
                       </select>
                       <input type="text" id="exportFilenameInput" class="input input-sm mono export-file-input" aria-label="Export CSV filename" />
                       <label class="export-split-toggle" id="exportSplitBandWrap" title="Export one consecutively numbered (1..N) CSV per RF band for radios with separate per-band memory tabs (e.g. Icom IC-9700 144/430/1200 MHz)">
@@ -331,7 +338,10 @@
               <!-- Live Target Radio, Naming Format & Band Controls -->
               <section class="target-bar" id="targetBar">
                 <div class="pane-header-strip" title="Double-click to collapse or expand">
-                  <span class="section-label">Target Radio Hardware, Naming, Bands &amp; Modes</span>
+                  <div class="target-bar-hdr-left">
+                    <span class="section-label">Target Radio Hardware, Naming, Bands &amp; Modes</span>
+                    <span class="target-collapsed-summary mono hidden" id="targetBarCollapsedSummary"></span>
+                  </div>
                   <button type="button" class="btn btn-ghost btn-xs pane-toggle-btn" data-toggle-pane="targetBarBody" aria-expanded="true" title="Collapse or expand target radio, bands &amp; modes pane">▾ Collapse</button>
                 </div>
                 <div class="target-bar-body" id="targetBarBody">
@@ -374,11 +384,23 @@
                       <button type="button" class="filter-btn" data-ch-filter="SIMPLEX">Simplex</button>
                       <button type="button" class="filter-btn" data-ch-filter="DMR">DMR</button>
                     </div>
-                    <button type="button" class="btn btn-danger btn-xs" id="btnDeleteSelected" disabled title="Delete checked rows (Shift+Click selects a range)">
-                      🗑 Delete (<span id="selectedCount">0</span>)
-                    </button>
+                    <div class="bulk-selection-bar hidden" id="bulkSelectionBar" role="group" aria-label="Bulk actions for checked channels">
+                      <button type="button" class="btn btn-danger btn-xs" id="btnDeleteSelected" disabled title="Delete checked rows (Shift+Click selects a range)">
+                        🗑 Delete (<span id="selectedCount">0</span>)
+                      </button>
+                      <button type="button" class="btn btn-xs" id="btnAssignZoneSelected" disabled title="Assign checked rows to a manual Zone or Bank">
+                        🗂 <span id="btnAssignZoneSelectedLabel">Set Zone</span> (<span id="selectedZoneCount">0</span>)
+                      </button>
+                      <button type="button" class="btn btn-ghost btn-xs" id="btnClearSelection" title="Clear checked rows">✕</button>
+                    </div>
                     <button type="button" class="btn btn-amber btn-xs" id="btnUndoDelete" disabled title="Undo last channel delete or edit (Ctrl+Z)">
                       ↩ Undo <span id="undoCountBadge"></span>
+                    </button>
+                    <button type="button" class="btn btn-xs" id="btnOpenZonesBanks" title="Organize channels into Zones or Banks using rules or manual assignment">
+                      🗂 <span id="btnOpenZonesBanksLabel">Zones / Banks</span>
+                    </button>
+                    <button type="button" class="btn btn-xs" id="btnTableColumnsPrefs" title="Show/hide columns or customize column widths in Preferences">
+                      ⚙ Columns
                     </button>
                     <input type="search" id="searchChannels" class="input search-input" placeholder="Filter channels... (Alt+F)" />
                   </div>
@@ -391,15 +413,17 @@
                   <thead>
                     <tr>
                       <th class="col-chk"><input type="checkbox" id="selectAllChannels" title="Select / Deselect all visible channels" /></th>
-                      <th class="col-slot">Slot</th>
-                      <th class="col-badges">Type / Mode</th>
-                      <th class="col-lcd" id="lcdColHeader">LCD Name</th>
-                      <th class="col-call">Callsign</th>
-                      <th class="col-freq">RX (MHz)</th>
-                      <th class="col-freq">TX (MHz)</th>
-                      <th class="col-dup">Duplex</th>
-                      <th class="col-tone">Tone / DCS</th>
-                      <th class="col-loc">Location / Comment</th>
+                      <th class="col-slot" data-col="slot">Slot<span class="col-resize-handle" data-col-resize="slot" title="Drag to resize • Double-click to reset"></span></th>
+                      <th class="col-badges" data-col="badges">Type / Mode<span class="col-resize-handle" data-col-resize="badges" title="Drag to resize • Double-click to reset"></span></th>
+                      <th class="col-lcd" id="lcdColHeader" data-col="lcd">LCD Name<span class="col-resize-handle" data-col-resize="lcd" title="Drag to resize • Double-click to reset"></span></th>
+                      <th class="col-call" data-col="call">Callsign<span class="col-resize-handle" data-col-resize="call" title="Drag to resize • Double-click to reset"></span></th>
+                      <th class="col-freq" data-col="rx">RX (MHz)<span class="col-resize-handle" data-col-resize="rx" title="Drag to resize • Double-click to reset"></span></th>
+                      <th class="col-freq" data-col="tx">TX (MHz)<span class="col-resize-handle" data-col-resize="tx" title="Drag to resize • Double-click to reset"></span></th>
+                      <th class="col-dup" data-col="dup">Duplex<span class="col-resize-handle" data-col-resize="dup" title="Drag to resize • Double-click to reset"></span></th>
+                      <th class="col-tone" data-col="tone">Tone / CC<span class="col-resize-handle" data-col-resize="tone" title="Drag to resize • Double-click to reset"></span></th>
+                      <th class="col-power col-hidden" data-col="power">Power<span class="col-resize-handle" data-col-resize="power" title="Drag to resize • Double-click to reset"></span></th>
+                      <th class="col-zone col-hidden" id="zoneColHeader" data-col="zone">Zone / TG<span class="col-resize-handle" data-col-resize="zone" title="Drag to resize • Double-click to reset"></span></th>
+                      <th class="col-loc" data-col="loc">Location / Comment<span class="col-resize-handle" data-col-resize="loc" title="Drag to resize • Double-click to reset"></span></th>
                       <th class="col-act">Actions</th>
                     </tr>
                   </thead>
@@ -854,9 +878,35 @@
 
               <div class="field">
                 <label for="prefDefaultExportsDir">Default CSV Export Archive Folder</label>
-                <input type="text" id="prefDefaultExportsDir" class="input mono" placeholder="exports (relative or full folder path)" />
+                <div class="secret-input-wrap">
+                  <input type="text" id="prefDefaultExportsDir" class="input mono" placeholder="exports (relative or full folder path)" />
+                  <button type="button" class="btn btn-sm" id="btnBrowseExportsDir" title="Choose a folder for exported CSV codeplugs">📂 Browse...</button>
+                </div>
+              </div>
+              <div class="field">
+                <label for="prefCacheDir">API Cache Directory Override (Optional)</label>
+                <div class="notice-banner" id="prefCacheDirWarning" role="note" style="margin:2px 0 4px;">
+                  <span>⚠ <strong>Change with caution:</strong> Overriding the cache path redirects where downloaded RepeaterBook, RadioID.net, and BrandMeister files are stored. Avoid cloud-synced folders (OneDrive/Dropbox/iCloud) or Git repositories, and ensure the folder is writable. Existing cached files in the previous folder are not moved automatically.</span>
+                </div>
+                <div class="secret-input-wrap">
+                  <input type="text" id="prefCacheDir" class="input mono" placeholder="Default: OS User Cache (%LOCALAPPDATA%\w5cdn-radio-planner\Cache)" />
+                  <button type="button" class="btn btn-sm" id="btnBrowseCacheDir" title="Choose a custom root cache folder (radioid/, brandmeister/, repeaterbook/)">📂 Browse...</button>
+                </div>
+                <div class="mgr-card-sub mono" id="prefEffectiveCacheDirHint" style="word-break:break-all;">Active cache: --</div>
               </div>
               <input type="hidden" id="prefWebPort" value="8000" />
+            </div>
+
+            <!-- Channel Listing Table Columns (Show/Hide & Widths) -->
+            <div class="system-card" id="prefChannelColumnsCard" style="display:flex; flex-direction:column; gap:9px;">
+              <div class="plan-header-row" style="flex-wrap:wrap; gap:8px;">
+                <div>
+                  <div class="mgr-card-title">Channel Listing Table Columns (Route / Proximity / Aviation)</div>
+                  <div class="mgr-card-sub">Choose which columns are visible and customize their widths (px). You can also drag any column edge directly in the channel table header to resize.</div>
+                </div>
+                <button type="button" class="btn btn-xs" id="btnResetChannelColumns">Reset Defaults</button>
+              </div>
+              <div id="prefChannelColumnsList" class="pref-cols-grid"></div>
             </div>
           </div>
 
@@ -887,14 +937,180 @@
                   <button type="button" class="btn btn-sm secret-toggle-btn" data-toggle-secret="prefRadioIdKey" aria-pressed="false">Show</button>
                 </div>
               </div>
-              <label class="panel-toggle-switch" style="font-size:0.82em;">
-                <input type="checkbox" id="prefClearRadioIdKey" /> Clear saved RadioID.net API Key
-              </label>
+              <div class="plan-header-row">
+                <label class="panel-toggle-switch" style="font-size:0.82em;">
+                  <input type="checkbox" id="prefClearRadioIdKey" /> Clear saved RadioID.net API Key
+                </label>
+                <div style="display:flex; align-items:center; gap:8px;">
+                  <button type="button" class="btn btn-xs" id="btnTestRadioId">Test RadioID.net</button>
+                  <span class="qrz-status-pill unverified" id="radioIdStatusPill">Unverified</span>
+                </div>
+              </div>
+              <div id="radioIdTestBanner" class="qrz-test-banner hidden"></div>
               <div class="field">
-                <label for="prefDefaultDmrTgs">Default DMR Talkgroups for Expansion (Name=TG:TS)</label>
+                <label for="prefDefaultDmrTgs">Default Fallback Talkgroups (Name=TG:TS)</label>
                 <input type="text" id="prefDefaultDmrTgs" class="input mono" placeholder="Local 9=9:2,Parrot=9990:2,Statewide=3148:1,USA Nationwide=3100:1,TAC 310=310:1" />
               </div>
+              <label class="panel-toggle-switch" style="font-size:0.86em;">
+                <input type="checkbox" id="prefAutoExpandDmr" /> Automatically expand DMR talkgroups when assembling a plan (BrandMeister / Custom Profiles)
+              </label>
+              <label class="panel-toggle-switch" style="font-size:0.86em;">
+                <input type="checkbox" id="prefAutoIncludeHotspot" /> Automatically include Personal Hotspot (<code>My Hotspot</code> zone) when assembling DMR plans
+              </label>
             </div>
+
+            <!-- Dedicated BrandMeister (API v2) Section -->
+            <div class="system-card" style="display:flex; flex-direction:column; gap:9px;">
+              <div>
+                <div class="mgr-card-title">BrandMeister (API v2)</div>
+                <div class="mgr-card-sub">Configure your BrandMeister DMR ID + ESSID and SelfCare v2 API key (JWT). Public read-only repeater lookups work automatically without a key; a v2 JWT enables authenticated device checks and hotspot sync.</div>
+              </div>
+              <div class="field">
+                <label for="prefBmDmrId">BrandMeister DMR ID + ESSID (9-Digit)</label>
+                <input type="text" id="prefBmDmrId" class="input mono" placeholder="e.g. 322490101" />
+              </div>
+              <div class="field">
+                <label for="prefBmKey">
+                  <span>BrandMeister API Key (v2 Bearer JWT)</span>
+                  <span class="mono" id="prefBmKeyStatus">Not Set</span>
+                </label>
+                <div class="secret-input-wrap">
+                  <input type="password" id="prefBmKey" class="input mono" autocomplete="new-password" placeholder="Enter BrandMeister SelfCare v2 API key" />
+                  <button type="button" class="btn btn-sm secret-toggle-btn" data-toggle-secret="prefBmKey" aria-pressed="false">Show</button>
+                </div>
+              </div>
+              <div class="mgr-card-sub">Generate in BrandMeister SelfCare → Profile Settings → API Keys. Verified via <code>GET /v2/device/{id}/action/getRepeater</code>.</div>
+              <div class="plan-header-row">
+                <label class="panel-toggle-switch" style="font-size:0.82em;">
+                  <input type="checkbox" id="prefClearBmKey" /> Clear saved BrandMeister API Key
+                </label>
+                <div style="display:flex; align-items:center; gap:8px;">
+                  <button type="button" class="btn btn-xs" id="btnTestBm">Test BrandMeister Key</button>
+                  <span class="qrz-status-pill unverified" id="bmStatusPill">Unverified</span>
+                </div>
+              </div>
+              <div id="bmTestBanner" class="qrz-test-banner hidden"></div>
+            </div>
+
+            <!-- Dedicated TGIF Network (API v1) Section -->
+            <div class="system-card" style="display:flex; flex-direction:column; gap:9px;">
+              <div>
+                <div class="mgr-card-title">TGIF Network (Static Talkgroups API v1)</div>
+                <div class="mgr-card-sub">Configure your TGIF-specific DMR ID + ESSID (can differ from BrandMeister) and Static Talkgroups API v1 Bearer token.</div>
+              </div>
+              <div class="field">
+                <label for="prefTgifDmrId">TGIF DMR ID + ESSID (9-Digit)</label>
+                <input type="text" id="prefTgifDmrId" class="input mono" placeholder="e.g. 322490102" />
+              </div>
+              <div class="field">
+                <label for="prefTgifKey">
+                  <span>TGIF Static TG API Token (v1 Bearer)</span>
+                  <span class="mono" id="prefTgifKeyStatus">Not Set</span>
+                </label>
+                <div class="secret-input-wrap">
+                  <input type="password" id="prefTgifKey" class="input mono" autocomplete="new-password" placeholder="Enter TGIF Static TG API token" />
+                  <button type="button" class="btn btn-sm secret-toggle-btn" data-toggle-secret="prefTgifKey" aria-pressed="false">Show</button>
+                </div>
+              </div>
+              <div class="mgr-card-sub">TGIF's Static Talkgroups API token is tied to a specific online ESSID (using TGIF secure hotspot auth) and is separate from your hotspot's DMR security password.</div>
+              <div class="plan-header-row">
+                <label class="panel-toggle-switch" style="font-size:0.82em;">
+                  <input type="checkbox" id="prefClearTgifKey" /> Clear saved TGIF Network API Key
+                </label>
+                <div style="display:flex; align-items:center; gap:8px;">
+                  <button type="button" class="btn btn-xs" id="btnTestTgif">Test TGIF Key</button>
+                  <span class="qrz-status-pill unverified" id="tgifStatusPill">Unverified</span>
+                </div>
+              </div>
+              <div id="tgifTestBanner" class="qrz-test-banner hidden"></div>
+            </div>
+
+            <!-- Collapsible Advanced: Personal Hotspot RF & DMRGateway Settings -->
+            <details class="collapsible-pane pref-details-card" id="prefDmrHotspotDetails">
+              <summary class="collapsible-pane-summary">
+                <span>📡 Personal Hotspot RF &amp; DMRGateway Settings (Optional)</span>
+                <span class="pane-chevron" aria-hidden="true">▾</span>
+              </summary>
+              <div class="collapsible-pane-body" style="display:flex; flex-direction:column; gap:9px;">
+                <div class="mgr-card-sub">Single source of truth used by DMR Studio → Hotspot Sync to build your "My Hotspot" zone (uses the BrandMeister or TGIF DMR ID + ESSID configured above).</div>
+                <div class="form-grid-3">
+                  <div class="field">
+                    <label for="prefHotspotNetwork">Default Hotspot Network</label>
+                    <select id="prefHotspotNetwork" class="select">
+                      <option value="BRANDMEISTER">BrandMeister (API v2)</option>
+                      <option value="TGIF">TGIF Network (API v1)</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="prefHotspotMode">RF Mode</label>
+                    <select id="prefHotspotMode" class="select">
+                      <option value="simplex">Simplex (Forces TS2)</option>
+                      <option value="duplex">Duplex (TS1 &amp; TS2)</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="prefHotspotPower">TX Power (Default Low)</label>
+                    <select id="prefHotspotPower" class="select">
+                      <option value="Low">Low (Recommended)</option>
+                      <option value="Mid">Mid</option>
+                      <option value="High">High</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="form-grid-3">
+                  <div class="field">
+                    <label for="prefHotspotFreq">RX Frequency (MHz)</label>
+                    <input type="number" id="prefHotspotFreq" class="input mono" step="0.00001" min="144" max="450" value="438.80000" />
+                  </div>
+                  <div class="field">
+                    <label for="prefHotspotTxFreq">TX Frequency (MHz)</label>
+                    <input type="number" id="prefHotspotTxFreq" class="input mono" step="0.00001" min="144" max="450" value="438.80000" />
+                  </div>
+                  <div class="field">
+                    <label for="prefHotspotCc">Color Code (0–15)</label>
+                    <input type="number" id="prefHotspotCc" class="input mono" min="0" max="15" value="1" />
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="prefHotspotPrefixes">WPSD DMRGateway TG Prefixes (Optional: Network=Prefix)</label>
+                  <input type="text" id="prefHotspotPrefixes" class="input mono" placeholder="e.g. TGIF=7, c-Bridge=8" />
+                </div>
+              </div>
+            </details>
+
+            <!-- Collapsible Advanced: Zone Strategy & Custom Repeater Profiles Path -->
+            <details class="collapsible-pane pref-details-card" id="prefDmrAdvancedZonesDetails">
+              <summary class="collapsible-pane-summary">
+                <span>🗂 Advanced: DMR Zone Strategy &amp; Custom Profiles File</span>
+                <span class="pane-chevron" aria-hidden="true">▾</span>
+              </summary>
+              <div class="collapsible-pane-body" style="display:flex; flex-direction:column; gap:9px;">
+                <div class="mgr-card-sub">Zone priority: Route Override → Custom Repeater Profile (<code>zone_name</code>) → Global Strategy below. Matching names merge; oversized zones auto-split cleanly within each radio's limits.</div>
+                <div class="form-grid-3">
+                  <div class="field">
+                    <label for="prefDmrZoneStrategy">Zone Strategy</label>
+                    <select id="prefDmrZoneStrategy" class="select">
+                      <option value="per_repeater">Per Repeater (Template)</option>
+                      <option value="single">Single Zone (Default Name)</option>
+                      <option value="per_network">Per Network (BM / TGIF / c-Bridge)</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="prefDmrDefaultZone">Default Single Zone Name</label>
+                    <input type="text" id="prefDmrDefaultZone" class="input mono" placeholder="DMR Route" />
+                  </div>
+                  <div class="field">
+                    <label for="prefDmrZoneTemplate">Per-Repeater Template</label>
+                    <input type="text" id="prefDmrZoneTemplate" class="input mono" placeholder="{callsign} {freq}" title="Tokens: {callsign}, {city}, {state}, {freq}, {network}" />
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="prefDmrOverridesFile">Custom DMR Repeater Profiles File (YAML)</label>
+                  <input type="text" id="prefDmrOverridesFile" class="input mono" placeholder="dmr_overrides.yaml" />
+                  <div class="mgr-card-sub">Filename inside your RadioPlanner config folder or full path. Manage profiles in DMR Studio (Alt+D).</div>
+                </div>
+              </div>
+            </details>
           </div>
 
           <!-- Tab 5: D-STAR / DV -->
@@ -944,20 +1160,18 @@
                 <div class="mgr-card-title">QRZ.com XML Callsign Lookup</div>
                 <div class="mgr-card-sub">Configure QRZ.com XML credentials for operator lookups (Callook.info fallback built-in).</div>
               </div>
-              <div class="form-grid-2">
-                <div class="field">
-                  <label for="prefQrzUser">QRZ.com Username / Callsign</label>
-                  <input type="text" id="prefQrzUser" class="input mono" autocomplete="off" placeholder="Optional" />
-                </div>
-                <div class="field">
-                  <label for="prefQrzPass">
-                    <span>QRZ.com XML Password</span>
-                    <span class="mono" id="prefQrzStatus">Not Set</span>
-                  </label>
-                  <div class="secret-input-wrap">
-                    <input type="password" id="prefQrzPass" class="input mono" autocomplete="new-password" placeholder="Enter password to save" />
-                    <button type="button" class="btn btn-sm secret-toggle-btn" data-toggle-secret="prefQrzPass" aria-pressed="false">Show</button>
-                  </div>
+              <div class="field">
+                <label for="prefQrzUser">QRZ.com Username / Callsign</label>
+                <input type="text" id="prefQrzUser" class="input mono" autocomplete="off" placeholder="Optional" />
+              </div>
+              <div class="field">
+                <label for="prefQrzPass">
+                  <span>QRZ.com XML Password / API Key</span>
+                  <span class="mono" id="prefQrzStatus">Not Set</span>
+                </label>
+                <div class="secret-input-wrap">
+                  <input type="password" id="prefQrzPass" class="input mono" autocomplete="new-password" placeholder="Enter password to save" />
+                  <button type="button" class="btn btn-sm secret-toggle-btn" data-toggle-secret="prefQrzPass" aria-pressed="false">Show</button>
                 </div>
               </div>
               <div class="plan-header-row">
@@ -1003,7 +1217,10 @@
                   <label class="panel-toggle-switch" style="font-size:0.82em;">
                     <input type="checkbox" id="prefClearRbKey" /> Clear saved RepeaterBook API Key
                   </label>
-                  <button type="button" class="btn btn-xs" id="btnTestRbKey">Test RepeaterBook Key</button>
+                  <div style="display:flex; align-items:center; gap:8px;">
+                    <button type="button" class="btn btn-xs" id="btnTestRbKey">Test RepeaterBook Key</button>
+                    <span class="qrz-status-pill unverified" id="rbStatusPill">Unverified</span>
+                  </div>
                 </div>
                 <div id="rbTestBanner" class="qrz-test-banner hidden"></div>
               </div>
@@ -1180,6 +1397,36 @@
             </div>
           </div>
 
+          <div id="editChDmrSection" class="hidden">
+            <div class="form-grid-3">
+              <div class="field">
+                <label for="editChColorCode">DMR Color Code (0–15)</label>
+                <input type="number" id="editChColorCode" class="input mono" min="0" max="15" value="1" />
+              </div>
+              <div class="field">
+                <label for="editChTimeSlot">DMR Time Slot</label>
+                <select id="editChTimeSlot" class="select">
+                  <option value="1">Time Slot 1 (TS1)</option>
+                  <option value="2">Time Slot 2 (TS2)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="editChDmrRepeaterId">DMR Repeater ID</label>
+                <input type="text" id="editChDmrRepeaterId" class="input mono" placeholder="e.g. 314801" />
+              </div>
+            </div>
+            <div class="form-grid-2">
+              <div class="field">
+                <label for="editChDmrId">Talkgroup / Contact ID</label>
+                <input type="text" id="editChDmrId" class="input mono" placeholder="e.g. 3148" />
+              </div>
+              <div class="field">
+                <label for="editChContact">Talkgroup Contact Name</label>
+                <input type="text" id="editChContact" class="input" placeholder="e.g. Texas Statewide" />
+              </div>
+            </div>
+          </div>
+
           <div id="editChDstarSection" class="hidden">
             <div class="form-grid-3">
               <div class="field">
@@ -1215,6 +1462,11 @@
           </div>
 
           <div class="field">
+            <label for="editChZoneName" id="editChZoneLabel">Zone / Bank (Optional — comma-separated for multiple)</label>
+            <input type="text" id="editChZoneName" class="input" list="activeZoneBankDatalist" maxlength="120" placeholder="Leave blank, or enter one or more names separated by commas (e.g. Calling, East TX)" />
+          </div>
+
+          <div class="field">
             <label for="editChComment">Comment / Notes</label>
             <input type="text" id="editChComment" class="input" />
           </div>
@@ -1245,7 +1497,14 @@
             <button type="button" role="tab" class="seg-btn active" id="btnReportViewFull" data-report-view="full" aria-selected="true">Channel Listing (Full)</button>
             <button type="button" role="tab" class="seg-btn" id="btnReportViewPocket" data-report-view="pocket" aria-selected="false">Pocket Reference Card (Compact)</button>
           </div>
-          <button type="button" class="btn btn-ghost btn-xs" id="btnReportRefresh">↻ Refresh</button>
+          <div class="plan-actions">
+            <select id="reportScopeSelect" class="select select-sm" aria-label="Channel Listing Scope" title="Choose whether to list selected rows, current filtered view, or all channels">
+              <option value="all">All Channels</option>
+              <option value="filtered">Filtered View</option>
+              <option value="selected">Selected Checked Rows</option>
+            </select>
+            <button type="button" class="btn btn-ghost btn-xs" id="btnReportRefresh">↻ Refresh</button>
+          </div>
         </div>
         <div class="field">
           <label for="planReportText">
@@ -1528,6 +1787,229 @@
     </div>
   </div>
 
+  <!-- Window: DMR Studio (Repeater Overrides YAML, Resolution Waterfall, Contacts/Zones/CPS & Hotspot Sync) -->
+  <div class="modal-backdrop hidden" id="dmrStudioBackdrop">
+    <div class="modal modal-xl modal-manager" role="dialog" aria-modal="true" aria-labelledby="dmrStudioTitle">
+      <div class="modal-header">
+        <div class="plan-title-block" style="gap:12px; flex-wrap:wrap;">
+          <h2 id="dmrStudioTitle">DMR Studio</h2>
+          <span class="pill pill-violet mono" id="dmrOverridesCountPill">0 profiles</span>
+          <div class="segmented" role="tablist" aria-label="DMR Studio Views">
+            <button type="button" role="tab" class="seg-btn active" data-dmr-tab="overrides" aria-selected="true">Custom Repeater Profiles</button>
+            <button type="button" role="tab" class="seg-btn" data-dmr-tab="artifacts" aria-selected="false">Resolution &amp; CPS Export</button>
+            <button type="button" role="tab" class="seg-btn" data-dmr-tab="hotspot" aria-selected="false">Hotspot Sync</button>
+          </div>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" data-close-modal="dmrStudioBackdrop" title="Close DMR Studio (Esc)">✕</button>
+      </div>
+
+      <!-- View 1: Custom DMR Repeater Profiles Manager -->
+      <div id="dmrViewOverrides" class="manager-window-split">
+        <aside class="manager-window-sidebar" aria-label="Custom DMR Repeater Profiles">
+          <div class="manager-sidebar-toolbar">
+            <input type="search" id="dmrOverridesSearch" class="input input-sm" placeholder="Filter by callsign, ID, freq..." />
+            <div class="plan-actions">
+              <button type="button" class="btn btn-xs" id="btnDmrImportYaml" title="Import custom DMR repeater profiles from YAML">Import YAML</button>
+              <input type="file" id="dmrImportYamlFile" accept=".yaml,.yml" class="hidden" />
+              <button type="button" class="btn btn-xs" id="btnDmrExportYaml" title="Download custom repeater profiles YAML">Export YAML</button>
+              <button type="button" class="btn btn-primary btn-xs" id="btnDmrNewOverride" title="Create a new custom DMR repeater profile">+ New</button>
+            </div>
+          </div>
+          <div class="mgr-card-sub mono" id="dmrOverridesPathHint" style="padding:4px 10px 0; word-break:break-all; font-size:0.75em;">dmr_overrides.yaml</div>
+          <div id="dmrOverridesList" class="builder-list manager-cards-list"></div>
+        </aside>
+
+        <section class="manager-window-main" aria-label="Custom DMR Repeater Profile Editor">
+          <form id="dmrOverrideForm" class="manager-editor-form">
+            <div class="manager-editor-header">
+              <div class="plan-title-block">
+                <h3 id="dmrOverrideEditorTitle">New Custom DMR Repeater Profile</h3>
+              </div>
+              <div class="plan-actions">
+                <button type="button" class="btn btn-xs" id="btnDmrAddTgRow">+ Add Talkgroup</button>
+              </div>
+            </div>
+            <div class="manager-editor-body">
+              <div class="mgr-card-sub">BrandMeister repeaters are resolved automatically via API v2 during DMR expansion. Save a custom profile here for non-BrandMeister repeaters (c-Bridge, TGIF, standalone) or to customize any repeater's talkgroups, color code, or zone.</div>
+              <input type="hidden" id="dmrOvOriginalKey" value="" />
+              <div class="form-grid-3">
+                <div class="field">
+                  <label for="dmrOvId">6-Digit DMR Repeater ID</label>
+                  <input type="text" id="dmrOvId" class="input mono" placeholder="Optional (e.g. 314801)" />
+                </div>
+                <div class="field">
+                  <label for="dmrOvCallsign">Callsign *</label>
+                  <input type="text" id="dmrOvCallsign" class="input mono" required placeholder="e.g. W5ETX" style="text-transform:uppercase;" />
+                </div>
+                <div class="field">
+                  <label for="dmrOvNetwork">Network</label>
+                  <input type="text" id="dmrOvNetwork" class="input" value="BrandMeister" placeholder="e.g. BrandMeister, c-Bridge, TGIF" />
+                </div>
+              </div>
+              <div class="form-grid-3">
+                <div class="field">
+                  <label for="dmrOvFreq">Output RX Freq (MHz) *</label>
+                  <input type="number" id="dmrOvFreq" class="input mono" step="0.00001" min="50" max="1300" required placeholder="444.85000" />
+                </div>
+                <div class="field">
+                  <label for="dmrOvOffset">TX Offset (MHz, signed)</label>
+                  <input type="number" id="dmrOvOffset" class="input mono" step="0.005" min="-50" max="50" value="5.0" />
+                </div>
+                <div class="field">
+                  <label for="dmrOvCc">Color Code (0–15)</label>
+                  <input type="number" id="dmrOvCc" class="input mono" min="0" max="15" value="1" />
+                </div>
+              </div>
+              <div class="form-grid-2">
+                <div class="field">
+                  <label for="dmrOvZoneName">Zone Name Override (Optional — merges matching names)</label>
+                  <input type="text" id="dmrOvZoneName" class="input mono" placeholder="e.g. East TX DMR" />
+                </div>
+                <div class="field">
+                  <label for="dmrOvNotes">Notes</label>
+                  <input type="text" id="dmrOvNotes" class="input" placeholder="Optional repeater club/coverage notes" />
+                </div>
+              </div>
+              <datalist id="dmrNetworksDatalist">
+                <option value="BrandMeister"></option>
+                <option value="TGIF"></option>
+                <option value="c-Bridge"></option>
+                <option value="DMR+"></option>
+                <option value="FreeDMR"></option>
+                <option value="XLX"></option>
+                <option value="Local"></option>
+              </datalist>
+              <div class="tpl-sheet-wrap">
+                <table class="tpl-sheet-table">
+                  <thead>
+                    <tr>
+                      <th style="width:95px;">TG ID *</th>
+                      <th>Talkgroup Name *</th>
+                      <th style="width:125px;">Network</th>
+                      <th style="width:82px;">Timeslot</th>
+                      <th style="width:62px;">Static</th>
+                      <th style="width:100px;">Call Type</th>
+                      <th style="width:36px;">Del</th>
+                    </tr>
+                  </thead>
+                  <tbody id="dmrOvTgsTbody"></tbody>
+                </table>
+              </div>
+            </div>
+            <div class="modal-footer modal-footer-split">
+              <button type="button" class="btn btn-sm" id="btnDmrResetOverrideEditor">+ Clear for New Profile</button>
+              <div class="plan-actions">
+                <button type="button" class="btn" data-close-modal="dmrStudioBackdrop">Close</button>
+                <button type="submit" class="btn btn-success">Save Profile YAML</button>
+              </div>
+            </div>
+          </form>
+        </section>
+      </div>
+
+      <!-- View 2: 3-Tier Resolution Summary, Deduplicated Contacts, Zones & Linked CPS Bundle Export -->
+      <div id="dmrViewArtifacts" class="hidden" style="display:flex; flex-direction:column; flex:1; min-height:0;">
+        <div class="modal-body" style="display:flex; flex-direction:column; gap:12px; overflow:auto; flex:1; min-height:0;">
+          <div class="system-card" style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+            <div>
+              <div class="mgr-card-title">3-Tier DMR Resolution &amp; Linked CPS Bundle Export</div>
+              <div class="mgr-card-sub">Resolves DMR repeaters automatically: Custom Repeater Profile → BrandMeister API v2 → Fallback (UNVERIFIED_NON_BM). Exports linked Channels, deduplicated Talkgroup Contacts, Zones, and RX Group Lists (excluding RadioID user.csv).</div>
+            </div>
+            <div class="plan-actions" style="flex-wrap:wrap;">
+              <input type="text" id="dmrRouteZoneOverride" class="input input-sm mono" style="width:170px;" placeholder="Route Zone (optional)" title="Optional Route Override (--dmr-zone): routes all DMR repeaters into this single zone" />
+              <button type="button" class="btn btn-violet btn-sm" id="btnDmrResolvePlan">⚡ Resolve &amp; Expand DMR</button>
+              <select id="dmrBundleFormatSelect" class="select select-sm" aria-label="DMR CPS Export Format">
+                <option value="BTECH_CPS">BTECH / AnyTone / RT Systems CPS</option>
+                <option value="OPENGD77">OpenGD77 CPS CSVs</option>
+              </select>
+              <button type="button" class="btn btn-success btn-sm" id="btnDmrExportBundleZip">⬇ Export Linked CPS (.zip)</button>
+            </div>
+          </div>
+
+          <div class="system-card" style="display:flex; flex-direction:column; gap:8px;">
+            <div class="plan-header-row">
+              <span class="section-label">DMR Repeater Resolution Summary</span>
+              <span class="pill pill-cyan mono" id="dmrArtifactsStatsPill">0 repeaters • 0 contacts • 0 zones</span>
+            </div>
+            <pre id="dmrSummaryTablePre" class="rad-map-preview mono" style="margin:0; max-height:190px; overflow:auto;">Assemble a plan with DMR repeaters and click "Resolve &amp; Expand DMR" to inspect resolution telemetry.</pre>
+            <div id="dmrUnverifiedList" class="builder-list"></div>
+          </div>
+
+          <div class="form-grid-3">
+            <div class="system-card" style="display:flex; flex-direction:column; gap:6px;">
+              <div class="section-label">Deduplicated Talkgroup Contacts (<span id="dmrContactsCount">0</span>)</div>
+              <div id="dmrContactsList" class="builder-list" style="max-height:220px; overflow:auto;"></div>
+            </div>
+            <div class="system-card" style="display:flex; flex-direction:column; gap:6px;">
+              <div class="section-label">Zones (<span id="dmrZonesCount">0</span>)</div>
+              <div id="dmrZonesList" class="builder-list" style="max-height:220px; overflow:auto;"></div>
+            </div>
+            <div class="system-card" style="display:flex; flex-direction:column; gap:6px;">
+              <div class="section-label">RX Group Lists (<span id="dmrRxGroupsCount">0</span>)</div>
+              <div id="dmrRxGroupsList" class="builder-list" style="max-height:220px; overflow:auto;"></div>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn" data-close-modal="dmrStudioBackdrop">Close</button>
+        </div>
+      </div>
+
+      <!-- View 3: Optional Hotspot Sync (reads Hotspot RF & BM/TGIF ESSID directly from Preferences -> DMR) -->
+      <div id="dmrViewHotspot" class="hidden" style="display:flex; flex-direction:column; flex:1; min-height:0;">
+        <form id="dmrHotspotForm" style="display:flex; flex-direction:column; flex:1; min-height:0;">
+          <div class="modal-body" style="display:flex; flex-direction:column; gap:12px; overflow:auto; flex:1; min-height:0;">
+            <div class="system-card" style="display:flex; flex-direction:column; gap:10px;">
+              <div class="plan-header-row" style="flex-wrap:wrap; gap:8px;">
+                <div>
+                  <div class="mgr-card-title">Personal Hotspot Zone Sync (Opt-In)</div>
+                  <div class="mgr-card-sub">Uses your saved Hotspot RF settings, DMRGateway prefixes, and per-network DMR ID + ESSID from <strong>Preferences → DMR</strong> to populate the dedicated <strong>My Hotspot</strong> zone.</div>
+                </div>
+                <div class="plan-actions">
+                  <span class="pill pill-cyan mono" id="dmrHotspotKeyPill">API Key Status</span>
+                  <button type="button" class="btn btn-xs" id="btnDmrOpenHotspotPrefs">⚙ Edit Hotspot &amp; Network Prefs</button>
+                </div>
+              </div>
+
+              <div class="form-grid-2">
+                <div class="field">
+                  <label for="dmrHsNetwork">Network to Sync</label>
+                  <select id="dmrHsNetwork" class="select">
+                    <option value="BRANDMEISTER">BrandMeister (API v2)</option>
+                    <option value="TGIF">TGIF Network (API v1)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>Active Configuration (from Preferences → DMR)</label>
+                  <div class="mgr-card-sub mono" id="dmrHsConfigSummary" style="padding:7px 10px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--bg-input);">--</div>
+                </div>
+              </div>
+
+              <label class="panel-toggle-switch" style="font-size:0.84em;">
+                <input type="checkbox" id="dmrHsUseFallback" /> Use default talkgroups from Preferences if hotspot has 0 static TGs configured
+              </label>
+              <label class="panel-toggle-switch" style="font-size:0.84em;">
+                <input type="checkbox" id="dmrHsAppend" checked /> Merge with other networks in "My Hotspot" (multi-network WPSD DMRGateway)
+              </label>
+            </div>
+
+            <div class="system-card hidden" id="dmrHotspotResultCard" style="display:flex; flex-direction:column; gap:6px;">
+              <div class="section-label">Last Hotspot Sync Result</div>
+              <div id="dmrHotspotResultSummary" class="mgr-card-sub mono"></div>
+            </div>
+          </div>
+          <div class="modal-footer modal-footer-split">
+            <button type="button" class="btn btn-sm" id="btnDmrHotspotEditPrefsFooter">⚙ Preferences → DMR</button>
+            <div class="plan-actions">
+              <button type="button" class="btn" data-close-modal="dmrStudioBackdrop">Close</button>
+              <button type="submit" class="btn btn-success" id="btnDmrSyncHotspot">⟳ Sync Hotspot → My Hotspot Zone</button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
   <!-- Modal: Save Configuration Recipe -->
   <div class="modal-backdrop hidden" id="saveRecipeBackdrop">
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="saveRecipeTitle">
@@ -1669,6 +2151,7 @@
           <div class="shortcut-item"><span>Toggle Plan Summary Panel</span><span class="kbd">Alt+U</span></div>
           <div class="shortcut-item"><span>Open Preset Templates Window</span><span class="kbd">Alt+T</span></div>
           <div class="shortcut-item"><span>Open Radios &amp; Specs Window</span><span class="kbd">Alt+R</span></div>
+          <div class="shortcut-item"><span>Open DMR Studio Window</span><span class="kbd">Alt+D</span></div>
           <div class="shortcut-item"><span>Workspace Panels &amp; Layout</span><span class="kbd">Alt+L</span></div>
           <div class="shortcut-item"><span>Open Preferences</span><span class="kbd">Alt+,</span></div>
           <div class="shortcut-item"><span>Focus Channel Filter</span><span class="kbd">Alt+F</span></div>
@@ -1694,14 +2177,24 @@
         <h2 id="errorAlertTitle">Error</h2>
         <button type="button" class="btn btn-ghost btn-sm" id="btnErrorCloseTop" aria-label="Dismiss error">✕</button>
       </div>
-      <div class="modal-body">
+      <div class="modal-body" style="display:flex; flex-direction:column; gap:10px;">
         <pre class="error-detail-box mono" id="errorAlertMessage"></pre>
-        <div class="mgr-card-sub">
+        <div class="error-help-box" id="errorAlertHelpBox">
+          <div class="error-help-title" id="errorAlertHelpTitle">💡 Troubleshooting &amp; Configuration Help</div>
+          <div class="error-help-text" id="errorAlertHelp"></div>
+          <ol class="error-help-steps hidden" id="errorAlertHelpSteps"></ol>
+          <div class="error-help-links hidden" id="errorAlertHelpLinks"></div>
+        </div>
+        <div class="error-tech-wrap hidden" id="errorAlertDetailsWrap">
+          <div class="section-label">Technical Diagnostics (included in issue report)</div>
+          <pre class="error-tech-details mono" id="errorAlertDetails"></pre>
+        </div>
+        <div class="mgr-card-sub" id="errorAlertBugReportHint">
           Copy the error details above or open a pre-filled GitHub issue (passwords and API keys are automatically redacted).
         </div>
       </div>
       <div class="modal-footer" style="justify-content:space-between; flex-wrap:wrap; gap:8px;">
-        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <div id="errorAlertBugActions" style="display:flex; gap:8px; flex-wrap:wrap;">
           <button type="button" class="btn btn-sm" id="btnErrorCopy">Copy Error</button>
           <button type="button" class="btn btn-sm" id="btnErrorReportBug">Report Bug on GitHub ↗</button>
         </div>
@@ -1709,6 +2202,169 @@
       </div>
     </div>
   </div>
+
+  <!-- Modal: Transient Target / Network Service Notice (Continue Without Service or Retry) -->
+  <div class="modal-backdrop service-notice-backdrop hidden" id="serviceNoticeBackdrop">
+    <div class="modal service-notice-modal" role="dialog" aria-modal="true" aria-labelledby="serviceNoticeTitle" aria-describedby="serviceNoticeSummary">
+      <div class="modal-header service-notice-header">
+        <h2 id="serviceNoticeTitle">Service Temporarily Unavailable</h2>
+        <button type="button" class="btn btn-ghost btn-sm" id="btnServiceNoticeCloseTop" aria-label="Close notice">✕</button>
+      </div>
+      <div class="modal-body" style="display:flex; flex-direction:column; gap:10px;">
+        <div class="service-notice-banner" id="serviceNoticeSummary"></div>
+        <div class="service-fallback-box" id="serviceNoticeFallback"></div>
+        <div class="error-help-box" id="serviceNoticeHelpBox">
+          <div class="error-help-title" id="serviceNoticeHelpTitle">💡 What You Can Do</div>
+          <ol class="error-help-steps" id="serviceNoticeHelpSteps"></ol>
+          <div class="error-help-links hidden" id="serviceNoticeHelpLinks"></div>
+        </div>
+        <details id="serviceNoticeTechDetailsWrap" class="collapsible-pane">
+          <summary class="collapsible-pane-summary">
+            <span>Diagnostic Details (URL, Target Health Check, Cause)</span>
+            <span class="pane-chevron" aria-hidden="true">▾</span>
+          </summary>
+          <div class="collapsible-pane-body">
+            <pre class="error-tech-details mono" id="serviceNoticeTechDetails"></pre>
+          </div>
+        </details>
+      </div>
+      <div class="modal-footer" style="justify-content:space-between; flex-wrap:wrap; gap:8px;">
+        <button type="button" class="btn btn-ghost btn-xs" id="btnServiceNoticeReport" title="Only needed if this issue persists while the remote service is online">Report Persistent Issue ↗</button>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-sm" id="btnServiceNoticeContinue">Continue Without Service</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btnServiceNoticeRetry">↻ Retry Now</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- DMR Fallback Talkgroups Informational Dialog -->
+  <div class="modal-backdrop hidden" id="dmrFallbackModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="dmrFallbackTitle" style="z-index:2550;">
+    <div class="modal modal-md">
+      <div class="modal-header">
+        <div class="modal-title" id="dmrFallbackTitle">ℹ️ DMR Expanded — Default Talkgroups Applied</div>
+        <button type="button" class="icon-btn" id="btnCloseDmrFallbackModal" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body" style="display:flex; flex-direction:column; gap:10px;">
+        <div class="dmr-fallback-hero" id="dmrFallbackSummary">
+          Your DMR channels were expanded successfully. Some repeaters used your default talkgroups because live talkgroup data wasn't available on BrandMeister.
+        </div>
+        <div class="dmr-fallback-stats" id="dmrFallbackStats"></div>
+        <div class="error-help-box">
+          <div class="error-help-title">Why did this happen? (Not an error)</div>
+          <p class="dmr-fallback-copy">
+            When expanding DMR repeaters, RadioPlanner checks (1) your <strong>Custom DMR Repeater Profiles</strong>, then (2) <strong>BrandMeister's live talkgroup directory</strong>. If neither has a listing, it safely fills in your <strong>Default Fallback Talkgroups</strong> (<span class="mono" id="dmrFallbackDefaultTgs">TS2 TG 9 Local</span>) instead of skipping the repeater.
+          </p>
+          <ul class="dmr-fallback-reasons">
+            <li>The repeater runs on a non-BrandMeister network (such as <strong>c-Bridge / DMR-MARC</strong>, <strong>TGIF</strong>, <strong>DMR+</strong>, <strong>FreeDMR</strong>, or a <strong>standalone</strong> club repeater) that doesn't publish a public talkgroup lookup API.</li>
+            <li>Or the repeater didn't have a 6-digit DMR Repeater ID listed in RepeaterBook or RadioID.net.</li>
+          </ul>
+        </div>
+        <div>
+          <div class="dmr-fallback-list-hdr">
+            <span>Repeaters Using Default Talkgroups</span>
+            <span class="pill pill-cyan mono" id="dmrFallbackCountPill">0</span>
+          </div>
+          <div class="dmr-fallback-list" id="dmrFallbackRepeaterList"></div>
+        </div>
+        <div class="error-help-box">
+          <div class="error-help-title">💡 How to Add Exact Talkgroups (Optional)</div>
+          <ol class="error-help-steps">
+            <li>Look up the repeater's static talkgroups and timeslots (<code>TS1</code> / <code>TS2</code>) on its club website, RepeaterBook notes, or network directory.</li>
+            <li>Click <strong>+ Customize Profile</strong> beside any repeater above (or open <strong>DMR Studio → Custom DMR Repeater Profiles</strong>) to save its talkgroups locally.</li>
+            <li>Click <strong>Expand DMR</strong> again — your saved profiles will be applied automatically on this plan and all future plans.</li>
+          </ol>
+          <div class="dmr-fallback-tip">
+            Tip: If you only need local/default access or prefer to key up talkgroups manually, you can keep these default channels as-is.
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer" style="justify-content:space-between; flex-wrap:wrap; gap:8px;">
+        <button type="button" class="btn btn-sm" id="btnDmrFallbackOpenStudio">Open DMR Studio</button>
+        <button type="button" class="btn btn-primary btn-sm" id="btnDmrFallbackGotIt">Got It</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Radio-Aware Zones / Banks Organizer -->
+  <div class="modal-backdrop hidden" id="zonesBanksModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="zonesBanksTitle" style="z-index:2520;">
+    <div class="modal modal-md">
+      <div class="modal-header">
+        <div>
+          <h2 id="zonesBanksTitle">🗂 Organize Zones / Banks</h2>
+          <div class="mgr-card-sub mono" id="zbRadioProfilePill">Target Radio Profile</div>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" id="btnCloseZonesBanks" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body" style="display:flex; flex-direction:column; gap:12px;">
+        <!-- Rule-Based Auto-Assignment -->
+        <div class="zb-section">
+          <div class="zb-section-title" id="zbRuleSectionTitle">Auto-Assign by Rule</div>
+          <div class="form-grid-2">
+            <div class="field">
+              <label for="zbRuleSelect">Grouping Rule</label>
+              <select id="zbRuleSelect" class="select">
+                <option value="BY_BAND">By RF Band (2m, 70cm, Weather, GMRS, Airband)</option>
+                <option value="BY_MODE">By Operating Mode (FM Analog, DMR Digital, D-STAR, AM)</option>
+                <option value="BY_BLOCK">By Block / Type (Calling, Weather, Repeaters, Simplex)</option>
+                <option value="BY_LOCATION">By City / State (e.g. Tyler TX, Shreveport LA)</option>
+                <option value="BY_REPEATER">By Repeater Callsign</option>
+                <option value="BY_NETWORK">By Network (BrandMeister, c-Bridge, D-STAR, Analog FM)</option>
+                <option value="SINGLE">Single Zone / Bank (Custom Name)</option>
+                <option value="CLEAR">Clear All Assignments</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="zbRuleScopeSelect">Apply To</label>
+              <select id="zbRuleScopeSelect" class="select">
+                <option value="all">All channels in active plan</option>
+                <option value="selected" id="zbScopeSelectedOpt">Checked rows only (0)</option>
+              </select>
+            </div>
+          </div>
+          <div class="field hidden" id="zbCustomNameWrap">
+            <label for="zbCustomNameInput" id="zbCustomNameLabel">Custom Zone / Bank Name</label>
+            <input type="text" id="zbCustomNameInput" class="input" maxlength="16" placeholder="e.g. Road Trip" />
+          </div>
+          <div class="zb-inline-actions">
+            <label class="panel-toggle-switch" style="font-size:0.9em;">
+              <input type="checkbox" id="zbRuleAppendChk" /> Add to existing (keep current Zones/Banks)
+            </label>
+            <button type="button" class="btn btn-primary btn-sm" id="btnZbApplyRule">Apply Rule</button>
+          </div>
+          <div class="mgr-card-sub" id="zbRuleHint">Names are auto-truncated to your radio's limit and oversized groups split automatically.</div>
+        </div>
+
+        <!-- Manual Assignment for Checked Channels -->
+        <div class="zb-section">
+          <div class="zb-section-title" id="zbManualSectionTitle">Manual Assignment (Selected Rows)</div>
+          <div class="mgr-card-sub" id="zbManualSlotsInfo">Check rows in the channel table (Shift+Click selects a range) to add or replace their Zone / Bank. Separate multiple names with commas.</div>
+          <div class="zb-manual-row">
+            <input type="text" id="zbManualNameInput" class="input" list="activeZoneBankDatalist" maxlength="120" placeholder="Type new or pick existing Zone / Bank (comma-separated for multiple)..." />
+            <button type="button" class="btn btn-success btn-sm" id="btnZbAddManual" disabled title="Add selected rows to this Zone/Bank while keeping their current Zones/Banks">+ Add</button>
+            <button type="button" class="btn btn-sm" id="btnZbAssignManual" disabled title="Replace selected rows' existing Zones/Banks with this one">Replace</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btnZbClearManual" disabled title="Clear all Zones/Banks on selected rows">Clear</button>
+          </div>
+        </div>
+
+        <!-- Current Groups Overview -->
+        <div class="zb-section">
+          <div class="dmr-fallback-list-hdr" style="margin-bottom:4px;">
+            <span id="zbGroupsListHeader">Current Zones / Banks</span>
+            <span class="pill pill-cyan mono" id="zbGroupsCountPill">0</span>
+          </div>
+          <div class="zb-group-list" id="zbGroupsList"></div>
+        </div>
+      </div>
+      <div class="modal-footer" style="justify-content:space-between; flex-wrap:wrap; gap:8px;">
+        <button type="button" class="btn btn-amber btn-sm" id="btnZbUndo" disabled>↩ Undo</button>
+        <button type="button" class="btn btn-primary btn-sm" id="btnZbDone">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Active Zones / Banks Autocomplete Datalist -->
+  <datalist id="activeZoneBankDatalist"></datalist>
 
   <!-- Standard CTCSS & DCS Datalist -->
   <datalist id="standardTonesList">

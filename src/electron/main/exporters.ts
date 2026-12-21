@@ -21,9 +21,18 @@
  * Codeplug CSV Exporters: CHIRP (21-column standard), RT Systems, and Generic CSV.
  */
 
+import JSZip from "jszip";
 import { channelBand, csvSafeCell, sanitizeFilename } from "../shared/sanitize";
-import { CustomColumnMapping, RadioChannel, TargetRadioSpec } from "../shared/types";
+import {
+  CustomColumnMapping,
+  DmrCodeplugArtifacts,
+  DmrRepeaterResolutionSummary,
+  RadioChannel,
+  TargetRadioSpec,
+} from "../shared/types";
 import { NameCondenser } from "./condenser";
+import { buildDmrArtifactsFromChannels } from "./engines/dmrPlanner";
+import { parseChannelZones } from "./engines/zonesBanks";
 
 const BAND_EXPORT_LABELS: Record<string, { suffix: string; label: string }> = {
   "10m": { suffix: "10m_28MHz", label: "10m (28 MHz)" },
@@ -269,7 +278,14 @@ export function exportChirpCsv(channels: RadioChannel[], spec: TargetRadioSpec):
  */
 export function exportRtSystemsCsv(channels: RadioChannel[], spec: TargetRadioSpec): string {
   const prepared = prepareChannelsForExport(channels, spec);
-  const columns = spec.columns && spec.columns.length > 0 ? spec.columns : [...DEFAULT_RT_SYSTEMS_COLUMNS];
+  const baseColumns = spec.columns && spec.columns.length > 0 ? [...spec.columns] : [...DEFAULT_RT_SYSTEMS_COLUMNS];
+  const hasAssignedZones = prepared.some((c) => Boolean((c.zoneName || "").trim()));
+  const hasZoneBankCol = baseColumns.some((col) => /^(bank|bank name|zone|zone name)$/i.test(col.trim()));
+  const isDmrRadio = Boolean(spec.dmr?.limits) || (spec.supportedModes || []).some((m) => ["DMR", "DIGITAL"].includes(m.toUpperCase()));
+  const columns =
+    hasAssignedZones && !hasZoneBankCol
+      ? [...baseColumns, isDmrRadio ? "Zone" : "Bank"]
+      : baseColumns;
   const lines: string[] = [toCsvLine(columns)];
 
   for (const ch of prepared) {
@@ -325,12 +341,12 @@ export function exportRtSystemsCsv(channels: RadioChannel[], spec: TargetRadioSp
       "Signal Code": "1",
       PTTID: "Off",
       Contact: ch.contact || "Local 9",
-      "Contact Call Type": "Group Call",
+      "Contact Call Type": ch.dmrCallType === "Private" ? "Private Call" : "Group Call",
       "Contact TG/DMR ID": ch.dmrId || "3100",
-      "Radio ID": "1",
+      "Radio ID": ch.radioId || "1",
       "Color Code": ch.colorCode !== null ? ch.colorCode : 1,
       Slot: ch.timeSlot ? `Slot ${ch.timeSlot}` : "Slot 1",
-      "Rx Group List": "None",
+      "Rx Group List": ch.rxGroupList || "None",
       "Tx Permit": "Always",
       "Scan List": "None",
       Squelch: "Normal",
@@ -354,6 +370,10 @@ export function exportRtSystemsCsv(channels: RadioChannel[], spec: TargetRadioSp
               : "Off"
         : "Off",
       "Digital Code": isDv ? String(ch.dvCode ?? 0) : "0",
+      Bank: rtSystemsSafeText(parseChannelZones(ch.zoneName).join("; ")),
+      "Bank Name": rtSystemsSafeText(parseChannelZones(ch.zoneName).join("; ")),
+      Zone: rtSystemsSafeText(parseChannelZones(ch.zoneName)[0] || ""),
+      "Zone Name": rtSystemsSafeText(parseChannelZones(ch.zoneName)[0] || ""),
       Comment: rtSystemsSafeText(ch.comment),
     };
 
@@ -370,7 +390,10 @@ export function exportRtSystemsCsv(channels: RadioChannel[], spec: TargetRadioSp
  */
 export function exportGenericCsv(channels: RadioChannel[], spec: TargetRadioSpec): string {
   const prepared = prepareChannelsForExport(channels, spec);
-  const columns = spec.columns && spec.columns.length > 0 ? spec.columns : [...DEFAULT_GENERIC_COLUMNS];
+  const baseColumns = spec.columns && spec.columns.length > 0 ? [...spec.columns] : [...DEFAULT_GENERIC_COLUMNS];
+  const hasAssignedZones = prepared.some((c) => Boolean((c.zoneName || "").trim()));
+  const hasZoneBankCol = baseColumns.some((col) => /^(zone|bank|zone\s*\/\s*bank)$/i.test(col.trim()));
+  const columns = hasAssignedZones && !hasZoneBankCol ? [...baseColumns, "Zone / Bank"] : baseColumns;
   const lines: string[] = [toCsvLine(columns)];
 
   for (const ch of prepared) {
@@ -394,6 +417,9 @@ export function exportGenericCsv(channels: RadioChannel[], spec: TargetRadioSpec
       State: csvSafeCell(ch.state || ""),
       Latitude: ch.lat !== null ? ch.lat.toFixed(5) : "",
       Longitude: ch.lon !== null ? ch.lon.toFixed(5) : "",
+      Zone: csvSafeCell(ch.zoneName || ""),
+      Bank: csvSafeCell(ch.zoneName || ""),
+      "Zone / Bank": csvSafeCell(ch.zoneName || ""),
       Comment: csvSafeCell(ch.comment || ""),
     };
     lines.push(toCsvLine(columns.map((col) => rowMap[col] ?? "")));
@@ -515,6 +541,21 @@ function resolveCirFieldValue(ch: RadioChannel, mapping: CustomColumnMapping): s
       break;
     case "contact":
       raw = ch.contact || "";
+      break;
+    case "dmrCallType":
+      raw = ch.dmrCallType === "Private" ? "Private Call" : ch.mode.toUpperCase() === "DMR" ? "Group Call" : "";
+      break;
+    case "rxGroupList":
+      raw = ch.rxGroupList || "";
+      break;
+    case "zoneName":
+      raw = parseChannelZones(ch.zoneName)[0] || "";
+      break;
+    case "radioId":
+      raw = ch.radioId || "";
+      break;
+    case "dmrRepeaterId":
+      raw = ch.dmrRepeaterId || "";
       break;
     case "urcall":
       raw = ch.urcall || "";
@@ -674,4 +715,306 @@ export function exportCodeplugCsvByBand(
   }
 
   return out;
+}
+
+export type DmrCpsBundleFormat = "BTECH_CPS" | "RT_SYSTEMS" | "OPENGD77";
+
+export interface DmrCpsExportFile {
+  role: "channels" | "talkgroups" | "zones" | "rx_groups";
+  label: string;
+  filename: string;
+  rowCount: number;
+  csvContent: string;
+}
+
+export interface DmrCpsExportBundle {
+  format: DmrCpsBundleFormat;
+  files: DmrCpsExportFile[];
+  artifacts: DmrCodeplugArtifacts;
+  summaryTableText: string;
+}
+
+export const OPENGD77_CHANNELS_COLUMNS = [
+  "Channel Number",
+  "Channel Name",
+  "Channel Type",
+  "Rx Frequency",
+  "Tx Frequency",
+  "Bandwidth (kHz)",
+  "Colour Code",
+  "Timeslot",
+  "Contact",
+  "TG List",
+  "DMR ID",
+  "TS1_TA_Tx",
+  "TS2_TA_Tx ID",
+  "RX Tone",
+  "TX Tone",
+  "Squelch",
+  "Power",
+  "Rx Only",
+  "Zone Skip",
+  "All Skip",
+  "TOT",
+  "VOX",
+  "No Beep",
+  "No Eco",
+  "APRS",
+  "Latitude",
+  "Longitude",
+  "Use Location",
+] as const;
+
+/**
+ * Exports OpenGD77 CPS Channels CSV with Contact, TG List, Colour Code, Timeslot, and DMR ID references.
+ */
+export function exportOpenGd77ChannelsCsv(channels: RadioChannel[], spec: TargetRadioSpec): string {
+  const prepared = prepareChannelsForExport(channels, spec);
+  const lines: string[] = [toCsvLine([...OPENGD77_CHANNELS_COLUMNS])];
+
+  for (const ch of prepared) {
+    const isDmr = (ch.mode || "").toUpperCase() === "DMR";
+    const bw = ch.bandwidth === "12.5KHz" || isDmr ? "12.5" : "25";
+    const txTone = !isDmr && ch.ctcss && ch.ctcss !== "None" ? ch.ctcss : "None";
+    const rxTone = !isDmr && ch.rxCtcss && ch.rxCtcss !== "None" ? ch.rxCtcss : "None";
+    const pwrRaw = (ch.power || "High").toLowerCase();
+    const power = pwrRaw === "low" ? "1W" : pwrRaw === "mid" || pwrRaw === "medium" ? "2W" : "Master";
+
+    lines.push(
+      toCsvLine([
+        ch.number,
+        csvSafeCell(ch.name),
+        isDmr ? "Digital" : "Analogue",
+        ch.rxFreq.toFixed(5),
+        ch.txFreq.toFixed(5),
+        bw,
+        isDmr ? String(ch.colorCode ?? 1) : "None",
+        isDmr ? String(ch.timeSlot ?? 1) : "None",
+        isDmr ? csvSafeCell(ch.contact || "Local 9") : "None",
+        isDmr ? csvSafeCell(ch.rxGroupList || "None") : "None",
+        isDmr ? csvSafeCell(ch.radioId || "None") : "None",
+        "Off",
+        "Off",
+        rxTone,
+        txTone,
+        "Disabled",
+        power,
+        "No",
+        "No",
+        "No",
+        "180",
+        "Off",
+        "No",
+        "No",
+        "None",
+        ch.lat !== null ? ch.lat.toFixed(5) : "0",
+        ch.lon !== null ? ch.lon.toFixed(5) : "0",
+        ch.lat !== null && ch.lon !== null ? "Yes" : "No",
+      ]),
+    );
+  }
+
+  return `${lines.join("\n")}\n`;
+}
+
+/**
+ * Exports a linked DMR CPS CSV bundle containing Channels, deduplicated Talkgroup Contacts,
+ * Zones, and RX Group Lists / TG Lists so channel-to-contact and zone references stay intact
+ * on import into BTECH / AnyTone / RT Systems CPS or OpenGD77 CPS.
+ * Explicitly excludes RadioID digital user contacts (`user.csv`).
+ */
+export function exportDmrCpsBundle(
+  channels: RadioChannel[],
+  spec: TargetRadioSpec,
+  opts?: {
+    format?: string;
+    baseFilename?: string;
+    resolutions?: DmrRepeaterResolutionSummary[];
+  },
+): DmrCpsExportBundle {
+  const fmtRaw = (opts?.format || "BTECH_CPS").trim().toUpperCase();
+  const format: DmrCpsBundleFormat =
+    fmtRaw === "OPENGD77" ? "OPENGD77" : fmtRaw === "RT_SYSTEMS" ? "RT_SYSTEMS" : "BTECH_CPS";
+  const stem = sanitizeFilename(
+    (opts?.baseFilename || "dmr_codeplug").replace(/\.(csv|zip)$/i, ""),
+    "dmr_codeplug",
+  );
+
+  const prepared = prepareChannelsForExport(channels, spec);
+  const channelByName = new Map<string, RadioChannel>();
+  for (const ch of prepared) {
+    if (!channelByName.has(ch.name)) channelByName.set(ch.name, ch);
+  }
+
+  const artifacts = buildDmrArtifactsFromChannels(prepared, opts?.resolutions ?? [], spec);
+  const files: DmrCpsExportFile[] = [];
+
+  if (format === "OPENGD77") {
+    const channelsCsv = exportOpenGd77ChannelsCsv(prepared, spec);
+    files.push({
+      role: "channels",
+      label: "Channels (OpenGD77)",
+      filename: "Channels.csv",
+      rowCount: prepared.length,
+      csvContent: channelsCsv,
+    });
+
+    // Contacts.csv (deduplicated Talkgroup Contacts only)
+    const contactLines: string[] = [toCsvLine(["Contact Name", "ID", "ID Type", "TS Override"])];
+    for (const c of artifacts.contacts) {
+      contactLines.push(toCsvLine([csvSafeCell(c.name), c.id, c.callType, "Disabled"]));
+    }
+    files.push({
+      role: "talkgroups",
+      label: "Talkgroup Contacts (OpenGD77)",
+      filename: "Contacts.csv",
+      rowCount: artifacts.contacts.length,
+      csvContent: `${contactLines.join("\n")}\n`,
+    });
+
+    // TG_Lists.csv
+    const maxTgListLen = Math.max(1, ...artifacts.rxGroupLists.map((g) => g.contacts.length));
+    const tgHeaders = ["TG List Name", ...Array.from({ length: maxTgListLen }, (_, i) => `Contact ${i + 1}`)];
+    const tgLines: string[] = [toCsvLine(tgHeaders)];
+    for (const grp of artifacts.rxGroupLists) {
+      const padded = Array.from({ length: maxTgListLen }, (_, i) =>
+        grp.contacts[i] ? csvSafeCell(grp.contacts[i]) : "",
+      );
+      tgLines.push(toCsvLine([csvSafeCell(grp.name), ...padded]));
+    }
+    files.push({
+      role: "rx_groups",
+      label: "TG Lists / RX Groups (OpenGD77)",
+      filename: "TG_Lists.csv",
+      rowCount: artifacts.rxGroupLists.length,
+      csvContent: `${tgLines.join("\n")}\n`,
+    });
+
+    // Zones.csv
+    const maxZoneLen = Math.max(1, ...artifacts.zones.map((z) => z.channels.length));
+    const zoneHeaders = ["Zone Name", ...Array.from({ length: maxZoneLen }, (_, i) => `Channel ${i + 1}`)];
+    const zoneLines: string[] = [toCsvLine(zoneHeaders)];
+    for (const zone of artifacts.zones) {
+      const padded = Array.from({ length: maxZoneLen }, (_, i) =>
+        zone.channels[i] ? csvSafeCell(zone.channels[i]) : "",
+      );
+      zoneLines.push(toCsvLine([csvSafeCell(zone.name), ...padded]));
+    }
+    files.push({
+      role: "zones",
+      label: "Zones (OpenGD77)",
+      filename: "Zones.csv",
+      rowCount: artifacts.zones.length,
+      csvContent: `${zoneLines.join("\n")}\n`,
+    });
+  } else {
+    // BTECH DMR-6X2 / AnyTone / RT Systems linked CPS CSVs
+    const channelsCsv =
+      spec.programmerType === "VENDOR_CPS" && spec.columnMappings && spec.columnMappings.length > 0
+        ? exportCustomCpsCsv(prepared, spec)
+        : exportRtSystemsCsv(prepared, spec);
+    files.push({
+      role: "channels",
+      label: "Channels (BTECH / RT Systems CPS)",
+      filename: `${stem}_channels.csv`,
+      rowCount: prepared.length,
+      csvContent: channelsCsv,
+    });
+
+    // Talkgroup Contacts CSV (deduplicated)
+    const tgLines: string[] = [toCsvLine(["No.", "Radio ID", "Name", "Call Type", "Call Alert"])];
+    artifacts.contacts.forEach((c, idx) => {
+      tgLines.push(
+        toCsvLine([
+          idx + 1,
+          c.id,
+          csvSafeCell(c.name),
+          c.callType === "Private" ? "Private Call" : "Group Call",
+          "None",
+        ]),
+      );
+    });
+    files.push({
+      role: "talkgroups",
+      label: "Talkgroup Contacts",
+      filename: `${stem}_talkgroups.csv`,
+      rowCount: artifacts.contacts.length,
+      csvContent: `${tgLines.join("\n")}\n`,
+    });
+
+    // Zones CSV
+    const zoneLines: string[] = [
+      toCsvLine([
+        "No.",
+        "Zone Name",
+        "Zone Channel Member",
+        "Zone Channel Member RX Frequency",
+        "Zone Channel Member TX Frequency",
+        "A Channel",
+        "B Channel",
+      ]),
+    ];
+    artifacts.zones.forEach((zone, idx) => {
+      const rxFreqs = zone.channels.map((name) => {
+        const ch = channelByName.get(name);
+        return ch ? ch.rxFreq.toFixed(5) : "";
+      });
+      const txFreqs = zone.channels.map((name) => {
+        const ch = channelByName.get(name);
+        return ch ? ch.txFreq.toFixed(5) : "";
+      });
+      zoneLines.push(
+        toCsvLine([
+          idx + 1,
+          csvSafeCell(zone.name),
+          csvSafeCell(zone.channels.join("|")),
+          rxFreqs.join("|"),
+          txFreqs.join("|"),
+          csvSafeCell(zone.channels[0] || ""),
+          csvSafeCell(zone.channels[1] || zone.channels[0] || ""),
+        ]),
+      );
+    });
+    files.push({
+      role: "zones",
+      label: "Zones",
+      filename: `${stem}_zones.csv`,
+      rowCount: artifacts.zones.length,
+      csvContent: `${zoneLines.join("\n")}\n`,
+    });
+
+    // RX Group Lists CSV
+    const rxLines: string[] = [toCsvLine(["No.", "Group Name", "Contact"])];
+    artifacts.rxGroupLists.forEach((grp, idx) => {
+      rxLines.push(toCsvLine([idx + 1, csvSafeCell(grp.name), csvSafeCell(grp.contacts.join("|"))]));
+    });
+    files.push({
+      role: "rx_groups",
+      label: "RX Group Lists",
+      filename: `${stem}_rx_groups.csv`,
+      rowCount: artifacts.rxGroupLists.length,
+      csvContent: `${rxLines.join("\n")}\n`,
+    });
+  }
+
+  return {
+    format,
+    files,
+    artifacts,
+    summaryTableText: artifacts.summaryTableText,
+  };
+}
+
+/**
+ * Packages a linked DMR CPS export bundle and its resolution summary table into a single ZIP buffer.
+ */
+export async function createDmrCpsBundleZipBytes(bundle: DmrCpsExportBundle): Promise<Buffer> {
+  const zip = new JSZip();
+  for (const file of bundle.files) {
+    zip.file(file.filename, file.csvContent);
+  }
+  if (bundle.summaryTableText) {
+    zip.file("dmr_resolution_summary.txt", `${bundle.summaryTableText}\n`);
+  }
+  return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
 }

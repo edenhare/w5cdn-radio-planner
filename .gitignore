@@ -16,6 +16,7 @@ session.json
 *.log
 *.tmp
 exports/
+cache/
 scratch/
 
 # Python virtual environments & caches

@@ -63,7 +63,12 @@ import {
   resolveUiFont,
   sanitizePanelLayout,
 } from "../shared/types";
-import { YamlDiagnosticError, parseYamlText, validateTemplateFile } from "../shared/yamlDiagnostics";
+import {
+  YamlDiagnosticError,
+  parseYamlText,
+  sanitizeChannelTableColumns,
+  validateTemplateFile,
+} from "../shared/yamlDiagnostics";
 import { createConfigBackupZipBytes, restoreConfigBackupZipBytes } from "./backup";
 import { buildGitHubBugReport } from "./bugReport";
 import { NameCondenser } from "./condenser";
@@ -73,18 +78,44 @@ import {
   type SuiteDiscoveryOptions,
   discoverInstalledSuiteApps,
   launchInstalledSuiteApp,
-  parseDmrTalkgroupsSpec,
   registerInstalledSuiteApp,
 } from "w5cdn-suite-core";
 import { AviationEngine } from "./engines/aviation";
+import {
+  HOTSPOT_ZONE_NAME,
+  buildDmrArtifactsFromChannels,
+  buildDmrFallbackNotice,
+  buildFallbackHotspotChannels,
+  expandDmrChannelsWithArtifacts,
+  matchesDmrOverrideEntry,
+  syncHotspotChannels,
+} from "./engines/dmrPlanner";
+import {
+  VALID_ZONE_BANK_RULES,
+  ZoneBankApplyMode,
+  ZoneBankRule,
+  applyZoneBankRule,
+  assignManualZoneBank,
+  formatChannelZones,
+  getRadioZoneBankProfile,
+  parseChannelZones,
+  summarizeZoneBankGroups,
+  truncateGroupName,
+} from "./engines/zonesBanks";
 import { ProximityEngine } from "./engines/proximity";
 import { RouteCorridorEngine } from "./engines/routeCorridor";
 import { SequenceOrganizer } from "./engines/sequence";
-import { exportCodeplugCsv, exportCodeplugCsvByBand } from "./exporters";
-import { getExportsDir } from "./paths";
+import {
+  createDmrCpsBundleZipBytes,
+  exportCodeplugCsv,
+  exportCodeplugCsvByBand,
+  exportDmrCpsBundle,
+} from "./exporters";
+import { getCacheDir, getExportsDir } from "./paths";
 import { CallsignLookupService } from "./providers/callsignLookup";
 import { haversineMiles } from "./providers/geocoding";
-import { RadioIdProvider } from "./providers/radioId";
+import { normalizeBearerToken } from "./providers/dmrNetworks";
+import { diagnoseServiceFailure } from "./providers/serviceDiagnostics";
 import {
   DEFAULT_REPEATERBOOK_USER_AGENT,
   getOfflineWxStations,
@@ -613,6 +644,33 @@ function formatPocketLocation(ch: RadioChannel): string {
   return cleaned || "-";
 }
 
+/**
+ * Formats the Tone / Digital Routing field accurately for FM, DMR, D-STAR (DV), and AM channels.
+ */
+export function formatChannelReportToneDigital(ch: RadioChannel): string {
+  const modeUp = String(ch.mode || "FM").trim().toUpperCase();
+  if (modeUp === "DMR") {
+    const cc = ch.colorCode !== null && ch.colorCode !== undefined ? `CC ${ch.colorCode}` : "CC ?";
+    const ts = ch.timeSlot ? ` TS${ch.timeSlot}` : "";
+    const tg = ch.dmrId ? ` TG ${ch.dmrId}` : "";
+    return `${cc}${ts}${tg}`;
+  }
+  if (modeUp === "DV" || modeUp === "D-STAR" || modeUp === "DSTAR") {
+    const parts = [ch.rpt1Call?.trim(), ch.urcall?.trim()].filter(Boolean);
+    return parts.length > 0 ? parts.join(" / ") : "D-STAR";
+  }
+  if ((ch.toneMode === "Tone" || ch.toneMode === "TSQL") && ch.ctcss && ch.ctcss !== "None") {
+    return `${ch.toneMode} ${ch.ctcss}`;
+  }
+  if ((ch.toneMode === "DCS" || ch.toneMode === "DTCS") && ch.dcs && ch.dcs !== "None") {
+    return `DCS ${ch.dcs}`;
+  }
+  if (modeUp === "AM") {
+    return "AM";
+  }
+  return "CSQ";
+}
+
 function buildChannelListingText(
   recipe: RadioPlannerRecipe,
   codeplug: CodeplugState,
@@ -620,14 +678,19 @@ function buildChannelListingText(
   summary: Record<string, unknown>,
   operatorCallsign: string,
   generatedAt: string,
+  scopeLabel = "All Channels",
 ): string {
   const total = codeplug.channels.length;
-  const endSlot = spec.startChannel + Math.max(total - 1, 0);
+  const firstSlot = total > 0 ? codeplug.channels[0].number : spec.startChannel;
+  const endSlot = total > 0 ? codeplug.channels[total - 1].number : spec.startChannel;
+  const hasZoneOrContact = codeplug.channels.some((c) => Boolean(c.zoneName || c.contact || c.dmrRepeaterId));
+  const sep = "=".repeat(118);
+  const dash = "-".repeat(118);
   const lines: string[] = [
     `RADIOPLANNER CODEPLUG REFERENCE CARD — ${codeplug.name}`,
-    "=".repeat(78),
-    `Mode:         ${recipe.mode}`,
-    `Target Radio: ${spec.brand} ${spec.model} (${spec.id}) | Slots ${spec.startChannel}..${endSlot} (${total}/${spec.maxChannels})`,
+    sep,
+    `Mode:         ${recipe.mode} | Scope: ${scopeLabel}`,
+    `Target Radio: ${spec.brand} ${spec.model} (${spec.id}) | Slots ${firstSlot}..${endSlot} (${total}/${spec.maxChannels})`,
     `LCD Limit:    ${spec.maxNameLength} chars | Naming: ${recipe.radio_target.naming_format} | Format: ${recipe.radio_target.programmer_format || spec.programmerType}`,
     `Generated:    ${generatedAt} | Operator: ${operatorCallsign}`,
   ];
@@ -637,33 +700,34 @@ function buildChannelListingText(
   }
   if (recipe.description) lines.push(`Notes:        ${recipe.description}`);
 
-  lines.push(
-    "-".repeat(78),
-    `${"CH".padStart(4)}  ${"LCD NAME".padEnd(16)} ${"CALL".padEnd(8)} ${"RX (MHz)".padStart(10)} ${"DUP".padStart(7)} ${"TONE".padEnd(11)} ${"MODE".padEnd(5)} LOCATION`,
-    "-".repeat(78),
-  );
+  const headerLine = hasZoneOrContact
+    ? `${"CH".padStart(4)}  ${"LCD NAME".padEnd(16)} ${"CALL".padEnd(8)} ${"RX (MHz)".padStart(10)} ${"TX (MHz)".padStart(10)} ${"DUP".padStart(7)} ${"PWR".padEnd(4)} ${"TONE / CC / RPT".padEnd(19)} ${"MODE".padEnd(5)} ${"ZONE / CONTACT".padEnd(20)} LOCATION`
+    : `${"CH".padStart(4)}  ${"LCD NAME".padEnd(16)} ${"CALL".padEnd(8)} ${"RX (MHz)".padStart(10)} ${"TX (MHz)".padStart(10)} ${"DUP".padStart(7)} ${"PWR".padEnd(4)} ${"TONE / CC / RPT".padEnd(19)} ${"MODE".padEnd(5)} LOCATION`;
+
+  lines.push(dash, headerLine, dash);
 
   for (const ch of codeplug.channels) {
     const dup = channelIsSimplex(ch) ? "SIMPLEX" : `${ch.offsetDir}${ch.offset.toFixed(3)}`;
-    let tone = "CSQ";
-    if (String(ch.mode || "").toUpperCase() === "DV") {
-      tone = ch.rpt1Call || ch.urcall || "D-STAR";
-    } else if ((ch.toneMode === "Tone" || ch.toneMode === "TSQL") && ch.ctcss !== "None") {
-      tone = `${ch.toneMode.slice(0, 4)} ${ch.ctcss}`;
-    } else if ((ch.toneMode === "DCS" || ch.toneMode === "DTCS") && ch.dcs !== "None") {
-      tone = `DCS ${ch.dcs}`;
-    }
+    const tone = formatChannelReportToneDigital(ch);
+    const pwr = (ch.power || "High").slice(0, 4);
     const loc =
       ch.specialType === "AVIATION" && ch.comment
         ? ch.comment
         : ch.city && ch.state
           ? `${ch.city}, ${ch.state}`
-          : ch.city || ch.comment.slice(0, 24) || "-";
-    lines.push(
-      `${String(ch.number).padStart(4)}  ${ch.name.slice(0, 16).padEnd(16)} ${(ch.callsign || "-").padEnd(8)} ${ch.rxFreq.toFixed(4).padStart(10)} ${dup.padStart(7)} ${tone.padEnd(11)} ${ch.mode.padEnd(5)} ${loc}`,
-    );
+          : ch.city || ch.comment.slice(0, 32) || "-";
+    const zoneContact = [ch.zoneName, ch.contact].filter(Boolean).join(" / ") || "-";
+    if (hasZoneOrContact) {
+      lines.push(
+        `${String(ch.number).padStart(4)}  ${ch.name.slice(0, 16).padEnd(16)} ${(ch.callsign || "-").slice(0, 8).padEnd(8)} ${ch.rxFreq.toFixed(4).padStart(10)} ${ch.txFreq.toFixed(4).padStart(10)} ${dup.padStart(7)} ${pwr.padEnd(4)} ${tone.slice(0, 19).padEnd(19)} ${ch.mode.slice(0, 5).padEnd(5)} ${zoneContact.slice(0, 20).padEnd(20)} ${loc}`,
+      );
+    } else {
+      lines.push(
+        `${String(ch.number).padStart(4)}  ${ch.name.slice(0, 16).padEnd(16)} ${(ch.callsign || "-").slice(0, 8).padEnd(8)} ${ch.rxFreq.toFixed(4).padStart(10)} ${ch.txFreq.toFixed(4).padStart(10)} ${dup.padStart(7)} ${pwr.padEnd(4)} ${tone.slice(0, 19).padEnd(19)} ${ch.mode.slice(0, 5).padEnd(5)} ${loc}`,
+      );
+    }
   }
-  lines.push("-".repeat(78), `Total Channels: ${total}`);
+  lines.push(dash, `Total Channels Listed: ${total}`);
   return `${lines.join("\n")}\n`;
 }
 
@@ -779,6 +843,24 @@ export class ApiRouter {
       defaultDmrTalkgroups:
         prefs.defaultDmrTalkgroups ||
         "Local 9=9:2,Parrot=9990:2,Statewide=3148:1,USA Nationwide=3100:1,TAC 310=310:1",
+      autoExpandDmr: Boolean(prefs.autoExpandDmr),
+      autoIncludeHotspot: Boolean(prefs.autoIncludeHotspot),
+      dmrOverridesFile: prefs.dmrOverridesFile || "dmr_overrides.yaml",
+      dmrOverridesPath: this.workspace.dmrOverridesMgr.getFilePath(),
+      dmrZoneStrategy: prefs.dmrZoneStrategy || "per_repeater",
+      dmrDefaultZoneName: prefs.dmrDefaultZoneName || "DMR Route",
+      dmrZoneNameTemplate: prefs.dmrZoneNameTemplate || "{callsign} {freq}",
+      hotspotDmrId: prefs.hotspotDmrId || "",
+      bmHotspotDmrId: prefs.bmHotspotDmrId || prefs.hotspotDmrId || "",
+      tgifHotspotDmrId: prefs.tgifHotspotDmrId || prefs.hotspotDmrId || "",
+      hotspotNetwork: prefs.hotspotNetwork || "BRANDMEISTER",
+      hotspotFreqMhz: prefs.hotspotRxFreqMhz ?? prefs.hotspotFreqMhz ?? 438.8,
+      hotspotRxFreqMhz: prefs.hotspotRxFreqMhz ?? prefs.hotspotFreqMhz ?? 438.8,
+      hotspotTxFreqMhz: prefs.hotspotTxFreqMhz ?? prefs.hotspotRxFreqMhz ?? prefs.hotspotFreqMhz ?? 438.8,
+      hotspotMode: prefs.hotspotMode || "simplex",
+      hotspotPower: prefs.hotspotPower || "Low",
+      hotspotColorCode: prefs.hotspotColorCode ?? 1,
+      hotspotNetworkPrefixes: prefs.hotspotNetworkPrefixes || {},
       defaultDstarUrcall: prefs.defaultDstarUrcall || "CQCQCQ",
       defaultDstarRpt2Mode: prefs.defaultDstarRpt2Mode || "GATEWAY",
       defaultDstarDigitalSquelch: prefs.defaultDstarDigitalSquelch || "Off",
@@ -786,6 +868,9 @@ export class ApiRouter {
       defaultDstarPresets: prefs.defaultDstarPresets || DEFAULT_DSTAR_PRESETS,
       dstarPresets: parseDstarPresets(prefs.defaultDstarPresets),
       defaultExportsDir: prefs.defaultExportsDir || "",
+      cacheDir: prefs.cacheDir || "",
+      effectiveCacheDir: getCacheDir(this.workspace.baseDir, prefs.cacheDir),
+      channelTableColumns: sanitizeChannelTableColumns(prefs.channelTableColumns),
       webPort: prefs.webPort,
       theme: resolveCockpitTheme(prefs.colorTheme),
       ui_font: resolveUiFont(prefs.fontFamily),
@@ -795,9 +880,24 @@ export class ApiRouter {
       panel_layout: sanitizePanelLayout(prefs.panelLayout),
       repeaterBookApiKeySet: Boolean(tokens.repeaterBookApiKey),
       repeaterBookUserAgent: tokens.repeaterBookUserAgent || "",
+      repeaterBookStatus:
+        tokens.repeaterBookStatus === "verified" && !tokens.repeaterBookApiKey
+          ? "unverified"
+          : tokens.repeaterBookStatus || "unverified",
       defaultRepeaterBookUserAgent: DEFAULT_REPEATERBOOK_USER_AGENT,
       radioIdUsername: tokens.radioIdUsername || "",
       radioIdApiKeySet: Boolean(tokens.radioIdApiKey),
+      radioIdStatus: tokens.radioIdStatus || "unverified",
+      brandMeisterApiKeySet: Boolean(tokens.brandMeisterApiKey),
+      brandMeisterStatus:
+        tokens.brandMeisterStatus === "verified" && !tokens.brandMeisterApiKey
+          ? "unverified"
+          : tokens.brandMeisterStatus || "unverified",
+      tgifApiKeySet: Boolean(tokens.tgifApiKey),
+      tgifStatus:
+        tokens.tgifStatus === "verified" && !tokens.tgifApiKey
+          ? "unverified"
+          : tokens.tgifStatus || "unverified",
       qrzUsername: tokens.qrzUsername || "",
       qrzConfigured,
       qrzStatus,
@@ -937,6 +1037,12 @@ export class ApiRouter {
       return { active: false };
     }
     this.workspace.reconcileSessionRadioSpec();
+    const hasDmr =
+      sess.codeplug.channels.some((c) => (c.mode || "").toUpperCase() === "DMR") ||
+      sess.dmr_resolutions.length > 0;
+    const dmrArtifacts = hasDmr
+      ? buildDmrArtifactsFromChannels(sess.codeplug.channels, sess.dmr_resolutions, sess.radio_spec)
+      : null;
     return {
       active: true,
       message,
@@ -951,6 +1057,9 @@ export class ApiRouter {
       summary: sess.summary_data,
       map_data: sess.map_data,
       notices: sess.notices,
+      dmr_artifacts: dmrArtifacts,
+      zone_bank_profile: getRadioZoneBankProfile(sess.radio_spec),
+      zone_bank_groups: summarizeZoneBankGroups(sess.codeplug.channels),
       band_colors: BAND_COLORS,
       default_export_filename: defaultExportFilename(sess.recipe, sess.radio_spec),
       can_undo: sess.undo_stack.length > 0,
@@ -978,6 +1087,12 @@ export class ApiRouter {
         const title = cleanSingleLine(body.title ?? "", 160);
         const errorMessage = String(body.error ?? "").slice(0, 2000);
         const context = cleanSingleLine(body.context ?? "", 400);
+        const details =
+          body.details && typeof body.details === "object" && !Array.isArray(body.details)
+            ? (body.details as Record<string, unknown>)
+            : typeof body.details === "string"
+              ? body.details
+              : null;
         return jsonResponse(
           buildGitHubBugReport({
             appName: "W5CDN RadioPlanner",
@@ -985,6 +1100,7 @@ export class ApiRouter {
             title,
             errorMessage,
             context,
+            details,
             logDirs: [this.workspace.baseDir],
           }),
         );
@@ -1011,6 +1127,8 @@ export class ApiRouter {
           radios: this.serializeRadios(),
           templates: this.serializeTemplates(),
           recipes: this.serializeRecipes(),
+          dmr_overrides_count: this.workspace.dmrOverridesMgr.listEntries().length,
+          dmr_overrides_file: this.workspace.dmrOverridesMgr.getFilePath(),
           active_plan: this.serializeActivePlan(),
         });
       }
@@ -1028,6 +1146,8 @@ export class ApiRouter {
           templates: this.serializeTemplates(),
           recipes_count: recipes.length,
           recipes_dir: this.workspace.recipeMgr.recipesDir,
+          dmr_overrides_count: this.workspace.dmrOverridesMgr.listEntries().length,
+          dmr_overrides_file: this.workspace.dmrOverridesMgr.getFilePath(),
           config_dir: this.workspace.baseDir,
           cached_states: this.workspace.repeaterProvider.listCachedStateFiles(),
           band_colors: BAND_COLORS,
@@ -1086,6 +1206,79 @@ export class ApiRouter {
         if (body.defaultDmrTalkgroups !== undefined && body.defaultDmrTalkgroups !== null) {
           nextPrefs.defaultDmrTalkgroups = cleanSingleLine(body.defaultDmrTalkgroups, 400);
         }
+        if (body.autoExpandDmr !== undefined && body.autoExpandDmr !== null) {
+          nextPrefs.autoExpandDmr = Boolean(body.autoExpandDmr);
+        }
+        if (body.autoIncludeHotspot !== undefined && body.autoIncludeHotspot !== null) {
+          nextPrefs.autoIncludeHotspot = Boolean(body.autoIncludeHotspot);
+        }
+        if (body.dmrOverridesFile !== undefined && body.dmrOverridesFile !== null) {
+          nextPrefs.dmrOverridesFile = cleanSingleLine(body.dmrOverridesFile, 260) || "dmr_overrides.yaml";
+        }
+        if (body.dmrZoneStrategy !== undefined && body.dmrZoneStrategy !== null) {
+          const zs = String(body.dmrZoneStrategy).trim().toLowerCase();
+          nextPrefs.dmrZoneStrategy =
+            zs === "single" ? "single" : zs === "per_network" ? "per_network" : "per_repeater";
+        }
+        if (body.dmrDefaultZoneName !== undefined && body.dmrDefaultZoneName !== null) {
+          nextPrefs.dmrDefaultZoneName = cleanSingleLine(body.dmrDefaultZoneName, 64) || "DMR Route";
+        }
+        if (body.dmrZoneNameTemplate !== undefined && body.dmrZoneNameTemplate !== null) {
+          nextPrefs.dmrZoneNameTemplate = cleanSingleLine(body.dmrZoneNameTemplate, 64) || "{callsign} {freq}";
+        }
+        if (body.hotspotDmrId !== undefined) {
+          nextPrefs.hotspotDmrId = cleanSingleLine(body.hotspotDmrId, 16) || null;
+        }
+        if (body.bmHotspotDmrId !== undefined) {
+          nextPrefs.bmHotspotDmrId = cleanSingleLine(body.bmHotspotDmrId, 16) || null;
+        }
+        if (body.tgifHotspotDmrId !== undefined) {
+          nextPrefs.tgifHotspotDmrId = cleanSingleLine(body.tgifHotspotDmrId, 16) || null;
+        }
+        if (body.hotspotNetwork !== undefined && body.hotspotNetwork !== null) {
+          nextPrefs.hotspotNetwork =
+            String(body.hotspotNetwork).trim().toUpperCase() === "TGIF" ? "TGIF" : "BRANDMEISTER";
+        }
+        if (body.hotspotMode !== undefined && body.hotspotMode !== null) {
+          nextPrefs.hotspotMode =
+            String(body.hotspotMode).trim().toLowerCase() === "duplex" ? "duplex" : "simplex";
+        }
+        if (body.hotspotPower !== undefined && body.hotspotPower !== null) {
+          const pw = String(body.hotspotPower).trim().toLowerCase();
+          nextPrefs.hotspotPower = pw === "high" ? "High" : pw === "mid" || pw === "medium" ? "Mid" : "Low";
+        }
+        const rxIn = body.hotspotRxFreqMhz ?? body.hotspotFreqMhz;
+        if (rxIn !== undefined && rxIn !== null) {
+          const n = Number(rxIn);
+          if (Number.isFinite(n) && n >= 144 && n <= 450) {
+            nextPrefs.hotspotRxFreqMhz = Number(n.toFixed(5));
+            nextPrefs.hotspotFreqMhz = nextPrefs.hotspotRxFreqMhz;
+          }
+        }
+        if (body.hotspotTxFreqMhz !== undefined && body.hotspotTxFreqMhz !== null) {
+          const n = Number(body.hotspotTxFreqMhz);
+          if (Number.isFinite(n) && n >= 144 && n <= 450) {
+            nextPrefs.hotspotTxFreqMhz = Number(n.toFixed(5));
+          }
+        }
+        if (nextPrefs.hotspotMode === "simplex" && nextPrefs.hotspotRxFreqMhz !== undefined) {
+          nextPrefs.hotspotTxFreqMhz = nextPrefs.hotspotRxFreqMhz;
+        }
+        if (body.hotspotColorCode !== undefined && body.hotspotColorCode !== null) {
+          const n = Number(body.hotspotColorCode);
+          if (Number.isFinite(n) && n >= 0 && n <= 15) nextPrefs.hotspotColorCode = Math.round(n);
+        }
+        if (body.hotspotNetworkPrefixes !== undefined && body.hotspotNetworkPrefixes !== null) {
+          if (typeof body.hotspotNetworkPrefixes === "object" && !Array.isArray(body.hotspotNetworkPrefixes)) {
+            const cleanMap: Record<string, string> = {};
+            for (const [k, v] of Object.entries(body.hotspotNetworkPrefixes as Record<string, unknown>)) {
+              const nk = cleanSingleLine(k, 32);
+              const pv = cleanSingleLine(v, 8).replace(/\D+/g, "");
+              if (nk && pv) cleanMap[nk] = pv;
+            }
+            nextPrefs.hotspotNetworkPrefixes = cleanMap;
+          }
+        }
         if (body.defaultDstarUrcall !== undefined && body.defaultDstarUrcall !== null) {
           const ur = formatDstarUrcall(String(body.defaultDstarUrcall));
           nextPrefs.defaultDstarUrcall = ur || "CQCQCQ";
@@ -1108,6 +1301,23 @@ export class ApiRouter {
         }
         if (body.defaultExportsDir !== undefined && body.defaultExportsDir !== null) {
           nextPrefs.defaultExportsDir = cleanSingleLine(body.defaultExportsDir, 400);
+        }
+        const cacheDirInput = body.cacheDir ?? body.cache_dir;
+        if (cacheDirInput !== undefined && cacheDirInput !== null) {
+          nextPrefs.cacheDir = cleanSingleLine(cacheDirInput, 400);
+        }
+        if (body.channelTableColumns && typeof body.channelTableColumns === "object" && !Array.isArray(body.channelTableColumns)) {
+          const currentCols = sanitizeChannelTableColumns(cur.channelTableColumns);
+          const mergedCols: Record<string, unknown> = { ...currentCols };
+          for (const [k, v] of Object.entries(body.channelTableColumns as Record<string, unknown>)) {
+            if (k in currentCols && v && typeof v === "object" && !Array.isArray(v)) {
+              mergedCols[k] = {
+                ...currentCols[k as keyof typeof currentCols],
+                ...(v as Record<string, unknown>),
+              };
+            }
+          }
+          nextPrefs.channelTableColumns = sanitizeChannelTableColumns(mergedCols);
         }
         if (body.primaryDmrId !== undefined) {
           nextPrefs.primaryDmrId = cleanSingleLine(body.primaryDmrId, 16) || null;
@@ -1158,6 +1368,8 @@ export class ApiRouter {
         }
 
         this.workspace.prefsMgr.savePreferences(nextPrefs);
+        this.workspace.dmrOverridesMgr.setConfiguredPath(nextPrefs.dmrOverridesFile);
+        this.workspace.updateCacheDirs(nextPrefs.cacheDir);
 
         const curTokens = this.workspace.prefsMgr.getEffectiveTokens();
         const nextTokens = { ...curTokens };
@@ -1167,27 +1379,59 @@ export class ApiRouter {
 
         if (body.clearRepeaterBookApiKey === true) {
           nextTokens.repeaterBookApiKey = null;
+          nextTokens.repeaterBookStatus = "unverified";
           tokensChanged = true;
         } else if (typeof body.repeaterBookApiKey === "string" && body.repeaterBookApiKey.trim()) {
-          nextTokens.repeaterBookApiKey = cleanSingleLine(body.repeaterBookApiKey, 256);
+          const nextKey = cleanSingleLine(body.repeaterBookApiKey, 256);
+          if (nextKey !== curTokens.repeaterBookApiKey) nextTokens.repeaterBookStatus = "unverified";
+          nextTokens.repeaterBookApiKey = nextKey;
           tokensChanged = true;
         }
 
         if (body.repeaterBookUserAgent !== undefined) {
-          nextTokens.repeaterBookUserAgent = cleanSingleLine(body.repeaterBookUserAgent, 256) || null;
+          const nextUa = cleanSingleLine(body.repeaterBookUserAgent, 256) || null;
+          if (nextUa !== curTokens.repeaterBookUserAgent) nextTokens.repeaterBookStatus = "unverified";
+          nextTokens.repeaterBookUserAgent = nextUa;
           tokensChanged = true;
         }
 
         if (body.radioIdUsername !== undefined) {
-          nextTokens.radioIdUsername = cleanSingleLine(body.radioIdUsername, 32).toUpperCase() || null;
+          const nextRidUser = cleanSingleLine(body.radioIdUsername, 32).toUpperCase() || null;
+          if (nextRidUser !== curTokens.radioIdUsername) nextTokens.radioIdStatus = "unverified";
+          nextTokens.radioIdUsername = nextRidUser;
           tokensChanged = true;
         }
 
         if (body.clearRadioIdApiKey === true) {
           nextTokens.radioIdApiKey = null;
+          nextTokens.radioIdStatus = "unverified";
           tokensChanged = true;
         } else if (typeof body.radioIdApiKey === "string" && body.radioIdApiKey.trim()) {
-          nextTokens.radioIdApiKey = cleanSingleLine(body.radioIdApiKey, 256);
+          const nextKey = cleanSingleLine(body.radioIdApiKey, 256);
+          if (nextKey !== curTokens.radioIdApiKey) nextTokens.radioIdStatus = "unverified";
+          nextTokens.radioIdApiKey = nextKey;
+          tokensChanged = true;
+        }
+
+        if (body.clearBrandMeisterApiKey === true) {
+          nextTokens.brandMeisterApiKey = null;
+          nextTokens.brandMeisterStatus = "unverified";
+          tokensChanged = true;
+        } else if (typeof body.brandMeisterApiKey === "string" && body.brandMeisterApiKey.trim()) {
+          const nextKey = cleanSingleLine(body.brandMeisterApiKey, 4096);
+          if (nextKey !== curTokens.brandMeisterApiKey) nextTokens.brandMeisterStatus = "unverified";
+          nextTokens.brandMeisterApiKey = nextKey;
+          tokensChanged = true;
+        }
+
+        if (body.clearTgifApiKey === true) {
+          nextTokens.tgifApiKey = null;
+          nextTokens.tgifStatus = "unverified";
+          tokensChanged = true;
+        } else if (typeof body.tgifApiKey === "string" && body.tgifApiKey.trim()) {
+          const nextKey = cleanSingleLine(body.tgifApiKey, 4096);
+          if (nextKey !== curTokens.tgifApiKey) nextTokens.tgifStatus = "unverified";
+          nextTokens.tgifApiKey = nextKey;
           tokensChanged = true;
         }
 
@@ -1224,6 +1468,8 @@ export class ApiRouter {
           const shouldSyncQrz =
             qrzCredsChanged || (qrzTouched && sharedQrzMissing && Boolean(nextTokens.qrzUsername || nextTokens.qrzPassword));
           this.workspace.prefsMgr.saveTokens(nextTokens, { syncSharedQrz: shouldSyncQrz });
+          this.workspace.bmClient.apiKey = normalizeBearerToken(nextTokens.brandMeisterApiKey);
+          this.workspace.tgifClient.apiKey = normalizeBearerToken(nextTokens.tgifApiKey);
           this.workspace.repeaterProvider.apiKey = nextTokens.repeaterBookApiKey;
           this.workspace.repeaterProvider.userAgent = nextTokens.repeaterBookUserAgent;
           this.workspace.repeaterProvider.lastStatus = nextTokens.repeaterBookApiKey ? "CONFIGURED" : "NO_KEY";
@@ -1286,7 +1532,7 @@ export class ApiRouter {
 
       if (method === "POST" && p === "/api/preferences/test-repeaterbook") {
         const body = parseJsonBody(req.bodyText);
-        const tokens = this.workspace.prefsMgr.tokens;
+        const tokens = this.workspace.prefsMgr.getEffectiveTokens();
         const key =
           typeof body.repeaterBookApiKey === "string" && body.repeaterBookApiKey.trim()
             ? cleanSingleLine(body.repeaterBookApiKey, 256)
@@ -1295,7 +1541,98 @@ export class ApiRouter {
           body.repeaterBookUserAgent !== undefined
             ? cleanSingleLine(body.repeaterBookUserAgent, 256) || null
             : tokens.repeaterBookUserAgent;
-        return jsonResponse(await this.workspace.repeaterProvider.testApiKey(key, userAgent));
+        const result = await this.workspace.repeaterProvider.testApiKey(key, userAgent);
+        const usingEffective = Boolean(tokens.repeaterBookApiKey) && key === tokens.repeaterBookApiKey;
+        const status =
+          !result.ok && result.diagnostic?.isTransient
+            ? tokens.repeaterBookStatus || "unverified"
+            : usingEffective || !body.repeaterBookApiKey
+              ? this.workspace.prefsMgr.recordApiVerificationResult("repeaterBook", Boolean(result.ok))
+              : result.ok
+                ? "verified"
+                : "invalid";
+        return jsonResponse({ ...result, repeaterBookStatus: status });
+      }
+
+      if (method === "POST" && p === "/api/preferences/test-radioid") {
+        const body = parseJsonBody(req.bodyText);
+        const tokens = this.workspace.prefsMgr.getEffectiveTokens();
+        const callsign =
+          typeof body.radioIdUsername === "string" && body.radioIdUsername.trim()
+            ? cleanSingleLine(body.radioIdUsername, 32).toUpperCase()
+            : tokens.radioIdUsername || this.workspace.prefsMgr.preferences.callsign || "W5CDN";
+        const apiKey =
+          typeof body.radioIdApiKey === "string" && body.radioIdApiKey.trim()
+            ? cleanSingleLine(body.radioIdApiKey, 256)
+            : tokens.radioIdApiKey || null;
+        const result = await this.workspace.radioIdProvider.testConnection(callsign, apiKey);
+        const status =
+          !result.ok && result.diagnostic?.isTransient
+            ? tokens.radioIdStatus || "unverified"
+            : this.workspace.prefsMgr.recordApiVerificationResult("radioId", Boolean(result.ok));
+        return jsonResponse({ ...result, radioIdStatus: status });
+      }
+
+      if (method === "POST" && p === "/api/preferences/test-brandmeister") {
+        const body = parseJsonBody(req.bodyText);
+        const tokens = this.workspace.prefsMgr.getEffectiveTokens();
+        const prefs = this.workspace.prefsMgr.preferences;
+        const key =
+          typeof body.brandMeisterApiKey === "string" && body.brandMeisterApiKey.trim()
+            ? cleanSingleLine(body.brandMeisterApiKey, 4096)
+            : tokens.brandMeisterApiKey || null;
+        const deviceId = cleanSingleLine(
+          body.bmHotspotDmrId ??
+            body.hotspotDmrId ??
+            body.hotspot_dmr_id ??
+            prefs.bmHotspotDmrId ??
+            prefs.hotspotDmrId ??
+            prefs.primaryDmrId ??
+            "",
+          16,
+        );
+        const result = await this.workspace.bmClient.testApiKey(deviceId, key);
+        const usingEffective = Boolean(tokens.brandMeisterApiKey) && key === tokens.brandMeisterApiKey;
+        const status =
+          !result.ok && result.diagnostic?.isTransient
+            ? tokens.brandMeisterStatus || "unverified"
+            : usingEffective || !body.brandMeisterApiKey
+              ? this.workspace.prefsMgr.recordApiVerificationResult("brandMeister", Boolean(result.ok))
+              : result.ok
+                ? "verified"
+                : "invalid";
+        return jsonResponse({ ...result, brandMeisterStatus: status });
+      }
+
+      if (method === "POST" && p === "/api/preferences/test-tgif") {
+        const body = parseJsonBody(req.bodyText);
+        const tokens = this.workspace.prefsMgr.getEffectiveTokens();
+        const prefs = this.workspace.prefsMgr.preferences;
+        const key =
+          typeof body.tgifApiKey === "string" && body.tgifApiKey.trim()
+            ? cleanSingleLine(body.tgifApiKey, 4096)
+            : tokens.tgifApiKey || null;
+        const deviceId = cleanSingleLine(
+          body.tgifHotspotDmrId ??
+            body.hotspotDmrId ??
+            body.hotspot_dmr_id ??
+            prefs.tgifHotspotDmrId ??
+            prefs.hotspotDmrId ??
+            prefs.primaryDmrId ??
+            "",
+          16,
+        );
+        const result = await this.workspace.tgifClient.testApiKey(deviceId, key);
+        const usingEffective = Boolean(tokens.tgifApiKey) && key === tokens.tgifApiKey;
+        const status =
+          !result.ok && result.diagnostic?.isTransient
+            ? tokens.tgifStatus || "unverified"
+            : usingEffective || !body.tgifApiKey
+              ? this.workspace.prefsMgr.recordApiVerificationResult("tgif", Boolean(result.ok))
+              : result.ok
+                ? "verified"
+                : "invalid";
+        return jsonResponse({ ...result, tgifStatus: status });
       }
 
       // ─── NWS Alerts ───────────────────────────────────────────────────────
@@ -1306,7 +1643,17 @@ export class ApiRouter {
           : Array.isArray(this.workspace.session.summary_data.states)
             ? (this.workspace.session.summary_data.states as string[])
             : [];
-        return jsonResponse(await this.workspace.nwsService.getAlertsForStates(targetStates));
+        const nwsRes = await this.workspace.nwsService.getAlertsForStates(targetStates);
+        if (!nwsRes.online) {
+          const diagnostic = await diagnoseServiceFailure({
+            serviceId: "nws",
+            url: "https://api.weather.gov/alerts/active",
+            offlineOnly: this.workspace.offlineOnly,
+            error: new Error(nwsRes.error || "NWS weather service unreachable"),
+          });
+          return jsonResponse({ ...nwsRes, diagnostic });
+        }
+        return jsonResponse(nwsRes);
       }
 
       // ─── Geolocation ──────────────────────────────────────────────────────
@@ -1343,7 +1690,23 @@ export class ApiRouter {
 
       // ─── Codeplug Operations ──────────────────────────────────────────────
       if (method === "POST" && p === "/api/codeplug/update") {
-        return jsonResponse(this.handleCodeplugUpdate(parseJsonBody(req.bodyText)));
+        const updBody = parseJsonBody(req.bodyText);
+        const sess = this.workspace.session;
+        if (
+          Array.isArray(updBody.sequence_order) &&
+          updBody.sequence_order.some((k) => String(k || "").trim() === "MY_HOTSPOT") &&
+          sess.hotspot_channels.length === 0
+        ) {
+          const rId = String(updBody.radio_id ?? sess.radio_spec?.id ?? sess.recipe?.radio_target?.radio_id ?? "").trim();
+          const targetSpec = rId && this.workspace.radioMgr.hasRadio(rId)
+            ? this.workspace.radioMgr.getRadio(rId)
+            : sess.radio_spec;
+          if (targetSpec && targetSpec.supportedModes.some((m) => ["DMR", "DIGITAL"].includes(m.toUpperCase()))) {
+            const resolvedHs = await this.resolveAutoHotspotChannels(targetSpec);
+            sess.hotspot_channels = resolvedHs.channels;
+          }
+        }
+        return jsonResponse(this.handleCodeplugUpdate(updBody));
       }
 
       if (method === "POST" && p === "/api/codeplug/delete-channels") {
@@ -1365,15 +1728,27 @@ export class ApiRouter {
       }
 
       if (method === "POST" && p === "/api/codeplug/expand-dmr") {
-        return jsonResponse(this.handleExpandDmr());
+        return jsonResponse(await this.handleExpandDmr(parseJsonBody(req.bodyText)));
       }
 
       if (method === "POST" && p === "/api/codeplug/expand-dstar") {
         return jsonResponse(this.handleExpandDstar());
       }
 
+      if (method === "POST" && p === "/api/codeplug/assign-zones") {
+        return jsonResponse(this.handleAssignZones(parseJsonBody(req.bodyText)));
+      }
+
       if (method === "GET" && p === "/api/codeplug/report") {
-        return jsonResponse(this.handleCodeplugReport());
+        const rawSlots = (req.query.get("slots") || "").trim();
+        const selectedSlots = rawSlots
+          ? rawSlots
+              .split(",")
+              .map((s) => Number(s.trim()))
+              .filter((n) => Number.isInteger(n))
+          : undefined;
+        const scope = cleanSingleLine(req.query.get("scope") || "", 24).toLowerCase() || undefined;
+        return jsonResponse(this.handleCodeplugReport(selectedSlots, scope));
       }
 
       if (method === "POST" && p === "/api/codeplug/export") {
@@ -1382,6 +1757,117 @@ export class ApiRouter {
 
       if (method === "POST" && p === "/api/codeplug/export-by-band") {
         return jsonResponse(this.handleCodeplugExportByBand(parseJsonBody(req.bodyText)));
+      }
+
+      if (method === "POST" && p === "/api/codeplug/export-dmr-bundle") {
+        return await this.handleCodeplugExportDmrBundle(parseJsonBody(req.bodyText));
+      }
+
+      // ─── DMR Overrides, Artifacts & Hotspot Sync API ──────────────────────
+      if (method === "GET" && p === "/api/dmr/overrides") {
+        return jsonResponse({
+          file_path: this.workspace.dmrOverridesMgr.getFilePath(),
+          overrides: this.workspace.dmrOverridesMgr.listEntries(),
+        });
+      }
+
+      if (method === "POST" && p === "/api/dmr/overrides") {
+        const body = parseJsonBody(req.bodyText);
+        const originalKey = typeof body.originalKey === "string" ? body.originalKey : undefined;
+        const saved = this.workspace.dmrOverridesMgr.upsertEntry(body.entry ?? body, originalKey);
+        const shouldAutoApply = body.apply_to_plan !== false;
+        const sess = this.workspace.session;
+        let appliedToPlan = false;
+        let activePlanPayload: Record<string, unknown> | null = null;
+        if (
+          shouldAutoApply &&
+          sess.codeplug &&
+          sess.radio_spec &&
+          sess.codeplug.channels.some((ch) => matchesDmrOverrideEntry(ch, saved, originalKey))
+        ) {
+          activePlanPayload = await this.handleExpandDmr({});
+          appliedToPlan = true;
+        }
+        return jsonResponse({
+          saved: true,
+          entry: saved,
+          file_path: this.workspace.dmrOverridesMgr.getFilePath(),
+          overrides: this.workspace.dmrOverridesMgr.listEntries(),
+          applied_to_plan: appliedToPlan,
+          ...(activePlanPayload ? { active_plan: activePlanPayload, dmr_artifacts: activePlanPayload.dmr_artifacts } : {}),
+          message: appliedToPlan
+            ? `Saved DMR profile for ${saved.callsign} (${saved.output_freq.toFixed(4)} MHz) and applied it to the active plan.`
+            : `Saved DMR profile for ${saved.callsign} (${saved.output_freq.toFixed(4)} MHz).`,
+        });
+      }
+
+      if (method === "GET" && p === "/api/dmr/overrides/export") {
+        const exported = this.workspace.dmrOverridesMgr.exportYaml();
+        return textDownloadResponse(exported.yaml, "application/x-yaml; charset=utf-8", exported.filename);
+      }
+
+      if (method === "POST" && p === "/api/dmr/overrides/import") {
+        const body = parseJsonBody(req.bodyText);
+        const yamlText = typeof body.yaml_text === "string" ? body.yaml_text : String(body.content ?? "");
+        const filename = cleanSingleLine(body.filename ?? "dmr_overrides.yaml", 120) || "dmr_overrides.yaml";
+        const mode = String(body.mode ?? "merge").toLowerCase() === "replace" ? "replace" : "merge";
+        const imported = this.workspace.dmrOverridesMgr.importYaml(yamlText, filename, mode);
+        return jsonResponse({
+          imported: true,
+          count: imported.length,
+          file_path: this.workspace.dmrOverridesMgr.getFilePath(),
+          overrides: this.workspace.dmrOverridesMgr.listEntries(),
+          message: `Imported ${imported.length} DMR repeater override(s) from ${filename}.`,
+        });
+      }
+
+      const dmrOverrideDeleteMatch = p.match(/^\/api\/dmr\/overrides\/([^/]+)$/);
+      if (method === "DELETE" && dmrOverrideDeleteMatch) {
+        const key = decodeURIComponent(dmrOverrideDeleteMatch[1]);
+        const deleted = this.workspace.dmrOverridesMgr.deleteEntry(key);
+        if (!deleted) throw new ApiError(404, `DMR override '${key}' not found.`);
+        return jsonResponse({
+          deleted: true,
+          key,
+          file_path: this.workspace.dmrOverridesMgr.getFilePath(),
+          overrides: this.workspace.dmrOverridesMgr.listEntries(),
+        });
+      }
+
+      if (method === "GET" && p === "/api/dmr/artifacts") {
+        const sess = this.workspace.session;
+        if (!sess.codeplug || !sess.radio_spec) {
+          return jsonResponse({ active: false, artifacts: null });
+        }
+        const artifacts = buildDmrArtifactsFromChannels(
+          sess.codeplug.channels,
+          sess.dmr_resolutions,
+          sess.radio_spec,
+        );
+        return jsonResponse({ active: true, artifacts });
+      }
+
+      if (method === "POST" && p === "/api/dmr/sync-hotspot") {
+        return jsonResponse(await this.handleSyncHotspot(parseJsonBody(req.bodyText)));
+      }
+
+      if (method === "POST" && p === "/api/dmr/sync-users") {
+        const body = parseJsonBody(req.bodyText);
+        const forceRefresh = body.force === true || body.forceRefresh === true;
+        const result = await this.workspace.radioIdProvider.syncUsers({ forceRefresh });
+        return jsonResponse(result);
+      }
+
+      if (method === "GET" && p === "/api/cache/status") {
+        const prefs = this.workspace.prefsMgr.preferences;
+        return jsonResponse({
+          cache_root: getCacheDir(this.workspace.baseDir, prefs.cacheDir),
+          repeaterbook_dir: this.workspace.repeaterProvider.getCacheDir(),
+          brandmeister_dir: this.workspace.bmClient.cacheDir,
+          radioid_dir: this.workspace.radioIdProvider.cacheDir,
+          radioid_files: this.workspace.radioIdProvider.getCacheStatus(),
+          repeaterbook_states: this.workspace.repeaterProvider.listCachedStateFiles(),
+        });
       }
 
       // ─── Recipes API (+ Export YAML) ──────────────────────────────────────
@@ -1596,6 +2082,8 @@ export class ApiRouter {
           radios: this.serializeRadios(),
           templates: this.serializeTemplates(),
           recipes: this.serializeRecipes(),
+          dmr_overrides_count: this.workspace.dmrOverridesMgr.listEntries().length,
+          dmr_overrides_file: this.workspace.dmrOverridesMgr.getFilePath(),
           active_plan: this.serializeActivePlan(),
         });
       }
@@ -1990,6 +2478,11 @@ export class ApiRouter {
       summary.states = identifyStatesForProximity(centerCoords[0], centerCoords[1], radiusMiles, centerLoc);
     }
 
+    if (mode !== "AVIATION_PLANNER" && primaryChannels.length > 0) {
+      const enrichRes = await this.workspace.radioIdProvider.enrichDmrChannels(primaryChannels);
+      primaryChannels = enrichRes.channels;
+    }
+
     const assemblySpec: TargetRadioSpec =
       mode === "AVIATION_PLANNER"
         ? {
@@ -2007,10 +2500,42 @@ export class ApiRouter {
     };
 
     const dstarDefaults = this.getDstarDefaults();
+    const radioSupportsDmr = radioSpec.supportedModes.some((m) =>
+      ["DMR", "DIGITAL"].includes(String(m || "").toUpperCase()),
+    );
+    const shouldAutoHotspot =
+      this.workspace.prefsMgr.preferences.autoIncludeHotspot === true &&
+      radioSupportsDmr &&
+      mode !== "AVIATION_PLANNER";
+    if (shouldAutoHotspot && !recipe.sequence_order.includes("MY_HOTSPOT")) {
+      recipe = { ...recipe, sequence_order: [...recipe.sequence_order, "MY_HOTSPOT"] };
+    }
+    let hotspotChannels: RadioChannel[] = [];
+    if (recipe.sequence_order.includes("MY_HOTSPOT") && radioSupportsDmr) {
+      const hsResolved = await this.resolveAutoHotspotChannels(radioSpec);
+      hotspotChannels = hsResolved.channels;
+      if (hsResolved.notice) notices.push(hsResolved.notice);
+      if (!recipe.radio_target.modes.includes("DMR")) {
+        recipe = {
+          ...recipe,
+          radio_target: { ...recipe.radio_target, modes: [...recipe.radio_target.modes, "DMR"] },
+        };
+      }
+      if (hotspotChannels.length > 0) {
+        const hsBand = channelBand(hotspotChannels[0].rxFreq);
+        const hsCanon = radioSpec.supportedBands.find((b) => b.toLowerCase() === hsBand.toLowerCase());
+        if (hsCanon && !hasBand(bands, hsCanon)) {
+          bands = [...bands, hsCanon];
+          recipe = { ...recipe, radio_target: { ...recipe.radio_target, bands } };
+        }
+      }
+    }
+
     const rawAssembled = SequenceOrganizer.assemble({
       codeplugName: recipe.name,
       sequenceKeys: recipe.sequence_order,
       primaryChannels,
+      hotspotChannels,
       targetSpec: uncondensedSpec,
       templateManager: this.workspace.templateMgr,
       allowedBands: bands,
@@ -2023,6 +2548,7 @@ export class ApiRouter {
       codeplugName: recipe.name,
       sequenceKeys: recipe.sequence_order,
       primaryChannels,
+      hotspotChannels,
       targetSpec: assemblySpec,
       templateManager: this.workspace.templateMgr,
       allowedBands: bands,
@@ -2051,11 +2577,19 @@ export class ApiRouter {
     this.workspace.session.codeplug = codeplug;
     this.workspace.session.radio_spec = radioSpec;
     this.workspace.session.primary_channels = primaryChannels;
+    this.workspace.session.hotspot_channels = hotspotChannels;
     this.workspace.session.raw_channels = [...rawAssembled.channels];
     this.workspace.session.map_data = mapData;
     this.workspace.session.summary_data = summary;
     this.workspace.session.notices = notices;
     this.workspace.saveSession();
+
+    if (
+      this.workspace.prefsMgr.preferences.autoExpandDmr === true &&
+      codeplug.channels.some((ch) => (ch.mode || "").toUpperCase() === "DMR")
+    ) {
+      return await this.handleExpandDmr({ skip_undo: true });
+    }
 
     return this.serializeActivePlan(
       `Assembled ${codeplug.channels.length} channels for ${radioSpec.brand} ${radioSpec.model}.`,
@@ -2072,13 +2606,24 @@ export class ApiRouter {
       throw new ApiError(400, "No active codeplug session.");
     }
 
-    const radioId = String(body.radio_id ?? "").trim();
+    const radioId = String(body.radio_id ?? sess.radio_spec?.id ?? sess.recipe.radio_target.radio_id ?? "").trim();
     const spec = this.workspace.radioMgr.getRadio(radioId);
     const reqBands = Array.isArray(body.bands) ? body.bands.map((b) => String(b).trim()).filter(Boolean) : [];
     const reqModes = Array.isArray(body.modes) ? body.modes.map((m) => String(m).trim().toUpperCase()).filter(Boolean) : [];
     const reqNaming = typeof body.naming_format === "string" ? body.naming_format.trim().toUpperCase() : "";
     const radioChanged = Boolean(body.radio_changed);
-    const includeGmrsStd = Boolean(body.include_gmrs_std);
+    const hasExplicitSeq = Array.isArray(body.sequence_order);
+    const reqSequenceOrder = hasExplicitSeq
+      ? Array.from(new Set((body.sequence_order as unknown[]).map((s) => String(s ?? "").trim()).filter(Boolean)))
+      : null;
+    const includeGmrsStd =
+      body.include_gmrs_std !== undefined
+        ? Boolean(body.include_gmrs_std)
+        : reqSequenceOrder !== null
+          ? reqSequenceOrder.includes("TEMPLATE:gmrs_channels")
+          : sess.recipe.sequence_order.includes("TEMPLATE:gmrs_channels");
+    const includeCalling =
+      body.include_calling !== undefined ? Boolean(body.include_calling) : undefined;
     const rawChanged = body.changed && typeof body.changed === "object" ? (body.changed as Record<string, unknown>) : null;
     const changeHint: BandModeChangeHint | null =
       rawChanged &&
@@ -2088,7 +2633,7 @@ export class ApiRouter {
         : null;
 
     const isRadioSwitch =
-      radioChanged || (sess.radio_spec !== null && sess.radio_spec.id !== spec.id && reqBands.length === 0);
+      radioChanged || (sess.radio_spec !== null && sess.radio_spec.id !== spec.id && reqBands.length === 0 && !hasExplicitSeq);
     const supportsGmrs = hasBand(spec.supportedBands, "GMRS");
     const isGmrsOnly = supportsGmrs && !hasBand(spec.supportedBands, "2m");
     const isAviationMode = sess.recipe.mode === "AVIATION_PLANNER";
@@ -2096,7 +2641,15 @@ export class ApiRouter {
     let activeNaming: string;
     let activeBands: string[];
     let activeModes: string[];
-    let seq = [...sess.recipe.sequence_order];
+    const prevSeq = [...sess.recipe.sequence_order];
+    let seq = reqSequenceOrder !== null ? [...reqSequenceOrder] : [...prevSeq];
+    const sequenceChanged =
+      reqSequenceOrder !== null &&
+      (seq.length !== prevSeq.length || seq.some((k, i) => k !== prevSeq[i]));
+
+    if (sequenceChanged) {
+      sess.pushUndo("Update sequence blocks");
+    }
 
     if (!supportsGmrs) {
       seq = seq.filter((k) => k !== "TEMPLATE:gmrs_channels");
@@ -2122,6 +2675,47 @@ export class ApiRouter {
             ? sess.recipe.radio_target.modes
             : defaultModesForRadio(spec, baseBands, sess.recipe.mode);
 
+      // If user explicitly added or removed WX, GMRS, or Calling template block in Sequence Builder, keep band/mode aligned
+      if (sequenceChanged) {
+        const prevSet = new Set(prevSeq);
+        const hasWxTpl = (arr: string[] | Set<string>) =>
+          arr instanceof Set
+            ? arr.has("TEMPLATE:noaa_wx_channels") || arr.has("TEMPLATE:noaa_weather")
+            : arr.includes("TEMPLATE:noaa_wx_channels") || arr.includes("TEMPLATE:noaa_weather");
+        const addedWx = hasWxTpl(seq) && !hasWxTpl(prevSet);
+        const removedWx = !hasWxTpl(seq) && hasWxTpl(prevSet);
+        const addedGmrs = seq.includes("TEMPLATE:gmrs_channels") && !prevSet.has("TEMPLATE:gmrs_channels");
+        const addedCalling =
+          (seq.includes("TEMPLATE:calling_channels") || seq.includes("TEMPLATE:builtin_calling_channels")) &&
+          !prevSet.has("TEMPLATE:calling_channels") &&
+          !prevSet.has("TEMPLATE:builtin_calling_channels");
+        if (addedWx && hasBand(spec.supportedBands, "WX")) {
+          const wxCanon = spec.supportedBands.find((b) => b.toLowerCase() === "wx") || "WX";
+          if (!hasBand(baseBands, "WX")) baseBands.push(wxCanon);
+          if (!baseModes.includes("FM")) baseModes.push("FM");
+        } else if (removedWx) {
+          for (let i = baseBands.length - 1; i >= 0; i -= 1) {
+            if (baseBands[i].toLowerCase() === "wx") baseBands.splice(i, 1);
+          }
+        }
+        if (addedGmrs && supportsGmrs) {
+          const gmrsCanon = spec.supportedBands.find((b) => b.toLowerCase() === "gmrs") || "GMRS";
+          if (!hasBand(baseBands, "GMRS")) baseBands.push(gmrsCanon);
+          if (!baseModes.includes("FM")) baseModes.push("FM");
+        }
+        if (addedCalling && !baseModes.includes("FM")) {
+          baseModes.push("FM");
+        }
+        const addedHotspot = seq.includes("MY_HOTSPOT") && !prevSet.has("MY_HOTSPOT");
+        if (addedHotspot && spec.supportedModes.some((m) => ["DMR", "DIGITAL"].includes(m.toUpperCase()))) {
+          if (!baseModes.includes("DMR")) baseModes.push("DMR");
+          const hsFreq = sess.hotspot_channels[0]?.rxFreq ?? this.workspace.prefsMgr.preferences.hotspotRxFreqMhz ?? 438.8;
+          const hsBand = channelBand(hsFreq);
+          const hsCanon = spec.supportedBands.find((b) => b.toLowerCase() === hsBand.toLowerCase());
+          if (hsCanon && !hasBand(baseBands, hsCanon)) baseBands.push(hsCanon);
+        }
+      }
+
       const reconciled = reconcileBandsAndModes({
         spec,
         bands: baseBands,
@@ -2131,6 +2725,14 @@ export class ApiRouter {
       });
       activeBands = reconciled.bands;
       activeModes = reconciled.modes;
+
+      if (includeCalling !== undefined) {
+        if (includeCalling) {
+          if (!seq.includes("TEMPLATE:calling_channels")) seq = ["TEMPLATE:calling_channels", ...seq];
+        } else {
+          seq = seq.filter((k) => k !== "TEMPLATE:calling_channels" && k !== "TEMPLATE:builtin_calling_channels");
+        }
+      }
 
       if (supportsGmrs) {
         if (includeGmrsStd && hasBand(activeBands, "GMRS")) {
@@ -2174,6 +2776,7 @@ export class ApiRouter {
       codeplugName: updatedRecipe.name,
       sequenceKeys: updatedRecipe.sequence_order,
       primaryChannels: sess.primary_channels,
+      hotspotChannels: sess.hotspot_channels,
       targetSpec: assemblySpec,
       templateManager: this.workspace.templateMgr,
       allowedBands: activeBands,
@@ -2191,6 +2794,7 @@ export class ApiRouter {
       codeplugName: updatedRecipe.name,
       sequenceKeys: updatedRecipe.sequence_order,
       primaryChannels: sess.primary_channels,
+      hotspotChannels: sess.hotspot_channels,
       targetSpec: { ...assemblySpec, maxNameLength: 64, allowDots: true, allowSpaces: true },
       templateManager: this.workspace.templateMgr,
       allowedBands: activeBands,
@@ -2218,6 +2822,7 @@ export class ApiRouter {
     sess.raw_channels = [...rawAssembled.channels];
     sess.radio_spec = spec;
     sess.notices = notices;
+    sess.dmr_resolutions = [];
 
     const primaryWxStations = sess.primary_channels.filter((ch) => channelBand(ch.rxFreq) === "WX");
     const { bandCounts, mapChannels } = computeBandCountsAndMapChannels(
@@ -2467,6 +3072,36 @@ export class ApiRouter {
       if (body.dvCode === undefined) dvCode = null;
     }
 
+    const isDmrMode = normalizedMode === "DMR";
+    let colorCode = cur.colorCode;
+    if (body.colorCode !== undefined) {
+      if (body.colorCode === null || body.colorCode === "") {
+        colorCode = null;
+      } else {
+        const n = Number(body.colorCode);
+        if (Number.isFinite(n)) colorCode = Math.max(0, Math.min(15, Math.round(n)));
+      }
+    }
+    let timeSlot = cur.timeSlot;
+    if (body.timeSlot !== undefined) {
+      if (body.timeSlot === null || body.timeSlot === "") {
+        timeSlot = null;
+      } else {
+        const n = Number(body.timeSlot);
+        if (n === 1 || n === 2) timeSlot = n;
+      }
+    }
+    let dmrId = body.dmrId !== undefined ? cleanSingleLine(body.dmrId, 32) || null : cur.dmrId;
+    let contact = body.contact !== undefined ? cleanSingleLine(body.contact, 64) || null : cur.contact;
+    let dmrRepeaterId =
+      body.dmrRepeaterId !== undefined
+        ? cleanSingleLine(body.dmrRepeaterId, 16).replace(/\D+/g, "") || null
+        : cur.dmrRepeaterId ?? null;
+    if (isDmrMode) {
+      if (colorCode === null) colorCode = 1;
+      if (timeSlot === null) timeSlot = 1;
+    }
+
     const edited: RadioChannel = {
       ...cur,
       name: newName,
@@ -2477,11 +3112,23 @@ export class ApiRouter {
       offsetDir: offDir,
       mode: normalizedMode,
       power: powerVal,
-      toneMode,
-      ctcss,
-      rxCtcss,
-      dcs,
-      rxDcs,
+      toneMode: isDmrMode ? "None" : toneMode,
+      ctcss: isDmrMode ? "None" : ctcss,
+      rxCtcss: isDmrMode ? "None" : rxCtcss,
+      dcs: isDmrMode ? "None" : dcs,
+      rxDcs: isDmrMode ? "None" : rxDcs,
+      colorCode,
+      timeSlot,
+      dmrId,
+      contact,
+      dmrRepeaterId,
+      zoneName:
+        body.zoneName !== undefined
+          ? formatChannelZones(
+              parseChannelZones(String(body.zoneName ?? ""), getRadioZoneBankProfile(spec).maxNameLength),
+              getRadioZoneBankProfile(spec).maxNameLength,
+            )
+          : cur.zoneName ?? null,
       urcall,
       rpt1Call,
       rpt2Call,
@@ -2506,6 +3153,99 @@ export class ApiRouter {
     this.workspace.saveSession();
 
     return this.serializeActivePlan(`Updated channel slot #${slot} (${edited.name}).`);
+  }
+
+  /**
+   * Assigns channels into radio-appropriate Zones or Banks via a grouping rule,
+   * manual bulk slot assignment, or group rename (with full Undo support).
+   */
+  private handleAssignZones(body: Record<string, unknown>): Record<string, unknown> {
+    const sess = this.workspace.session;
+    if (!sess.codeplug || !sess.recipe || !sess.radio_spec) {
+      throw new ApiError(400, "No active codeplug session.");
+    }
+    const profile = getRadioZoneBankProfile(sess.radio_spec);
+    const rawRule = typeof body.rule === "string" ? body.rule.trim().toUpperCase() : "";
+    const rawMode = typeof body.mode === "string" ? body.mode.trim().toLowerCase() : "replace";
+    const applyMode: ZoneBankApplyMode =
+      rawMode === "append" ? "append" : rawMode === "remove" ? "remove" : "replace";
+    const slots = Array.isArray(body.slots)
+      ? body.slots.map((n) => Number(n)).filter((n) => Number.isInteger(n))
+      : undefined;
+    const renameFrom = typeof body.rename_from === "string" ? cleanSingleLine(body.rename_from, 48) : "";
+    const customName =
+      typeof body.zone_name === "string"
+        ? body.zone_name
+        : typeof body.custom_name === "string"
+          ? body.custom_name
+          : "";
+
+    let result;
+    let undoLabel: string;
+    let message: string;
+
+    if (rawRule) {
+      if (!VALID_ZONE_BANK_RULES.has(rawRule as ZoneBankRule)) {
+        throw new ApiError(400, `Unsupported ${profile.label.toLowerCase()} rule '${rawRule}'.`);
+      }
+      const rule = rawRule as ZoneBankRule;
+      const ruleMode = applyMode === "append" ? "append" : "replace";
+      undoLabel = `${ruleMode === "append" ? "Add" : "Assign"} ${profile.pluralLabel} (${rule})`;
+      sess.pushUndo(undoLabel);
+      result = applyZoneBankRule(sess.codeplug.channels, rule, {
+        radioSpec: sess.radio_spec,
+        customName,
+        targetSlots: slots,
+        mode: ruleMode,
+      });
+      message =
+        rule === "CLEAR"
+          ? `Cleared ${profile.label.toLowerCase()} assignments on ${result.affectedCount} channel(s).`
+          : `${ruleMode === "append" ? "Added" : "Organized"} ${result.affectedCount} channel(s) across ${result.groups.length} ${result.groups.length === 1 ? profile.label.toLowerCase() : profile.pluralLabel.toLowerCase()}.`;
+    } else if (renameFrom) {
+      undoLabel = `Rename ${profile.label} '${renameFrom}'`;
+      sess.pushUndo(undoLabel);
+      result = assignManualZoneBank(sess.codeplug.channels, {
+        renameFrom,
+        zoneName: customName,
+        radioSpec: sess.radio_spec,
+      });
+      const nextLabel = formatChannelZones(parseChannelZones(customName, profile.maxNameLength), profile.maxNameLength);
+      message = nextLabel
+        ? `Renamed ${profile.label.toLowerCase()} '${renameFrom}' to '${nextLabel}' (${result.affectedCount} channel(s)).`
+        : `Removed ${profile.label.toLowerCase()} '${renameFrom}' (${result.affectedCount} channel(s)).`;
+    } else if (slots && slots.length > 0) {
+      const nextLabel = formatChannelZones(parseChannelZones(customName, profile.maxNameLength), profile.maxNameLength);
+      undoLabel =
+        applyMode === "append"
+          ? `Add ${slots.length} ch to ${profile.label} '${nextLabel || ""}'`
+          : applyMode === "remove"
+            ? `Remove ${profile.label} '${nextLabel || ""}' from ${slots.length} ch`
+            : nextLabel
+              ? `Assign ${slots.length} ch to ${profile.label} '${nextLabel}'`
+              : `Clear ${profile.label} on ${slots.length} ch`;
+      sess.pushUndo(undoLabel);
+      result = assignManualZoneBank(sess.codeplug.channels, {
+        slots,
+        zoneName: customName,
+        mode: applyMode,
+        radioSpec: sess.radio_spec,
+      });
+      message =
+        applyMode === "append" && nextLabel
+          ? `Added ${result.affectedCount} channel(s) to ${profile.label.toLowerCase()} '${nextLabel}' (keeping existing memberships).`
+          : applyMode === "remove" && nextLabel
+            ? `Removed ${profile.label.toLowerCase()} '${nextLabel}' from ${result.affectedCount} channel(s).`
+            : nextLabel
+              ? `Assigned ${result.affectedCount} channel(s) to ${profile.label.toLowerCase()} '${nextLabel}'.`
+              : `Cleared ${profile.label.toLowerCase()} on ${result.affectedCount} channel(s).`;
+    } else {
+      throw new ApiError(400, `Provide a rule, rename_from, or slots to update ${profile.pluralLabel.toLowerCase()}.`);
+    }
+
+    sess.codeplug = { name: sess.codeplug.name, channels: result.channels };
+    this.workspace.saveSession();
+    return this.serializeActivePlan(message);
   }
 
   /**
@@ -2549,40 +3289,389 @@ export class ApiRouter {
   }
 
   /**
-   * Handles expand DMR.
+   * Handles expand DMR via the 3-tier resolution waterfall (Local YAML Override -> BrandMeister v2 -> Fallback).
    */
-  private handleExpandDmr(): Record<string, unknown> {
+  private async handleExpandDmr(body: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
     const sess = this.workspace.session;
     if (!sess.codeplug || !sess.recipe || !sess.radio_spec) {
       throw new ApiError(400, "No active codeplug session.");
     }
-    const expanded: RadioChannel[] = [];
-    let dmrCount = 0;
-    const customSpec = this.workspace.prefsMgr.preferences.defaultDmrTalkgroups || "";
-    const customTgs = customSpec
-      ? parseDmrTalkgroupsSpec(customSpec).map((t) => ({ name: t.name, tgId: t.id, timeSlot: t.timeSlot }))
-      : undefined;
-    for (const ch of sess.codeplug.channels) {
-      if (ch.mode.toUpperCase() === "DMR") {
-        dmrCount++;
-        expanded.push(...RadioIdProvider.duplicateChannelForTalkgroups(ch, customTgs));
-      } else {
-        expanded.push(ch);
-      }
+    const prefs = this.workspace.prefsMgr.preferences;
+    const tokens = this.workspace.prefsMgr.getEffectiveTokens();
+    this.workspace.dmrOverridesMgr.setConfiguredPath(prefs.dmrOverridesFile);
+    this.workspace.bmClient.apiKey = normalizeBearerToken(tokens.brandMeisterApiKey);
+
+    const routeZoneOverride =
+      cleanSingleLine(body.dmr_zone ?? body.dmrZone ?? sess.recipe.dmr_zone ?? "", 64) || null;
+    if (body.dmr_zone !== undefined || body.dmrZone !== undefined) {
+      sess.recipe = { ...sess.recipe, dmr_zone: routeZoneOverride };
     }
 
+    const preEnriched = await this.workspace.radioIdProvider.enrichDmrChannels(sess.codeplug.channels);
+    const result = await expandDmrChannelsWithArtifacts(preEnriched.channels, {
+      overrides: this.workspace.dmrOverridesMgr,
+      bmClient: this.workspace.bmClient,
+      defaultTalkgroupsSpec: prefs.defaultDmrTalkgroups,
+      primaryDmrId: prefs.primaryDmrId,
+      radioSpec: sess.radio_spec,
+      routeZoneOverride,
+      zoneStrategy: prefs.dmrZoneStrategy || "per_repeater",
+      defaultZoneName: prefs.dmrDefaultZoneName || "DMR Route",
+      zoneNameTemplate: prefs.dmrZoneNameTemplate || "{callsign} {freq}",
+      networkPrefixes: prefs.hotspotNetworkPrefixes,
+    });
+
     let msg = "No DMR channels present in current codeplug.";
-    if (dmrCount > 0) {
-      sess.pushUndo(`Expand ${dmrCount} DMR channel(s)`);
-      const renumbered = renumberChannels(expanded, sess.radio_spec.startChannel);
+    if (result.expandedRepeaterCount > 0) {
+      if (body.skip_undo !== true) {
+        sess.pushUndo(`Expand ${result.expandedRepeaterCount} DMR repeater(s)`);
+      }
+      const renumbered = renumberChannels(result.channels, sess.radio_spec.startChannel);
       sess.codeplug = { name: sess.codeplug.name, channels: renumbered };
+      sess.dmr_resolutions = result.artifacts.resolutions;
       const { bandCounts, mapChannels } = computeBandCountsAndMapChannels(renumbered, sess.recipe.radio_target.bands);
       sess.summary_data.band_counts = bandCounts;
       sess.map_data.channels = mapChannels;
+
+      // Refresh calm informational notice if any repeaters used default fallback talkgroups
+      sess.notices = sess.notices.filter(
+        (n) => n.action !== "dmr_fallback_guide" && !n.message.includes("UNVERIFIED_NON_BM"),
+      );
+      const fallbackNotice = buildDmrFallbackNotice(result.unverifiedCount, result.expandedRepeaterCount);
+      if (fallbackNotice) {
+        sess.notices.push(fallbackNotice);
+      }
+
       this.workspace.saveSession();
-      msg = `Expanded ${dmrCount} DMR channel(s) across standard Talkgroups (${renumbered.length} total).`;
+      const bmCnt = result.artifacts.resolutions.filter((r) => r.source === "BRANDMEISTER").length;
+      const ovCnt = result.artifacts.resolutions.filter((r) => r.source === "OVERRIDE").length;
+      const fbCnt = result.artifacts.resolutions.filter((r) => r.source === "FALLBACK").length;
+      msg = `Resolved ${result.expandedRepeaterCount} DMR repeater(s) (${ovCnt} override, ${bmCnt} BrandMeister, ${fbCnt} fallback) -> ${renumbered.length} total channels, ${result.artifacts.contacts.length} unique TG contacts.`;
     }
-    return this.serializeActivePlan(msg);
+    return {
+      ...this.serializeActivePlan(msg),
+      dmr_artifacts: result.artifacts,
+    };
+  }
+
+  /**
+   * Handles linked DMR CPS bundle export (Channels + Talkgroup Contacts + Zones + RX Group Lists).
+   */
+  private async handleCodeplugExportDmrBundle(body: Record<string, unknown>): Promise<RouterResponse> {
+    const sess = this.workspace.session;
+    if (!sess.codeplug || !sess.radio_spec) {
+      throw new ApiError(400, "No active codeplug to export.");
+    }
+    const format = cleanSingleLine(body.format ?? "BTECH_CPS", 32).toUpperCase() || "BTECH_CPS";
+    const baseFilename = cleanSingleLine(body.filename ?? sess.codeplug.name ?? "dmr_codeplug", 140) || "dmr_codeplug";
+    const downloadZip = body.download_zip === true || body.downloadZip === true;
+
+    const bundle = exportDmrCpsBundle(sess.codeplug.channels, sess.radio_spec, {
+      format,
+      baseFilename,
+      resolutions: sess.dmr_resolutions,
+    });
+
+    // Best-effort archive of individual CSVs into configured exports directory
+    let savedDir = "";
+    try {
+      const configuredOut = (this.workspace.prefsMgr.preferences.defaultExportsDir || "").trim();
+      const outDir = configuredOut ? path.resolve(configuredOut) : getExportsDir();
+      fs.mkdirSync(outDir, { recursive: true });
+      for (const file of bundle.files) {
+        const dest = safeChildPath(outDir, file.filename);
+        fs.writeFileSync(dest, file.csvContent, "utf-8");
+      }
+      savedDir = outDir;
+    } catch {
+      // Best-effort only
+    }
+
+    if (downloadZip) {
+      const zipBuf = await createDmrCpsBundleZipBytes(bundle);
+      const zipName = sanitizeFilename(`${baseFilename.replace(/\.(csv|zip)$/i, "")}_${bundle.format.toLowerCase()}.zip`, "dmr_bundle.zip");
+      return {
+        status: 200,
+        headers: {
+          "Content-Type": "application/zip",
+          "Content-Disposition": `attachment; filename="${zipName}"`,
+        },
+        body: zipBuf,
+      };
+    }
+
+    return jsonResponse({
+      format: bundle.format,
+      files: bundle.files,
+      artifacts: bundle.artifacts,
+      summary_table: bundle.summaryTableText,
+      saved_dir: savedDir,
+      message: `Exported ${bundle.files.length} linked ${bundle.format} DMR CPS CSV files (${bundle.artifacts.contacts.length} unique TG contacts, ${bundle.artifacts.zones.length} zone(s)).`,
+    });
+  }
+
+  /**
+   * Resolves Personal Hotspot (`My Hotspot`) channels for automatic inclusion in DMR plans.
+   * Attempts live BrandMeister / TGIF sync when a hotspot ESSID is configured; gracefully falls back
+   * to default talkgroups with a calm informational notice if offline, unconfigured, or unreachable.
+   */
+  private async resolveAutoHotspotChannels(
+    radioSpec: TargetRadioSpec,
+  ): Promise<{ channels: RadioChannel[]; notice: { level: string; message: string } | null }> {
+    const prefs = this.workspace.prefsMgr.preferences;
+    const tokens = this.workspace.prefsMgr.getEffectiveTokens();
+    const network: "BRANDMEISTER" | "TGIF" = prefs.hotspotNetwork === "TGIF" ? "TGIF" : "BRANDMEISTER";
+    const hotspotDmrId =
+      network === "TGIF"
+        ? String(prefs.tgifHotspotDmrId || prefs.hotspotDmrId || "").replace(/\D+/g, "")
+        : String(prefs.bmHotspotDmrId || prefs.hotspotDmrId || "").replace(/\D+/g, "");
+    const mode = prefs.hotspotMode === "duplex" ? "duplex" : "simplex";
+    const power: "Low" | "Mid" | "High" =
+      prefs.hotspotPower === "High" ? "High" : prefs.hotspotPower === "Mid" ? "Mid" : "Low";
+    const rxFreqMhz = Number(prefs.hotspotRxFreqMhz ?? prefs.hotspotFreqMhz ?? 438.8) || 438.8;
+    const txFreqMhz = mode === "simplex" ? rxFreqMhz : Number(prefs.hotspotTxFreqMhz ?? rxFreqMhz) || rxFreqMhz;
+    const colorCode = Number.isFinite(Number(prefs.hotspotColorCode)) ? Number(prefs.hotspotColorCode) : 1;
+
+    const buildLocalFallback = (reason: string, level: "info" | "warning" = "info") => ({
+      channels: buildFallbackHotspotChannels({
+        network,
+        hotspotDmrId,
+        rxFreqMhz,
+        txFreqMhz,
+        mode,
+        power,
+        colorCode,
+        primaryDmrId: prefs.primaryDmrId,
+        radioSpec,
+        networkPrefixes: prefs.hotspotNetworkPrefixes,
+        defaultTalkgroupsSpec: prefs.defaultDmrTalkgroups,
+      }),
+      notice: {
+        level,
+        message: `Personal Hotspot (My Hotspot) used your default talkgroups — ${reason}`,
+      },
+    });
+
+    if (hotspotDmrId.length < 6) {
+      return buildLocalFallback("no 9-digit hotspot DMR ID + ESSID is configured in Preferences → DMR yet.");
+    }
+    if (this.workspace.offlineOnly) {
+      return buildLocalFallback("offline mode is active.");
+    }
+    if (network === "TGIF" && !normalizeBearerToken(tokens.tgifApiKey)) {
+      return buildLocalFallback("no TGIF Static Talkgroups API key is configured in Preferences → DMR.", "warning");
+    }
+
+    try {
+      const syncRes = await syncHotspotChannels({
+        network,
+        hotspotDmrId,
+        rxFreqMhz,
+        txFreqMhz,
+        mode,
+        power,
+        colorCode,
+        primaryDmrId: prefs.primaryDmrId,
+        bmClient: this.workspace.bmClient,
+        tgifClient: this.workspace.tgifClient,
+        bmApiKey: tokens.brandMeisterApiKey,
+        tgifApiKey: tokens.tgifApiKey,
+        radioSpec,
+        networkPrefixes: prefs.hotspotNetworkPrefixes,
+        useFallbackIfEmpty: true,
+        defaultTalkgroupsSpec: prefs.defaultDmrTalkgroups,
+      });
+      if (syncRes.usedFallback) {
+        return {
+          channels: syncRes.channels,
+          notice: {
+            level: "info",
+            message: `Personal Hotspot (My Hotspot) used your default talkgroups — ${network === "TGIF" ? "TGIF" : "BrandMeister"} hotspot ${hotspotDmrId} is reachable with 0 static talkgroups configured.`,
+          },
+        };
+      }
+      return { channels: syncRes.channels, notice: null };
+    } catch (err) {
+      const serviceId = network === "TGIF" ? "tgif" : "brandmeister";
+      const netLabel = network === "TGIF" ? "TGIF" : "BrandMeister";
+      const bmLast = network === "BRANDMEISTER" ? this.workspace.bmClient.lastFetchError : null;
+      const httpStatus =
+        bmLast?.httpStatus ??
+        (err instanceof ApiError && err.status >= 400 ? err.status : undefined);
+      const rawErr = bmLast?.error ?? err;
+      const errStr = String(
+        (rawErr as { cause?: { code?: unknown }; code?: unknown; message?: unknown })?.cause?.code ||
+          (rawErr as { code?: unknown; message?: unknown })?.code ||
+          (rawErr as { message?: unknown })?.message ||
+          "",
+      );
+
+      if (httpStatus === 401 || httpStatus === 403) {
+        return buildLocalFallback(
+          `${netLabel} rejected your API key (HTTP ${httpStatus}). Check your ${netLabel} token in Preferences → DMR.`,
+          "warning",
+        );
+      }
+      if (httpStatus === 404) {
+        return buildLocalFallback(
+          `hotspot DMR ID ${hotspotDmrId} was not found on ${netLabel} (HTTP 404). Verify your 9-digit DMR ID + ESSID in Preferences → DMR.`,
+          "warning",
+        );
+      }
+      if (/ENOTFOUND|EAI_AGAIN/i.test(errStr)) {
+        return buildLocalFallback(
+          `DNS lookup failed for ${netLabel} (${errStr.match(/ENOTFOUND|EAI_AGAIN/i)?.[0] || "DNS error"}). Your router/ISP DNS couldn't resolve the host — this is usually a local DNS glitch, not an invalid API key or ${netLabel} outage.`,
+        );
+      }
+      const diag = await diagnoseServiceFailure({
+        serviceId,
+        httpStatus,
+        error: rawErr,
+        url: bmLast?.url,
+      });
+      if (diag.category === "transient_offline") {
+        return buildLocalFallback("no internet connection detected (not an API key issue).");
+      }
+      if (diag.category === "transient_target_outage") {
+        return buildLocalFallback(
+          `${netLabel} API appears temporarily down or rate-limiting right now${httpStatus ? ` (HTTP ${httpStatus})` : ""} — not an API key issue.`,
+        );
+      }
+      return buildLocalFallback(diag.diagnosisSummary || `${netLabel} lookup failed (${errStr || "network error"}).`);
+    }
+  }
+
+  /**
+   * Handles opt-in Hotspot Zone Sync (BrandMeister API v2 or TGIF API v1) into the dedicated `My Hotspot` zone.
+   */
+  private async handleSyncHotspot(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const prefs = this.workspace.prefsMgr.preferences;
+    const tokens = this.workspace.prefsMgr.getEffectiveTokens();
+    const rawNet = String(body.network ?? prefs.hotspotNetwork ?? "BRANDMEISTER").trim().toUpperCase();
+    const network = rawNet === "TGIF" ? "TGIF" : "BRANDMEISTER";
+    const defaultNetDmrId =
+      network === "TGIF"
+        ? prefs.tgifHotspotDmrId || prefs.hotspotDmrId || ""
+        : prefs.bmHotspotDmrId || prefs.hotspotDmrId || "";
+    const hotspotDmrId = cleanSingleLine(body.hotspot_dmr_id ?? body.hotspotDmrId ?? defaultNetDmrId, 16);
+    const useFallbackIfEmpty = body.use_fallback_if_empty === true || body.useFallbackIfEmpty === true;
+    const rawMode = String(body.mode ?? body.hotspotMode ?? prefs.hotspotMode ?? "simplex").trim().toLowerCase();
+    const mode = rawMode === "duplex" ? "duplex" : "simplex";
+    const rawPower = String(body.power ?? body.hotspotPower ?? prefs.hotspotPower ?? "Low").trim().toLowerCase();
+    const power: "Low" | "Mid" | "High" = rawPower === "high" ? "High" : rawPower === "mid" || rawPower === "medium" ? "Mid" : "Low";
+    const rxFreqMhz = Number(body.rx_freq ?? body.rxFreqMhz ?? body.freq_mhz ?? body.hotspotRxFreqMhz ?? prefs.hotspotRxFreqMhz ?? prefs.hotspotFreqMhz ?? 438.8);
+    const txFreqMhz = mode === "simplex"
+      ? rxFreqMhz
+      : Number(body.tx_freq ?? body.txFreqMhz ?? body.hotspotTxFreqMhz ?? prefs.hotspotTxFreqMhz ?? rxFreqMhz);
+    const colorCode = Number(body.color_code ?? body.hotspotColorCode ?? prefs.hotspotColorCode ?? 1);
+    const tgPrefix = cleanSingleLine(body.tg_prefix ?? body.tgPrefix ?? "", 8) || null;
+    const appendNetwork = body.append === true || body.merge_networks === true;
+
+    const sess = this.workspace.session;
+    const fallbackSpec =
+      sess.radio_spec ||
+      this.workspace.radioMgr.listRadios().find((r) => r.id === prefs.defaultRadioId) ||
+      this.workspace.radioMgr.listRadios().find((r) => r.supportedModes.some((m) => m.toUpperCase() === "DMR")) ||
+      this.workspace.radioMgr.listRadios()[0];
+
+    const syncRes = await syncHotspotChannels({
+      network,
+      hotspotDmrId,
+      rxFreqMhz,
+      txFreqMhz,
+      mode,
+      power,
+      colorCode,
+      primaryDmrId: prefs.primaryDmrId,
+      bmClient: this.workspace.bmClient,
+      tgifClient: this.workspace.tgifClient,
+      bmApiKey: tokens.brandMeisterApiKey,
+      tgifApiKey: tokens.tgifApiKey,
+      radioSpec: fallbackSpec,
+      tgPrefix,
+      networkPrefixes: prefs.hotspotNetworkPrefixes,
+      useFallbackIfEmpty,
+      defaultTalkgroupsSpec: prefs.defaultDmrTalkgroups,
+    });
+
+    if (sess.codeplug && sess.recipe && sess.radio_spec) {
+      sess.pushUndo(`Sync ${network} Hotspot (${syncRes.channels.length} ch)`);
+      const netLabel = network === "TGIF" ? "TGIF" : "BrandMeister";
+      const kept = appendNetwork
+        ? sess.codeplug.channels.filter(
+            (c) => !(c.zoneName === HOTSPOT_ZONE_NAME && (c.dmrNetwork || "").toLowerCase() === netLabel.toLowerCase()),
+          )
+        : sess.codeplug.channels.filter((c) => c.zoneName !== HOTSPOT_ZONE_NAME);
+      const combined = renumberChannels([...kept, ...syncRes.channels], sess.radio_spec.startChannel);
+      sess.codeplug = { name: sess.codeplug.name, channels: combined };
+      const keptHs = appendNetwork
+        ? sess.hotspot_channels.filter((c) => (c.dmrNetwork || "").toLowerCase() !== netLabel.toLowerCase())
+        : [];
+      sess.hotspot_channels = [...keptHs, ...syncRes.channels];
+      if (!sess.recipe.sequence_order.includes("MY_HOTSPOT")) {
+        sess.recipe = { ...sess.recipe, sequence_order: [...sess.recipe.sequence_order, "MY_HOTSPOT"] };
+      }
+      const { bandCounts, mapChannels } = computeBandCountsAndMapChannels(combined, sess.recipe.radio_target.bands);
+      sess.summary_data.band_counts = bandCounts;
+      sess.map_data.channels = mapChannels;
+      this.workspace.saveSession();
+    } else if (fallbackSpec) {
+      // Create a clean standalone hotspot plan if no active plan exists yet
+      const renumbered = renumberChannels(syncRes.channels, fallbackSpec.startChannel);
+      const bands = Array.from(new Set(renumbered.map((c) => channelBand(c.rxFreq))));
+      const hsRecipe: RadioPlannerRecipe = {
+        version: "1.0",
+        name: "My Hotspot",
+        mode: "PROXIMITY_SEARCH",
+        description: `${network} ${mode === "duplex" ? "Duplex" : "Simplex"} Hotspot (${syncRes.hotspotDmrId}) — ${power} Power`,
+        corridor: null,
+        proximity: { center_location: "Personal Hotspot", radius_miles: 5 },
+        aviation: null,
+        radio_target: {
+          radio_id: fallbackSpec.id,
+          bands: bands.length ? bands : ["70cm"],
+          modes: ["DMR"],
+          include_simplex: true,
+          repeater_access: ["OPEN"],
+          naming_format: "STANDARD",
+          programmer_format: fallbackSpec.programmerType,
+        },
+        sequence_order: ["ROUTE_PLAN"],
+        export: { output_dir: "exports", filename_pattern: "my_hotspot.csv" },
+      };
+      sess.recipe = hsRecipe;
+      sess.radio_spec = fallbackSpec;
+      sess.codeplug = { name: "My Hotspot", channels: renumbered };
+      sess.primary_channels = renumbered;
+      sess.raw_channels = renumbered;
+      const { bandCounts, mapChannels } = computeBandCountsAndMapChannels(renumbered, hsRecipe.radio_target.bands);
+      sess.summary_data = {
+        title: `My Hotspot (DMR ${mode === "duplex" ? "Duplex" : "Simplex TS2"})`,
+        subtitle: `${network} Hotspot ${syncRes.hotspotDmrId} @ ${rxFreqMhz.toFixed(4)} MHz CC ${colorCode} (${power})`,
+        band_counts: bandCounts,
+        states: [],
+        rows: [],
+      };
+      sess.map_data = { mode: "PROXIMITY_SEARCH", channels: mapChannels };
+      sess.notices = [];
+      this.workspace.saveSession();
+    }
+
+    const msg = `Synced ${syncRes.channels.length} ${network} hotspot talkgroup(s) into zone '${syncRes.zoneName}' (${syncRes.mode}, ${syncRes.power} power${syncRes.mode === "simplex" ? ", TS2" : ""}).`;
+    return {
+      ...this.serializeActivePlan(msg),
+      hotspot_sync: {
+        network: syncRes.network,
+        hotspot_dmr_id: syncRes.hotspotDmrId,
+        mode: syncRes.mode,
+        power: syncRes.power,
+        zone_name: syncRes.zoneName,
+        channel_count: syncRes.channels.length,
+        contacts: syncRes.contacts,
+        zone: syncRes.zone,
+        rx_group_list: syncRes.rxGroupList,
+      },
+    };
   }
 
   /**
@@ -2647,35 +3736,65 @@ export class ApiRouter {
   }
 
   /**
-   * Handles codeplug report.
+   * Handles codeplug report (optionally scoped to specific checked/filtered channel slots).
    */
-  private handleCodeplugReport(): Record<string, unknown> {
+  private handleCodeplugReport(selectedSlots?: number[], requestedScope?: string): Record<string, unknown> {
     const sess = this.workspace.session;
     if (!sess.codeplug || !sess.recipe || !sess.radio_spec) {
       throw new ApiError(400, "No active codeplug session.");
     }
     const summary = sess.summary_data || {};
-    const bandCounts = (summary.band_counts as Record<string, number>) || {};
-    const channels = sess.codeplug.channels;
+    const allChannels = sess.codeplug.channels;
+    const slotFilterSet =
+      Array.isArray(selectedSlots) && selectedSlots.length > 0 ? new Set(selectedSlots) : null;
+    const channels = slotFilterSet
+      ? allChannels.filter((ch) => slotFilterSet.has(ch.number))
+      : allChannels;
+    const scopedCodeplug: CodeplugState = { name: sess.codeplug.name, channels };
+    const scopeKind =
+      slotFilterSet && channels.length < allChannels.length
+        ? requestedScope === "filtered"
+          ? "filtered"
+          : "selected"
+        : "all";
+    const scopeLabel =
+      scopeKind === "selected"
+        ? `Selected Channels (${channels.length} of ${allChannels.length})`
+        : scopeKind === "filtered"
+          ? `Filtered View (${channels.length} of ${allChannels.length})`
+          : `All Channels (${channels.length})`;
+
+    const activeBandSet = new Set(channels.map((c) => channelBand(c.rxFreq)));
     const repeaterCnt = channels.filter((c) => c.specialType === "REPEATERS").length;
     const simplexCnt = channels.filter((c) => channelIsSimplex(c)).length;
     const dmrCnt = channels.filter((c) => c.mode.toUpperCase() === "DMR").length;
     const opCall = this.workspace.prefsMgr.preferences.callsign;
     const generatedAt = utcNowIso();
-    const channelListingText = buildChannelListingText(
+    let channelListingText = buildChannelListingText(
       sess.recipe,
-      sess.codeplug,
+      scopedCodeplug,
       sess.radio_spec,
       summary,
       opCall,
       generatedAt,
+      scopeLabel,
     );
-    const pocketCardText = buildPocketCardText(sess.codeplug, sess.radio_spec, opCall, generatedAt);
+    const dmrArtifacts =
+      dmrCnt > 0 || sess.dmr_resolutions.length > 0
+        ? buildDmrArtifactsFromChannels(channels, sess.dmr_resolutions, sess.radio_spec)
+        : null;
+    if (dmrArtifacts && sess.dmr_resolutions.length > 0) {
+      channelListingText = `${channelListingText}\n${dmrArtifacts.summaryTableText}\n`;
+    }
+    const pocketCardText = buildPocketCardText(scopedCodeplug, sess.radio_spec, opCall, generatedAt);
     const baseName = sanitizeFilename(sess.codeplug.name, "codeplug");
 
     return {
       name: sess.codeplug.name,
       mode: sess.recipe.mode,
+      scope: scopeKind,
+      scope_label: scopeLabel,
+      total_codeplug_channels: allChannels.length,
       description: sess.recipe.description,
       generated_at: generatedAt,
       operator: opCall,
@@ -2693,7 +3812,7 @@ export class ApiRouter {
         repeaters: repeaterCnt,
         simplex: simplexCnt,
         dmr: dmrCnt,
-        bands_active: Object.values(bandCounts).filter((v) => v > 0).length,
+        bands_active: activeBandSet.size,
       },
       channels: channels.map(serializeChannel),
       text: channelListingText,

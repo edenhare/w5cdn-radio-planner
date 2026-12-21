@@ -29,6 +29,7 @@ import { writeSharedSuitePreferences } from "w5cdn-suite-core";
 import { cleanSingleLine, safeChildPath, sanitizeFilename, sanitizeSlug } from "../shared/sanitize";
 import {
   ApiTokens,
+  ApiVerificationStatus,
   PresetTemplateFile,
   QrzVerificationStatus,
   RadioChannel,
@@ -724,6 +725,28 @@ export class PreferencesManager {
       },
       { syncSharedQrz: true },
     );
+    return nextStatus;
+  }
+
+  /**
+   * Records verification outcome (`verified` | `invalid`) for RepeaterBook, RadioID, BrandMeister, or TGIF.
+   */
+  recordApiVerificationResult(
+    service: "repeaterBook" | "radioId" | "brandMeister" | "tgif",
+    ok: boolean,
+  ): ApiVerificationStatus {
+    const cur = this.getEffectiveTokens();
+    const nextStatus: ApiVerificationStatus = ok ? "verified" : "invalid";
+    const fieldMap: Record<typeof service, keyof ApiTokens> = {
+      repeaterBook: "repeaterBookStatus",
+      radioId: "radioIdStatus",
+      brandMeister: "brandMeisterStatus",
+      tgif: "tgifStatus",
+    };
+    this.saveTokens({
+      ...cur,
+      [fieldMap[service]]: nextStatus,
+    });
     return nextStatus;
   }
 }

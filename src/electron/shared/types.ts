@@ -139,6 +139,15 @@ export interface RadioChannel {
   timeSlot: number | null;
   dmrId: string | null;
   contact: string | null;
+  dmrRepeaterId?: string | null;
+  dmrCallType?: DmrCallType | null;
+  dmrNetwork?: string | null;
+  dmrResolutionSource?: DmrResolutionSource | null;
+  dmrResolutionStatus?: DmrResolutionStatus | null;
+  dmrCompositeKey?: string | null;
+  rxGroupList?: string | null;
+  zoneName?: string | null;
+  radioId?: string | null;
   urcall: string | null;
   rpt1Call: string | null;
   rpt2Call: string | null;
@@ -175,6 +184,11 @@ export const CIR_EXPORT_FIELDS = [
   { key: "timeSlot", label: "DMR Time Slot" },
   { key: "dmrId", label: "DMR Talkgroup / ID" },
   { key: "contact", label: "DMR Contact" },
+  { key: "dmrCallType", label: "DMR Contact Call Type (Group/Private)" },
+  { key: "rxGroupList", label: "DMR RX Group List" },
+  { key: "zoneName", label: "Zone Name" },
+  { key: "radioId", label: "DMR Radio ID" },
+  { key: "dmrRepeaterId", label: "DMR Repeater ID" },
   { key: "urcall", label: "D-STAR Your Call Sign (URCALL)" },
   { key: "rpt1Call", label: "D-STAR RPT1 Call Sign" },
   { key: "rpt2Call", label: "D-STAR RPT2 Call Sign" },
@@ -219,6 +233,9 @@ export interface TargetRadioSpec {
   columns: string[];
   columnMappings?: CustomColumnMapping[];
   bandMemoryBanks?: Record<string, number>;
+  dmr?: {
+    limits?: DmrRadioLimits;
+  };
 }
 
 /**
@@ -361,7 +378,29 @@ export interface RadioPlannerRecipe {
   radio_target: RadioTargetConfig;
   sequence_order: string[];
   export: ExportConfig;
+  /** Optional route-level DMR zone override (CLI --dmr-zone or route YAML dmr_zone). */
+  dmr_zone?: string | null;
 }
+
+export type ChannelTableColumnKey =
+  | "slot"
+  | "badges"
+  | "lcd"
+  | "call"
+  | "rx"
+  | "tx"
+  | "dup"
+  | "tone"
+  | "power"
+  | "zone"
+  | "loc";
+
+export interface ChannelTableColumnPref {
+  visible: boolean;
+  width: number;
+}
+
+export type ChannelTableColumnsConfig = Record<ChannelTableColumnKey, ChannelTableColumnPref>;
 
 /**
  * Data contract and TypeScript shape for user preferences.
@@ -392,16 +431,143 @@ export interface UserPreferences {
   defaultProximityRadiusMiles?: number;
   lastProximityLocation?: string;
   defaultDmrTalkgroups?: string;
+  /** When true, automatically runs the 3-tier DMR talkgroup expansion waterfall when assembling a plan containing DMR repeaters. */
+  autoExpandDmr?: boolean;
+  /** When true, automatically includes the Personal Hotspot (My Hotspot) block when assembling DMR plans. */
+  autoIncludeHotspot?: boolean;
+  dmrOverridesFile?: string;
+  dmrZoneStrategy?: DmrZoneStrategy;
+  dmrDefaultZoneName?: string;
+  dmrZoneNameTemplate?: string;
+  hotspotDmrId?: string | null;
+  /** Dedicated BrandMeister 9-digit DMR ID + ESSID (independent from TGIF). */
+  bmHotspotDmrId?: string | null;
+  /** Dedicated TGIF 9-digit DMR ID + ESSID (independent from BrandMeister; TGIF API token is scoped to this ESSID). */
+  tgifHotspotDmrId?: string | null;
+  hotspotNetwork?: "BRANDMEISTER" | "TGIF";
+  hotspotFreqMhz?: number;
+  hotspotRxFreqMhz?: number;
+  hotspotTxFreqMhz?: number;
+  hotspotMode?: DmrHotspotMode;
+  hotspotPower?: "Low" | "Mid" | "High";
+  hotspotColorCode?: number;
+  hotspotNetworkPrefixes?: Record<string, string>;
   defaultDstarUrcall?: string;
   defaultDstarRpt2Mode?: "GATEWAY" | "LOCAL";
   defaultDstarDigitalSquelch?: "Off" | "Code";
   defaultDstarDvCode?: number;
   defaultDstarPresets?: string;
   defaultExportsDir?: string;
+  /** Optional custom cache root directory override (also configurable via RADIO_PLANNER_CACHE_DIR). */
+  cacheDir?: string;
+  /** User-configurable column visibility and pixel widths for the Route / Proximity / Aviation channel table. */
+  channelTableColumns?: ChannelTableColumnsConfig;
   webPort: number;
 }
 
-export type QrzVerificationStatus = "verified" | "invalid" | "unverified";
+export type ApiVerificationStatus = "verified" | "invalid" | "unverified";
+
+export type QrzVerificationStatus = ApiVerificationStatus;
+
+export type DmrCallType = "Group" | "Private";
+
+export type DmrResolutionSource = "OVERRIDE" | "BRANDMEISTER" | "FALLBACK";
+
+export type DmrResolutionStatus = "VERIFIED" | "UNVERIFIED_NON_BM";
+
+export type DmrHotspotNetwork = "BRANDMEISTER" | "TGIF";
+
+export type DmrHotspotMode = "simplex" | "duplex";
+
+export type DmrZoneStrategy = "single" | "per_repeater" | "per_network";
+
+export interface DmrRadioLimits {
+  max_zone_name_len?: number;
+  max_channels_per_zone?: number;
+}
+
+/**
+ * Single DMR talkgroup entry inside a repeater override, BrandMeister response, or fallback template.
+ */
+export interface DmrTalkgroupEntry {
+  tg: number;
+  name: string;
+  ts: 1 | 2;
+  static: boolean;
+  call_type: DmrCallType;
+  /** Optional per-talkgroup network override for multi-network repeaters/hotspots (e.g. BrandMeister, TGIF, c-Bridge). */
+  network?: string;
+}
+
+/**
+ * Local user-maintained DMR repeater override entry stored in dmr_overrides.yaml.
+ */
+export interface DmrOverrideEntry {
+  id?: string;
+  callsign: string;
+  output_freq: number;
+  offset: number;
+  color_code: number;
+  network: string;
+  /** Optional named zone override placing this repeater's channels into a specific zone. */
+  zone_name?: string;
+  talkgroups: DmrTalkgroupEntry[];
+  notes?: string;
+}
+
+/**
+ * Deduplicated DMR Talkgroup Contact (explicitly excluding RadioID user contacts).
+ */
+export interface DmrTalkgroupContact {
+  id: number;
+  name: string;
+  callType: DmrCallType;
+}
+
+/**
+ * DMR RX Group List linking a repeater/timeslot to its active talkgroup contact names.
+ */
+export interface DmrRxGroupList {
+  name: string;
+  contacts: string[];
+}
+
+/**
+ * DMR Zone grouping generated channels by repeater, route segment, or hotspot.
+ */
+export interface DmrZone {
+  name: string;
+  channels: string[];
+}
+
+/**
+ * Per-repeater resolution telemetry from the 3-tier DMR resolution waterfall.
+ */
+export interface DmrRepeaterResolutionSummary {
+  repeaterId: string | null;
+  compositeKey: string;
+  callsign: string;
+  outputFreq: number;
+  offset: number;
+  colorCode: number;
+  network: string;
+  source: DmrResolutionSource;
+  status: DmrResolutionStatus;
+  talkgroupCount: number;
+  zoneName: string;
+  rxGroupLists: string[];
+}
+
+/**
+ * Linked DMR codeplug artifacts generated alongside expanded DMR channels.
+ */
+export interface DmrCodeplugArtifacts {
+  contacts: DmrTalkgroupContact[];
+  rxGroupLists: DmrRxGroupList[];
+  zones: DmrZone[];
+  resolutions: DmrRepeaterResolutionSummary[];
+  summaryTableText: string;
+}
 
 /**
  * Data contract and TypeScript shape for API tokens.
@@ -409,8 +575,16 @@ export type QrzVerificationStatus = "verified" | "invalid" | "unverified";
 export interface ApiTokens {
   repeaterBookApiKey: string | null;
   repeaterBookUserAgent: string | null;
+  repeaterBookStatus?: ApiVerificationStatus;
   radioIdUsername: string | null;
   radioIdApiKey: string | null;
+  radioIdStatus?: ApiVerificationStatus;
+  /** BrandMeister API v2 Bearer token (JWT) generated in BrandMeister SelfCare -> Profile Settings -> API Keys. */
+  brandMeisterApiKey: string | null;
+  brandMeisterStatus?: ApiVerificationStatus;
+  /** TGIF Network Static Talkgroups API v1 account-scoped Bearer token. */
+  tgifApiKey: string | null;
+  tgifStatus?: ApiVerificationStatus;
   qrzUsername: string | null;
   qrzPassword: string | null;
   qrzStatus?: QrzVerificationStatus;
@@ -504,6 +678,23 @@ export function createRadioChannel(partial: Partial<RadioChannel> & { name: stri
     timeSlot: partial.timeSlot !== undefined && partial.timeSlot !== null ? Number(partial.timeSlot) : null,
     dmrId: partial.dmrId ?? null,
     contact: partial.contact ?? null,
+    dmrRepeaterId: partial.dmrRepeaterId ?? null,
+    dmrCallType: partial.dmrCallType === "Private" ? "Private" : partial.dmrCallType === "Group" ? "Group" : null,
+    dmrNetwork: partial.dmrNetwork ?? null,
+    dmrResolutionSource:
+      partial.dmrResolutionSource === "OVERRIDE" ||
+      partial.dmrResolutionSource === "BRANDMEISTER" ||
+      partial.dmrResolutionSource === "FALLBACK"
+        ? partial.dmrResolutionSource
+        : null,
+    dmrResolutionStatus:
+      partial.dmrResolutionStatus === "VERIFIED" || partial.dmrResolutionStatus === "UNVERIFIED_NON_BM"
+        ? partial.dmrResolutionStatus
+        : null,
+    dmrCompositeKey: partial.dmrCompositeKey ?? null,
+    rxGroupList: partial.rxGroupList ?? null,
+    zoneName: partial.zoneName ?? null,
+    radioId: partial.radioId ?? null,
     urcall: partial.urcall ?? null,
     rpt1Call: partial.rpt1Call ?? null,
     rpt2Call: partial.rpt2Call ?? null,

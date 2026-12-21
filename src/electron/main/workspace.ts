@@ -26,16 +26,19 @@ import fs from "node:fs";
 import path from "node:path";
 import { channelBand, defaultModesForRadio, normalizeSupportedModes } from "../shared/sanitize";
 import {
+  DmrRepeaterResolutionSummary,
   RadioChannel,
   RadioPlannerRecipe,
   TargetRadioSpec,
   createRadioChannel,
 } from "../shared/types";
 import { validateRadioSpec, validateRecipe } from "../shared/yamlDiagnostics";
+import { DmrOverridesManager } from "./dmrOverrides";
 import { PreferencesManager, RadioManager, RecipeManager, TemplateManager } from "./managers";
-import { ensureConfigDirectories, getCacheDir, getConfigDir, getSessionFile } from "./paths";
+import { ensureConfigDirectories, getCacheDir, getConfigDir, getSessionFile, getSourceCacheDir } from "./paths";
 import { AirportsProvider } from "./providers/airports";
 import { CallsignLookupService } from "./providers/callsignLookup";
+import { BrandMeisterClient, TgifClient } from "./providers/dmrNetworks";
 import { GeocodingProvider } from "./providers/geocoding";
 import { NwsAlertsService } from "./providers/nws";
 import { RadioIdProvider } from "./providers/radioId";
@@ -78,11 +81,13 @@ export class ActivePlanSessionState {
   codeplug: CodeplugState | null = null;
   radio_spec: TargetRadioSpec | null = null;
   primary_channels: RadioChannel[] = [];
+  hotspot_channels: RadioChannel[] = [];
   raw_channels: RadioChannel[] = [];
   deleted_keys: Set<string> = new Set();
   map_data: Record<string, unknown> = {};
   summary_data: Record<string, unknown> = {};
-  notices: Array<{ level: string; message: string }> = [];
+  notices: Array<{ level: string; message: string; action?: string; actionLabel?: string }> = [];
+  dmr_resolutions: DmrRepeaterResolutionSummary[] = [];
   undo_stack: UndoSnapshot[] = [];
 
   /**
@@ -126,11 +131,13 @@ export class ActivePlanSessionState {
       },
       radio_spec: this.radio_spec,
       primary_channels: this.primary_channels,
+      hotspot_channels: this.hotspot_channels,
       raw_channels: this.raw_channels,
       deleted_keys: Array.from(this.deleted_keys).sort(),
       map_data: this.map_data,
       summary_data: this.summary_data,
       notices: this.notices,
+      dmr_resolutions: this.dmr_resolutions,
     };
   }
 
@@ -159,6 +166,9 @@ export class ActivePlanSessionState {
       sess.primary_channels = Array.isArray(obj.primary_channels)
         ? obj.primary_channels.map((c) => createRadioChannel(c as Partial<RadioChannel> & { name: string; rxFreq: number }))
         : [];
+      sess.hotspot_channels = Array.isArray(obj.hotspot_channels)
+        ? obj.hotspot_channels.map((c) => createRadioChannel(c as Partial<RadioChannel> & { name: string; rxFreq: number }))
+        : [];
       sess.raw_channels = Array.isArray(obj.raw_channels)
         ? obj.raw_channels.map((c) => createRadioChannel(c as Partial<RadioChannel> & { name: string; rxFreq: number }))
         : [];
@@ -174,7 +184,10 @@ export class ActivePlanSessionState {
       sess.map_data = (obj.map_data as Record<string, unknown>) ?? {};
       sess.summary_data = (obj.summary_data as Record<string, unknown>) ?? {};
       sess.notices = Array.isArray(obj.notices)
-        ? (obj.notices as Array<{ level: string; message: string }>)
+        ? (obj.notices as Array<{ level: string; message: string; action?: string; actionLabel?: string }>)
+        : [];
+      sess.dmr_resolutions = Array.isArray(obj.dmr_resolutions)
+        ? (obj.dmr_resolutions as DmrRepeaterResolutionSummary[])
         : [];
     } catch {
       return new ActivePlanSessionState();
@@ -202,6 +215,9 @@ export class WebWorkspace {
   prefsMgr: PreferencesManager;
   templateMgr: TemplateManager;
   recipeMgr: RecipeManager;
+  dmrOverridesMgr: DmrOverridesManager;
+  bmClient: BrandMeisterClient;
+  tgifClient: TgifClient;
   geocoder: GeocodingProvider;
   repeaterProvider: RepeaterBookProvider;
   airportsProvider: AirportsProvider;
@@ -217,16 +233,30 @@ export class WebWorkspace {
     this.radioMgr = new RadioManager(this.baseDir);
     this.templateMgr = new TemplateManager(this.baseDir);
     this.recipeMgr = new RecipeManager(this.baseDir);
+    this.dmrOverridesMgr = new DmrOverridesManager(this.baseDir, this.prefsMgr.preferences.dmrOverridesFile);
+    const configuredCacheDir = this.prefsMgr.preferences.cacheDir;
+    this.bmClient = new BrandMeisterClient({
+      cacheDir: getSourceCacheDir("brandmeister", this.baseDir, configuredCacheDir),
+      apiKey: this.prefsMgr.tokens.brandMeisterApiKey,
+      offlineOnly: this.offlineOnly,
+    });
+    this.tgifClient = new TgifClient({
+      apiKey: this.prefsMgr.tokens.tgifApiKey,
+      offlineOnly: this.offlineOnly,
+    });
     this.geocoder = new GeocodingProvider(this.offlineOnly);
     this.repeaterProvider = new RepeaterBookProvider({
-      cacheDir: getCacheDir(this.baseDir),
+      cacheDir: getSourceCacheDir("repeaterbook", this.baseDir, configuredCacheDir),
       apiKey: this.prefsMgr.tokens.repeaterBookApiKey,
       userAgent: this.prefsMgr.tokens.repeaterBookUserAgent,
       maxAgeDays: this.prefsMgr.preferences.repeaterMaxAgeDays,
       offlineOnly: this.offlineOnly,
     });
     this.airportsProvider = new AirportsProvider();
-    this.radioIdProvider = new RadioIdProvider(this.offlineOnly);
+    this.radioIdProvider = new RadioIdProvider(
+      this.offlineOnly,
+      getSourceCacheDir("radioid", this.baseDir, configuredCacheDir),
+    );
     this.lookupService = new CallsignLookupService(
       this.prefsMgr.tokens.qrzUsername,
       this.prefsMgr.tokens.qrzPassword,
@@ -447,6 +477,18 @@ export class WebWorkspace {
   }
 
   /**
+   * Updates all per-source cache directories (`radioid/`, `brandmeister/`, `repeaterbook/`)
+   * whenever the configured cache root changes.
+   */
+  updateCacheDirs(configuredCacheDir?: string | null): string {
+    const root = getCacheDir(this.baseDir, configuredCacheDir);
+    this.bmClient.setCacheDir(getSourceCacheDir("brandmeister", this.baseDir, configuredCacheDir));
+    this.repeaterProvider.setCacheDir(getSourceCacheDir("repeaterbook", this.baseDir, configuredCacheDir));
+    this.radioIdProvider.setCacheDir(getSourceCacheDir("radioid", this.baseDir, configuredCacheDir));
+    return root;
+  }
+
+  /**
    * Handles reload all.
    */
   reloadAll(): void {
@@ -455,6 +497,10 @@ export class WebWorkspace {
     this.radioMgr = new RadioManager(this.baseDir);
     this.templateMgr = new TemplateManager(this.baseDir);
     this.recipeMgr = new RecipeManager(this.baseDir);
+    this.dmrOverridesMgr = new DmrOverridesManager(this.baseDir, this.prefsMgr.preferences.dmrOverridesFile);
+    this.updateCacheDirs(this.prefsMgr.preferences.cacheDir);
+    this.bmClient.apiKey = this.prefsMgr.tokens.brandMeisterApiKey;
+    this.tgifClient.apiKey = this.prefsMgr.tokens.tgifApiKey;
     this.repeaterProvider.apiKey = this.prefsMgr.tokens.repeaterBookApiKey;
     this.repeaterProvider.userAgent = this.prefsMgr.tokens.repeaterBookUserAgent;
     this.repeaterProvider.lastStatus = this.prefsMgr.tokens.repeaterBookApiKey ? "CONFIGURED" : "NO_KEY";

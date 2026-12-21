@@ -429,6 +429,8 @@ describe("Phase 3: Online Providers (Mocked Fetch), Session Persistence & Router
         repeaterBookApiKey: "rb-token",
         radioIdUsername: "W5CDN",
         radioIdApiKey: "rid-token",
+        brandMeisterApiKey: "bm-jwt-token",
+        tgifApiKey: "tgif-bearer-token",
         qrzUsername: "W5CDN",
         qrzPassword: "secret",
       });
@@ -437,6 +439,8 @@ describe("Phase 3: Online Providers (Mocked Fetch), Session Persistence & Router
       const clearPrefs = await call("PUT", "/api/preferences", {
         clearRepeaterBookApiKey: true,
         clearRadioIdApiKey: true,
+        clearBrandMeisterApiKey: true,
+        clearTgifApiKey: true,
         clearQrzPassword: true,
       });
       expect(clearPrefs.status).toBe(200);

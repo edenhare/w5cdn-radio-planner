@@ -21,6 +21,10 @@ supportedModes:
   - "DMR"
   - "ANALOG"
   - "DIGITAL"
+dmr:
+  limits:
+    max_zone_name_len: 16
+    max_channels_per_zone: 64
 columns:
   - "No."
   - "Channel Name"

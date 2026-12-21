@@ -335,6 +335,15 @@ async function run() {
     await page.click('[data-pref-tab="dmr"]');
     assert.equal(await page.isVisible("#prefDmrId"), true, "DMR view should display Primary 7-Digit DMR ID");
     assert.equal(await page.isVisible("#prefRadioIdUser"), true, "DMR view should display RadioID.net Username");
+    assert.equal(await page.isVisible("#prefAutoExpandDmr"), true, "DMR view should display Auto-Expand DMR checkbox");
+    assert.equal(await page.isVisible("#prefBmKey"), true, "DMR view should display BrandMeister API Key input");
+    assert.equal(await page.isVisible("#prefTgifKey"), true, "DMR view should display TGIF Network API Key input");
+    assert.equal(await page.isVisible("#prefBmDmrId"), true, "DMR view should display BrandMeister DMR ID + ESSID input");
+    assert.equal(await page.isVisible("#prefTgifDmrId"), true, "DMR view should display TGIF DMR ID + ESSID input");
+    // Advanced sections start collapsed to reduce clutter and reveal fields when expanded
+    assert.equal(await page.isVisible("#prefDmrOverridesFile"), false, "Advanced DMR profiles file should start collapsed");
+    await page.click("#prefDmrAdvancedZonesDetails > summary");
+    assert.equal(await page.isVisible("#prefDmrOverridesFile"), true, "DMR view should display custom repeater profiles YAML input when expanded");
     await page.click('[data-pref-tab="dstar"]');
     assert.equal(await page.isVisible("#prefDstarUrcall"), true, "D-STAR / DV view should display Default URCALL");
     await page.click('[data-pref-tab="api"]');
@@ -457,6 +466,16 @@ async function run() {
 
     // 9. Radial Proximity Search Mode & Saved Recipes Drawer (PLN-02, PLN-04)
     await page.click('[data-builder-mode="PROXIMITY_SEARCH"]');
+    assert.equal(
+      await page.locator("#channelsTbody tr").count(),
+      0,
+      "Switching to a new Proximity plan should clear the channel list immediately",
+    );
+    assert.equal(
+      (await page.locator("#planTitle").textContent()).trim(),
+      "Untitled Proximity (Draft)",
+      "Switching to a new Proximity plan should display a temporary draft title at the top",
+    );
     await page.fill("#inCenterLocation", "Dallas, TX");
     await page.fill("#inRadiusMiles", "45");
     await page.click("#btnAssemblePlan");
@@ -691,6 +710,14 @@ async function run() {
     assert.equal(await page.getAttribute("#prefRadioIdKey", "type"), "text", "Secret toggle should reveal #prefRadioIdKey");
     await page.click('[data-toggle-secret="prefRadioIdKey"]');
     assert.equal(await page.getAttribute("#prefRadioIdKey", "type"), "password", "Secret toggle should hide #prefRadioIdKey");
+    await page.click('[data-toggle-secret="prefBmKey"]');
+    assert.equal(await page.getAttribute("#prefBmKey", "type"), "text", "Secret toggle should reveal #prefBmKey");
+    await page.click('[data-toggle-secret="prefBmKey"]');
+    assert.equal(await page.getAttribute("#prefBmKey", "type"), "password", "Secret toggle should hide #prefBmKey");
+    await page.click('[data-toggle-secret="prefTgifKey"]');
+    assert.equal(await page.getAttribute("#prefTgifKey", "type"), "text", "Secret toggle should reveal #prefTgifKey");
+    await page.click('[data-toggle-secret="prefTgifKey"]');
+    assert.equal(await page.getAttribute("#prefTgifKey", "type"), "password", "Secret toggle should hide #prefTgifKey");
     await page.click('[data-pref-tab="qrz"]');
     await page.click('[data-toggle-secret="prefQrzPass"]');
     assert.equal(await page.getAttribute("#prefQrzPass", "type"), "text", "Secret toggle should reveal #prefQrzPass");
