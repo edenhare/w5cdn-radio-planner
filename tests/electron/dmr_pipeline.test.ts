@@ -815,14 +815,14 @@ overrides:
       expect(normalizeSimplexHotspotSlot(null)).toBe(2);
 
       globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input);
-        if (url.includes("api.brandmeister.network/v2/device/314800101/talkgroup")) {
+        const parsed = new URL(String(input));
+        if (parsed.hostname === "api.brandmeister.network" && parsed.pathname === "/v2/device/314800101/talkgroup") {
           return jsonHttpResponse([
             { talkgroup: 3148, slot: 0, name: "Texas Statewide" },
             { talkgroup: 9990, slot: 0, name: "Parrot" },
           ]);
         }
-        if (url.includes("api.tgif.network/v1/static-talkgroups/314800102")) {
+        if (parsed.hostname === "api.tgif.network" && parsed.pathname === "/v1/static-talkgroups/314800102") {
           return jsonHttpResponse({
             supports_ts1: false,
             supports_ts2: true,
@@ -1397,11 +1397,11 @@ overrides:
       expect(applyDmrGatewayPrefix(16777215, "TGIF", { TGIF: "99" })).toBe(16777215); // 24-bit guard
 
       globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input);
-        if (url.includes("api.brandmeister.network/v2/device/314800101/talkgroup")) {
+        const parsed = new URL(String(input));
+        if (parsed.hostname === "api.brandmeister.network" && parsed.pathname === "/v2/device/314800101/talkgroup") {
           return jsonHttpResponse([{ talkgroup: 3148, slot: 1, name: "Texas" }]);
         }
-        if (url.includes("api.tgif.network/v1/static-talkgroups/314800101")) {
+        if (parsed.hostname === "api.tgif.network" && parsed.pathname === "/v1/static-talkgroups/314800101") {
           return jsonHttpResponse({
             supports_ts1: true,
             supports_ts2: true,
@@ -1485,18 +1485,19 @@ overrides:
           if (headers.Authorization === "Bearer forbidden-bm-jwt") return jsonHttpResponse({ message: "Forbidden" }, 403);
           return jsonHttpResponse({ message: "Unauthenticated." }, 401);
         }
-        if (url.endsWith("api.brandmeister.network/v2/device/322490101")) {
+        const parsed = new URL(url);
+        if (parsed.hostname === "api.brandmeister.network" && parsed.pathname === "/v2/device/322490101") {
           return jsonHttpResponse({ callsign: "W5CDN", rx: 431.15, tx: 431.15, colorcode: 1 }, 200);
         }
-        if (url.includes("api.tgif.network/v1/static-talkgroups/322490102")) {
+        if (parsed.hostname === "api.tgif.network" && parsed.pathname === "/v1/static-talkgroups/322490102") {
           return headers.Authorization === "Bearer good-tgif-key"
             ? jsonHttpResponse({ supports_ts1: false, supports_ts2: true, talkgroups: [{ slot: 2, talkgroup: 31665 }] }, 200)
             : jsonHttpResponse({ error: "Forbidden" }, 403);
         }
-        if (url.includes("radioid.net/api/dmr/user")) {
+        if (parsed.hostname === "radioid.net" && parsed.pathname.startsWith("/api/dmr/user")) {
           return jsonHttpResponse({ results: [{ callsign: "W5CDN", id: 3148001 }] }, 200);
         }
-        if (url.includes("repeaterbook.com")) {
+        if (parsed.hostname === "www.repeaterbook.com" || parsed.hostname === "repeaterbook.com") {
           return jsonHttpResponse({ count: 1, results: [{ Callsign: "W5ETX" }] }, 200);
         }
         return jsonHttpResponse({}, 404);
@@ -2699,7 +2700,7 @@ overrides:
 
       // (b) HTTP 401 API key rejected
       globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-        if (String(input).includes("brandmeister.network")) return jsonHttpResponse({}, 401);
+        if (new URL(String(input)).hostname === "api.brandmeister.network") return jsonHttpResponse({}, 401);
         return jsonHttpResponse({ results: [] }, 200);
       }) as unknown as typeof fetch;
       const authPlan = JSON.parse(
@@ -2720,7 +2721,7 @@ overrides:
 
       // (c) Reachable with 0 static talkgroups
       globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-        if (String(input).includes("brandmeister.network")) return jsonHttpResponse([], 200);
+        if (new URL(String(input)).hostname === "api.brandmeister.network") return jsonHttpResponse([], 200);
         return jsonHttpResponse({ results: [] }, 200);
       }) as unknown as typeof fetch;
       const emptyTgPlan = JSON.parse(
