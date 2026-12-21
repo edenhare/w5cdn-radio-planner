@@ -86,15 +86,12 @@ export function filterChannelsForRadio(
 
   return channels.filter((ch) => {
     const band = channelBand(ch.rxFreq).toLowerCase();
-    const isSpecialAlways =
-      (ch.specialType === "CALLING" && band !== "gmrs") ||
-      ch.specialType === "CUSTOM" ||
-      (ch.specialType === "WX" && ch.lat === null && ch.lon === null);
+    const isCustomUserBlock = ch.specialType === "CUSTOM";
 
     if (radioBands.size > 0 && !radioBands.has(band)) {
       return false;
     }
-    if (userBands && !isSpecialAlways && !userBands.has(band)) {
+    if (userBands && !isCustomUserBlock && !userBands.has(band)) {
       return false;
     }
 
@@ -114,7 +111,7 @@ export function filterChannelsForRadio(
     };
 
     if (!modeMatchesSet(radioModes)) return false;
-    if (userModes && !isSpecialAlways && !modeMatchesSet(userModes)) return false;
+    if (userModes && !isCustomUserBlock && !modeMatchesSet(userModes)) return false;
     return true;
   });
 }
@@ -134,6 +131,7 @@ export interface AssembleOptions {
   codeplugName: string;
   sequenceKeys: string[];
   primaryChannels: RadioChannel[];
+  hotspotChannels?: RadioChannel[];
   targetSpec: TargetRadioSpec;
   customTemplates?: Record<string, RadioChannel[]>;
   templateManager?: TemplateLookup;
@@ -155,6 +153,10 @@ export class SequenceOrganizer {
     for (const key of opts.sequenceKeys) {
       if (key === "ROUTE_PLAN" || key === "PROXIMITY_PLAN" || key === "AVIATION_BLOCK") {
         rawCombined.push(...opts.primaryChannels);
+      } else if (key === "MY_HOTSPOT") {
+        if (Array.isArray(opts.hotspotChannels) && opts.hotspotChannels.length > 0) {
+          rawCombined.push(...opts.hotspotChannels);
+        }
       } else if (key in customMap) {
         rawCombined.push(...customMap[key]);
       } else if (key.startsWith("TEMPLATE:")) {
@@ -185,6 +187,10 @@ export class SequenceOrganizer {
           ch.ctcss,
           ch.dcs,
           ch.callsign ?? "",
+          (ch.mode || "").toUpperCase(),
+          ch.dmrId ?? "",
+          ch.timeSlot ?? "",
+          ch.zoneName === "My Hotspot" ? ch.name : "",
         ].join("|");
         if (!seen.has(chKey)) {
           seen.add(chKey);
@@ -199,10 +205,14 @@ export class SequenceOrganizer {
     const maxSlots = Math.max(1, opts.targetSpec.maxChannels || 999);
     const condensed = filtered.slice(0, maxSlots).map((ch, idx) => {
       const normalized = applyDstarDefaultsToChannel(ch, opts.dstarDefaults);
+      const condensedName =
+        normalized.zoneName === "My Hotspot"
+          ? NameCondenser.condense(normalized.name, opts.targetSpec, false)
+          : NameCondenser.condenseChannel(normalized, opts.targetSpec, namingFormat);
       return {
         ...normalized,
         number: startSlot + idx,
-        name: NameCondenser.condenseChannel(normalized, opts.targetSpec, namingFormat),
+        name: condensedName,
       };
     });
 

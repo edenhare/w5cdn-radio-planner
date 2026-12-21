@@ -212,6 +212,29 @@ export function getTokensFile(baseDir = getConfigDir()): string {
 }
 
 /**
+ * Resolves the user-maintained DMR repeater overrides YAML file path.
+ * Relative paths resolve safely inside `baseDir`; explicit absolute paths are respected.
+ * @param baseDir — base dir input parameter.
+ * @param configuredPath — optional filename or absolute path from DMR preferences.
+ */
+export function getDmrOverridesFile(baseDir = getConfigDir(), configuredPath?: string | null): string {
+  const cleaned = String(configuredPath ?? "").trim();
+  if (!cleaned) {
+    return path.join(baseDir, "dmr_overrides.yaml");
+  }
+  if (path.isAbsolute(cleaned)) {
+    return path.resolve(cleaned);
+  }
+  const normalizedRel = cleaned.replace(/^[\\/]+/, "");
+  const resolved = path.resolve(baseDir, normalizedRel);
+  const baseAbs = path.resolve(baseDir);
+  if (resolved === baseAbs || !resolved.startsWith(baseAbs + path.sep)) {
+    return path.join(baseAbs, "dmr_overrides.yaml");
+  }
+  return resolved;
+}
+
+/**
  * Gets user radios dir.
  * @param baseDir — base dir input parameter.
  */
@@ -235,12 +258,72 @@ export function getUserRecipesDir(baseDir = getConfigDir()): string {
   return path.join(baseDir, "recipes");
 }
 
+export const CACHE_APP_NAME = "w5cdn-radio-planner";
+export type CacheSourceName = "radioid" | "brandmeister" | "repeaterbook";
+
 /**
- * Gets cache dir.
- * @param baseDir — base dir input parameter.
+ * Resolves the OS-native user cache directory equivalent to
+ * `platformdirs.user_cache_path("w5cdn-radio-planner", appauthor=False)`:
+ * - Windows: `%LOCALAPPDATA%\w5cdn-radio-planner\Cache`
+ * - macOS:   `~/Library/Caches/w5cdn-radio-planner`
+ * - Linux:   `$XDG_CACHE_HOME/w5cdn-radio-planner` or `~/.cache/w5cdn-radio-planner`
  */
-export function getCacheDir(baseDir = getConfigDir()): string {
-  return path.join(baseDir, "cache");
+export function getPlatformUserCacheDir(
+  appName = CACHE_APP_NAME,
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  if (platform === "win32") {
+    const localAppData = (env.LOCALAPPDATA || "").trim() || path.join(os.homedir(), "AppData", "Local");
+    return path.join(localAppData, appName, "Cache");
+  }
+  if (platform === "darwin") {
+    return path.join(os.homedir(), "Library", "Caches", appName);
+  }
+  const xdgCache = (env.XDG_CACHE_HOME || "").trim() || path.join(os.homedir(), ".cache");
+  return path.join(xdgCache, appName);
+}
+
+/**
+ * Gets root cache directory with override precedence:
+ *   1. `RADIO_PLANNER_CACHE_DIR` environment variable
+ *   2. `cacheDir` / `cache_dir` preference setting
+ *   3. Isolated `baseDir/cache` when running against a non-default test/custom workspace
+ *   4. OS-native user cache path (`%LOCALAPPDATA%\w5cdn-radio-planner\Cache` / `~/.cache/w5cdn-radio-planner`)
+ */
+export function getCacheDir(baseDir?: string, configuredCacheDir?: string | null): string {
+  const envOverride = process.env.RADIO_PLANNER_CACHE_DIR?.trim();
+  if (envOverride) {
+    return path.resolve(envOverride);
+  }
+  const prefOverride = (configuredCacheDir || "").trim();
+  if (prefOverride) {
+    return path.resolve(prefOverride);
+  }
+  if (baseDir) {
+    const defaultCfg = path.resolve(getConfigDir());
+    if (process.env.RADIOPLANNER_HOME?.trim() || path.resolve(baseDir) !== defaultCfg) {
+      return path.join(path.resolve(baseDir), "cache");
+    }
+  }
+  return getPlatformUserCacheDir(CACHE_APP_NAME);
+}
+
+/**
+ * Resolves a per-source cache subdirectory (`radioid`, `brandmeister`, or `repeaterbook`)
+ * under the effective cache root and optionally ensures it exists on disk.
+ */
+export function getSourceCacheDir(
+  source: CacheSourceName,
+  baseDir?: string,
+  configuredCacheDir?: string | null,
+  ensureExists = true,
+): string {
+  const dir = path.join(getCacheDir(baseDir, configuredCacheDir), source);
+  if (ensureExists) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  return dir;
 }
 
 /**
@@ -262,13 +345,17 @@ export function getExportsDir(): string {
  * Ensures config directories.
  * @param baseDir — base dir input parameter.
  */
-export function ensureConfigDirectories(baseDir = getConfigDir()): string {
+export function ensureConfigDirectories(baseDir = getConfigDir(), configuredCacheDir?: string | null): string {
+  const cacheRoot = getCacheDir(baseDir, configuredCacheDir);
   const dirs = [
     baseDir,
     getUserRadiosDir(baseDir),
     getUserTemplatesDir(baseDir),
     getUserRecipesDir(baseDir),
-    getCacheDir(baseDir),
+    cacheRoot,
+    path.join(cacheRoot, "radioid"),
+    path.join(cacheRoot, "brandmeister"),
+    path.join(cacheRoot, "repeaterbook"),
   ];
   for (const d of dirs) {
     fs.mkdirSync(d, { recursive: true });

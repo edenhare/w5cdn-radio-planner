@@ -16,6 +16,10 @@ supportedModes:
   - "DMR"
   - "ANALOG"
   - "DIGITAL"
+dmr:
+  limits:
+    max_zone_name_len: 16
+    max_channels_per_zone: 250
 columns:
   - "Channel Number"
   - "Receive Frequency"

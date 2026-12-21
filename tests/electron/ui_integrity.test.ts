@@ -88,6 +88,16 @@ describe("UI Integrity & Offline Assets", () => {
       "btnOpenConfigFolder",
       "btnReloadConfigs",
       "configDirPath",
+      "btnBrowseExportsDir",
+      "prefCacheDir",
+      "prefCacheDirWarning",
+      "btnBrowseCacheDir",
+      "prefEffectiveCacheDirHint",
+      "prefChannelColumnsCard",
+      "prefChannelColumnsList",
+      "btnResetChannelColumns",
+      "btnTableColumnsPrefs",
+      "reportScopeSelect",
       "plannerForm",
       "targetRadioSelect",
       "targetModesRow",
@@ -99,8 +109,87 @@ describe("UI Integrity & Offline Assets", () => {
       "prefDstarDigitalSquelch",
       "prefDstarDvCode",
       "prefDefaultDstarPresets",
+      "prefBmKey",
+      "prefBmKeyStatus",
+      "prefClearBmKey",
+      "btnTestBm",
+      "bmStatusPill",
+      "bmTestBanner",
+      "prefTgifKey",
+      "prefTgifKeyStatus",
+      "prefClearTgifKey",
+      "btnTestTgif",
+      "tgifStatusPill",
+      "tgifTestBanner",
+      "btnTestRadioId",
+      "radioIdStatusPill",
+      "radioIdTestBanner",
+      "rbStatusPill",
+      "prefDmrOverridesFile",
+      "prefDmrZoneStrategy",
+      "prefDmrDefaultZone",
+      "prefDmrZoneTemplate",
+      "prefBmDmrId",
+      "prefTgifDmrId",
+      "prefHotspotNetwork",
+      "prefHotspotMode",
+      "prefHotspotFreq",
+      "prefHotspotTxFreq",
+      "prefHotspotPower",
+      "prefHotspotCc",
+      "prefHotspotPrefixes",
+      "btnToggleDmrStudio",
+      "railDmrBadge",
+      "dmrStudioBackdrop",
+      "dmrOverridesList",
+      "dmrOverrideForm",
+      "dmrOvZoneName",
+      "dmrOvTgsTbody",
+      "dmrViewOverrides",
+      "dmrViewArtifacts",
+      "dmrViewHotspot",
+      "dmrRouteZoneOverride",
+      "dmrSummaryTablePre",
+      "dmrBundleFormatSelect",
+      "btnDmrExportBundleZip",
+      "dmrHotspotForm",
+      "dmrHsNetwork",
+      "dmrHsConfigSummary",
+      "dmrHsUseFallback",
+      "dmrHsAppend",
+      "btnDmrOpenHotspotPrefs",
+      "btnDmrHotspotEditPrefsFooter",
+      "btnDmrSyncHotspot",
+      "editChDmrSection",
+      "editChColorCode",
+      "editChTimeSlot",
+      "editChDmrRepeaterId",
+      "editChDmrId",
+      "editChContact",
       "editChDvSquelch",
       "editChDstarPresetChips",
+      "errorAlertBackdrop",
+      "errorAlertMessage",
+      "errorAlertHelpBox",
+      "errorAlertHelpTitle",
+      "errorAlertHelp",
+      "errorAlertHelpSteps",
+      "errorAlertHelpLinks",
+      "errorAlertDetailsWrap",
+      "errorAlertDetails",
+      "errorAlertBugReportHint",
+      "errorAlertBugActions",
+      "serviceNoticeBackdrop",
+      "serviceNoticeTitle",
+      "serviceNoticeSummary",
+      "serviceNoticeFallback",
+      "serviceNoticeHelpTitle",
+      "serviceNoticeHelpSteps",
+      "serviceNoticeHelpLinks",
+      "serviceNoticeTechDetails",
+      "btnServiceNoticeContinue",
+      "btnServiceNoticeRetry",
+      "btnServiceNoticeReport",
       "btnPlanSaveTemplate",
       "saveRecipeAsTemplateBackdrop",
       "saveRecipeAsTemplateForm",
@@ -168,5 +257,134 @@ describe("UI Integrity & Offline Assets", () => {
       const raw = fs.readFileSync(p, "utf-8");
       expect(raw.includes("\r\n"), `${rel} contains CRLF`).toBe(false);
     }
+  });
+
+  it("renders the Calling pill directly next to WX rather than right-aligned", () => {
+    const appJs = fs.readFileSync(path.join(staticDir, "app.js"), "utf-8");
+    const callingIdx = appJs.indexOf('id="chkTargetCalling"');
+    expect(callingIdx).toBeGreaterThan(-1);
+    const callingLabelSnippet = appJs.slice(Math.max(0, callingIdx - 220), callingIdx + 80);
+    expect(callingLabelSnippet).not.toContain("margin-left:auto");
+    expect(appJs).toContain('if (band.toLowerCase() === "wx")');
+  });
+
+  it("includes the informational DMR fallback dialog and calm info notice wiring", () => {
+    const html = fs.readFileSync(path.join(staticDir, "index.html"), "utf-8");
+    const css = fs.readFileSync(path.join(staticDir, "styles.css"), "utf-8");
+    const appJs = fs.readFileSync(path.join(staticDir, "app.js"), "utf-8");
+    for (const id of [
+      "dmrFallbackModalBackdrop",
+      "dmrFallbackSummary",
+      "dmrFallbackStats",
+      "dmrFallbackRepeaterList",
+      "btnDmrFallbackOpenStudio",
+      "btnDmrFallbackGotIt",
+    ]) {
+      expect(html).toContain(`id="${id}"`);
+    }
+    expect(css).toContain(".notice-banner.info");
+    expect(appJs).toContain("function openDmrFallbackDialog");
+    expect(appJs).toContain("function openDmrProfileEditorForResolution");
+    expect(appJs).toContain('btn.dataset.noticeAction === "dmr_fallback_guide"');
+  });
+
+  it("includes radio-aware Zones/Banks organizer, Default TG row highlighting, and live sequence sync", () => {
+    const html = fs.readFileSync(path.join(staticDir, "index.html"), "utf-8");
+    const css = fs.readFileSync(path.join(staticDir, "styles.css"), "utf-8");
+    const appJs = fs.readFileSync(path.join(staticDir, "app.js"), "utf-8");
+    for (const id of [
+      "zonesBanksModalBackdrop",
+      "btnOpenZonesBanks",
+      "btnAssignZoneSelected",
+      "editChZoneName",
+      "activeZoneBankDatalist",
+      "zbRuleSelect",
+      "zbManualNameInput",
+      "zbGroupsList",
+    ]) {
+      expect(html).toContain(`id="${id}"`);
+    }
+    expect(css).toContain(".row-dmr-fallback");
+    expect(css).toContain(".dmr-default-tg-pill");
+    expect(appJs).toContain("function syncBuilderSequenceToActivePlan");
+    expect(appJs).toContain("function openDmrProfileEditorForSlot");
+    expect(appJs).toContain("function openZonesBanksModal");
+    expect(appJs).toContain("/api/codeplug/assign-zones");
+  });
+
+  it("includes UX simplifications: contextual bulk bar, DMR bundle in export bar, collapsed Target summary, and collapsible DMR advanced prefs", () => {
+    const html = fs.readFileSync(path.join(staticDir, "index.html"), "utf-8");
+    const css = fs.readFileSync(path.join(staticDir, "styles.css"), "utf-8");
+    const appJs = fs.readFileSync(path.join(staticDir, "app.js"), "utf-8");
+    for (const id of [
+      "bulkSelectionBar",
+      "btnClearSelection",
+      "targetBarCollapsedSummary",
+      "prefAutoExpandDmr",
+      "prefDmrHotspotDetails",
+      "prefDmrAdvancedZonesDetails",
+    ]) {
+      expect(html).toContain(`id="${id}"`);
+    }
+    expect(html).toContain('value="DMR_BUNDLE_BTECH"');
+    expect(html).toContain('value="DMR_BUNDLE_OPENGD77"');
+    expect(css).toContain(".bulk-selection-bar");
+    expect(css).toContain(".target-collapsed-summary");
+    expect(css).toContain(".pref-details-card");
+    expect(appJs).toContain("function updateTargetBarCollapsedSummary");
+    expect(appJs).toContain('programmer === "DMR_BUNDLE_BTECH"');
+    expect(appJs).toContain('expandDmrBtn.classList.toggle("hidden", !hasDmrChannels)');
+  });
+
+  it("keeps the sticky Actions column opaque on row hover so scrolled row text never bleeds through", () => {
+    const css = fs.readFileSync(path.join(staticDir, "styles.css"), "utf-8");
+    const hoverMatch = css.match(/table\.channels-table tbody tr:hover td\.col-act\s*\{[^}]*\}/);
+    expect(hoverMatch, "Missing hover rule for sticky td.col-act").toBeTruthy();
+    expect(hoverMatch![0]).toContain("var(--bg-hover)");
+    expect(hoverMatch![0]).not.toContain("var(--row-hover)");
+  });
+
+  it("scales message, notice, toast, and dialog copy from the app root font size (1rem) with no fixed px sizes", () => {
+    const css = fs.readFileSync(path.join(staticDir, "styles.css"), "utf-8");
+    for (const selector of [
+      ".notice-banner",
+      ".toast",
+      ".error-detail-box",
+      ".error-help-text",
+      ".error-help-steps",
+      ".service-notice-banner",
+      ".service-fallback-box",
+      ".qrz-test-banner",
+      ".dmr-fallback-hero",
+      ".dmr-fallback-copy",
+      ".dmr-fallback-reasons",
+      ".dmr-fallback-row",
+      ".shortcut-item",
+    ]) {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const match = css.match(new RegExp(`^${escaped}\\s*\\{[^}]*\\}`, "m"));
+      expect(match, `Missing CSS rule for ${selector}`).toBeTruthy();
+      expect(match![0]).toContain("font-size: 1rem");
+    }
+    expect(css).toContain("pre, code {\n  font-size: inherit;");
+    expect(css).toContain(".modal-body {\n  font-size: 1rem;");
+  });
+
+  it("exposes autoIncludeHotspot preference and built-in MY_HOTSPOT sequence block in builder UI", () => {
+    const html = fs.readFileSync(path.join(staticDir, "index.html"), "utf-8");
+    const appJs = fs.readFileSync(path.join(staticDir, "app.js"), "utf-8");
+    expect(html).toContain('id="prefAutoIncludeHotspot"');
+    expect(appJs).toContain('value="MY_HOTSPOT"');
+    expect(appJs).toContain('key === "MY_HOTSPOT"');
+    expect(appJs).toContain("state.prefs?.autoIncludeHotspot");
+  });
+
+  it("supports multi-zone/multi-bank Add (append) and Replace actions in the Organizer and Editor UI", () => {
+    const html = fs.readFileSync(path.join(staticDir, "index.html"), "utf-8");
+    const appJs = fs.readFileSync(path.join(staticDir, "app.js"), "utf-8");
+    expect(html).toContain('id="zbRuleAppendChk"');
+    expect(html).toContain('id="btnZbAddManual"');
+    expect(appJs).toContain('mode: "append"');
+    expect(appJs).toContain('mode: "replace"');
   });
 });

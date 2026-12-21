@@ -65,6 +65,7 @@ describe("Phase 2: ApiRouter Full Parity, Hand-Edit YAML & Backup/Restore", () =
     expect((cfg.data.radios as unknown[]).length).toBeGreaterThanOrEqual(8);
     expect((cfg.data.templates as unknown[]).length).toBeGreaterThanOrEqual(4);
 
+    const longBmJwt = `eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.${"a".repeat(320)}.sig_bm_v2`;
     const upd = await apiJson("PUT", "/api/preferences", {
       callsign: "w5cdn",
       operatorName: "Eden",
@@ -72,6 +73,8 @@ describe("Phase 2: ApiRouter Full Parity, Hand-Edit YAML & Backup/Restore", () =
       uiFontSize: 16,
       repeaterBookApiKey: "secret-rb-token",
       repeaterBookUserAgent: "MyHamApp/1.0 (w5cdn@example.org)",
+      brandMeisterApiKey: longBmJwt,
+      tgifApiKey: "secret-tgif-bearer-token",
       qrzUsername: "W5CDN",
       qrzPassword: "qrz-secret-password",
     });
@@ -81,9 +84,32 @@ describe("Phase 2: ApiRouter Full Parity, Hand-Edit YAML & Backup/Restore", () =
     expect(prefs.theme).toBe("amber-crt");
     expect(prefs.repeaterBookApiKeySet).toBe(true);
     expect(prefs.repeaterBookUserAgent).toBe("MyHamApp/1.0 (w5cdn@example.org)");
+    expect(prefs.brandMeisterApiKeySet).toBe(true);
+    expect(prefs.tgifApiKeySet).toBe(true);
+    expect(prefs.brandMeisterApiKey).toBeUndefined();
+    expect(prefs.tgifApiKey).toBeUndefined();
     expect(prefs.qrzConfigured).toBe(true);
     expect(fs.existsSync(path.join(tmpDir, "preferences.yaml"))).toBe(true);
     expect(fs.existsSync(path.join(tmpDir, "tokens"))).toBe(true);
+    expect(workspace.prefsMgr.getEffectiveTokens().brandMeisterApiKey).toBe(longBmJwt);
+    expect(workspace.prefsMgr.getEffectiveTokens().tgifApiKey).toBe("secret-tgif-bearer-token");
+
+    // Reload from disk and verify BM & TGIF keys persist intact (including >256-char JWT)
+    workspace.reloadAll();
+    expect(workspace.prefsMgr.getEffectiveTokens().brandMeisterApiKey).toBe(longBmJwt);
+    expect(workspace.prefsMgr.getEffectiveTokens().tgifApiKey).toBe("secret-tgif-bearer-token");
+
+    // Clear BM and TGIF keys individually
+    const cleared = await apiJson("PUT", "/api/preferences", {
+      clearBrandMeisterApiKey: true,
+      clearTgifApiKey: true,
+    });
+    expect(cleared.status).toBe(200);
+    const clearedPrefs = cleared.data.preferences as Record<string, unknown>;
+    expect(clearedPrefs.brandMeisterApiKeySet).toBe(false);
+    expect(clearedPrefs.tgifApiKeySet).toBe(false);
+    expect(workspace.prefsMgr.getEffectiveTokens().brandMeisterApiKey).toBeNull();
+    expect(workspace.prefsMgr.getEffectiveTokens().tgifApiKey).toBeNull();
 
     const testRb = await apiJson("POST", "/api/preferences/test-repeaterbook", {});
     expect(testRb.status).toBe(200);

@@ -84,6 +84,45 @@
 
   const VALID_DOCK_POSITIONS = ["left", "right", "top", "bottom"];
 
+  const CHANNEL_TABLE_COL_DEFS = [
+    { key: "slot", label: "Slot #", defaultVisible: true, defaultWidth: 58 },
+    { key: "badges", label: "Type / Mode", defaultVisible: true, defaultWidth: 132 },
+    { key: "lcd", label: "LCD Name", defaultVisible: true, defaultWidth: 158 },
+    { key: "call", label: "Callsign", defaultVisible: true, defaultWidth: 96 },
+    { key: "rx", label: "RX (MHz)", defaultVisible: true, defaultWidth: 104 },
+    { key: "tx", label: "TX (MHz)", defaultVisible: true, defaultWidth: 104 },
+    { key: "dup", label: "Duplex", defaultVisible: true, defaultWidth: 102 },
+    { key: "tone", label: "Tone / CC", defaultVisible: true, defaultWidth: 132 },
+    { key: "power", label: "TX Power", defaultVisible: false, defaultWidth: 72 },
+    { key: "zone", label: "Zone / TG", defaultVisible: false, defaultWidth: 132 },
+    { key: "loc", label: "Location / Comment", defaultVisible: true, defaultWidth: 220 },
+  ];
+
+  function defaultChannelTableColumns() {
+    const out = {};
+    for (const def of CHANNEL_TABLE_COL_DEFS) {
+      out[def.key] = { visible: def.defaultVisible, width: def.defaultWidth };
+    }
+    return out;
+  }
+
+  function sanitizeChannelTableColumns(raw) {
+    const src = raw && typeof raw === "object" ? raw : {};
+    const out = {};
+    for (const def of CHANNEL_TABLE_COL_DEFS) {
+      const item = src[def.key] && typeof src[def.key] === "object" ? src[def.key] : {};
+      const visible = typeof item.visible === "boolean" ? item.visible : def.defaultVisible;
+      const wNum = Number(item.width);
+      const width = Number.isFinite(wNum) ? Math.max(44, Math.min(600, Math.round(wNum))) : def.defaultWidth;
+      out[def.key] = { visible, width };
+    }
+    if (!CHANNEL_TABLE_COL_DEFS.some((d) => out[d.key].visible)) {
+      out.lcd.visible = true;
+      out.rx.visible = true;
+    }
+    return out;
+  }
+
   const BAND_PALETTE = {
     "10m": "#f97316",
     "6m": "#ec4899",
@@ -187,11 +226,34 @@
       font_size: 14,
       lcd_font_size: 15,
       panel_layout: sanitizePanelLayout(DEFAULT_PANEL_LAYOUT),
+      channelTableColumns: defaultChannelTableColumns(),
       repeaterBookApiKeySet: false,
       repeaterBookUserAgent: "",
+      repeaterBookStatus: "unverified",
       defaultRepeaterBookUserAgent: "W5CDN-RadioPlanner/0.6.2 (Amateur Radio Codeplug Studio)",
       radioIdUsername: "",
       radioIdApiKeySet: false,
+      radioIdStatus: "unverified",
+      brandMeisterApiKeySet: false,
+      brandMeisterStatus: "unverified",
+      tgifApiKeySet: false,
+      tgifStatus: "unverified",
+      dmrOverridesFile: "dmr_overrides.yaml",
+      dmrOverridesPath: "",
+      dmrZoneStrategy: "per_repeater",
+      dmrDefaultZoneName: "DMR Route",
+      dmrZoneNameTemplate: "{callsign} {freq}",
+      hotspotDmrId: "",
+      bmHotspotDmrId: "",
+      tgifHotspotDmrId: "",
+      hotspotNetwork: "BRANDMEISTER",
+      hotspotFreqMhz: 438.8,
+      hotspotRxFreqMhz: 438.8,
+      hotspotTxFreqMhz: 438.8,
+      hotspotMode: "simplex",
+      hotspotPower: "Low",
+      hotspotColorCode: 1,
+      hotspotNetworkPrefixes: {},
       qrzUsername: "",
       qrzConfigured: false,
       qrzStatus: "unverified",
@@ -211,6 +273,7 @@
     activePlan: null,
     activeReport: null,
     reportView: "full",
+    reportScope: "all",
     reportDrafts: { full: "", pocket: "" },
     builderMode: "ROUTE_CORRIDOR",
     waypoints: ["Tyler, TX", "Shreveport, LA", "Jackson, MS"],
@@ -231,18 +294,39 @@
     draggedEl: null,
     editingTemplateId: null,
     editingRadioId: null,
+    dmrOverrides: [],
+    dmrOverridesPath: "dmr_overrides.yaml",
+    editingDmrOverrideKey: null,
+    dmrStudioTab: "overrides",
+    dmrArtifacts: null,
     lastExportSplitRadioId: null,
+    skippedServices: new Set(),
   };
 
   // -------------------------------------------------------------------------
   // Helpers: API, Escaping, Toasts, Clocks
   // -------------------------------------------------------------------------
+  let lastFailedApiDiag = { at: 0, details: null, help: "" };
+
   async function api(path, options = {}) {
+    const method = (options.method || "GET").toUpperCase();
     const opts = {
       headers: { "Content-Type": "application/json", ...(options.headers || {}) },
       ...options,
     };
-    const resp = await fetch(path, opts);
+    let resp;
+    try {
+      resp = await fetch(path, opts);
+    } catch (netErr) {
+      const e = new Error(netErr?.message || "Local backend request failed");
+      e.diagnosticDetails = {
+        endpoint: path,
+        method,
+        errorCause: netErr?.message || String(netErr),
+      };
+      lastFailedApiDiag = { at: Date.now(), details: e.diagnosticDetails, help: "" };
+      throw e;
+    }
     if (resp.status === 204) return null;
     const contentType = resp.headers.get("content-type") || "";
     const isJson = contentType.includes("application/json");
@@ -254,7 +338,19 @@
             ? body.detail
             : JSON.stringify(body.detail)
           : `HTTP ${resp.status}`;
-      throw new Error(msg);
+      const e = new Error(msg);
+      const extraInfo = body && typeof body.info === "object" && body.info ? body.info : {};
+      e.diagnosticDetails = {
+        endpoint: path,
+        method,
+        httpStatus: resp.status,
+        ...extraInfo,
+      };
+      if (typeof extraInfo.help === "string" && extraInfo.help.trim()) {
+        e.helpText = extraInfo.help.trim();
+      }
+      lastFailedApiDiag = { at: Date.now(), details: e.diagnosticDetails, help: e.helpText || "" };
+      throw e;
     }
     return body;
   }
@@ -272,20 +368,391 @@
       .replace(/'/g, "&#39;");
   }
 
-  let lastErrorDialogState = { title: "Error", message: "", context: "" };
+  let lastErrorDialogState = { title: "Error", message: "", context: "", help: "", details: null, diagnostic: null };
+  let lastServiceNoticeState = {
+    title: "Service Temporarily Unavailable",
+    message: "",
+    context: "",
+    details: null,
+    diagnostic: null,
+    onRetry: null,
+  };
 
   /**
-   * Shows a persistent error dialog requiring user acknowledgement, with Copy and GitHub Bug Report actions.
+   * Produces specific step-by-step instructions and clickable reference links for common
+   * configuration or connectivity errors when structured diagnostic help was not supplied by the server.
    */
-  function showErrorDialog(title, message, context = "") {
-    const cleanMsg = String(message ?? "An unexpected error occurred.").trim();
-    lastErrorDialogState = {
-      title: String(title || "Error"),
-      message: cleanMsg,
-      context: String(context || ""),
+  function inferErrorHelp(message, details = null) {
+    const hay = `${message || ""} ${details?.errorCause || ""} ${details?.url || ""} ${details?.endpoint || ""}`.toLowerCase();
+    if (hay.includes("brandmeister")) {
+      return {
+        helpTitle: "How to fix BrandMeister (API v2) configuration",
+        helpSteps: [
+          "Open BrandMeister SelfCare → Profile Settings → API Keys and generate a fresh v2 API key (JWT).",
+          "In Preferences → DMR → BrandMeister, enter your 9-digit DMR ID + ESSID (e.g., 322490101) and paste the v2 JWT — not your SelfCare password or hotspot DMR security password.",
+          "Confirm your device appears under My Devices in SelfCare, then click Test BrandMeister Key.",
+        ],
+        helpLinks: [
+          { label: "BrandMeister SelfCare (API Keys)", url: "https://brandmeister.network/?page=profile" },
+          { label: "BrandMeister API v2 Docs", url: "https://api.brandmeister.network/api-docs" },
+        ],
+      };
+    }
+    if (hay.includes("tgif")) {
+      return {
+        helpTitle: "How to fix TGIF Network (API v1) configuration",
+        helpSteps: [
+          "Log in to the TGIF Network Dashboard and generate a Static Talkgroups API v1 Bearer token (this is separate from your hotspot's DMR security password).",
+          "In Preferences → DMR → TGIF Network, verify the 9-digit TGIF DMR ID + ESSID matches the exact ESSID bound to that token.",
+          "Confirm your hotspot is currently powered on, online on TGIF Network, and using TGIF secure hotspot authentication.",
+        ],
+        helpLinks: [
+          { label: "TGIF Network Dashboard", url: "https://tgif.network/" },
+          { label: "TGIF Network Help", url: "https://tgif.network/help.php" },
+        ],
+      };
+    }
+    if (hay.includes("repeaterbook")) {
+      return {
+        helpTitle: "How to fix RepeaterBook API configuration",
+        helpSteps: [
+          "Open Preferences → RepeaterBook and verify your RepeaterBook REST API token (X-RB-App-Token).",
+          "Ensure the RepeaterBook User-Agent field matches the exact User-Agent registered for your RepeaterBook API app.",
+          "If rate-limited, wait a minute before retrying — locally cached state repeater files remain usable offline.",
+        ],
+        helpLinks: [
+          { label: "RepeaterBook API Docs", url: "https://www.repeaterbook.com/wiki/doku.php?id=api" },
+          { label: "RepeaterBook Home", url: "https://www.repeaterbook.com/" },
+        ],
+      };
+    }
+    if (hay.includes("radioid")) {
+      return {
+        helpTitle: "How to fix RadioID.net configuration",
+        helpSteps: [
+          "Public RadioID.net lookups work without an API key — try clearing the optional RadioID.net API Key if authentication failed.",
+          "Verify your Amateur Callsign is registered in the RadioID.net database.",
+        ],
+        helpLinks: [
+          { label: "RadioID.net Database Search", url: "https://radioid.net/database/search" },
+          { label: "RadioID.net Static Datasets", url: "https://radioid.net/static/" },
+        ],
+      };
+    }
+    if (hay.includes("qrz")) {
+      return {
+        helpTitle: "How to fix QRZ.com XML Lookup configuration",
+        helpSteps: [
+          "Open Preferences → QRZ Lookup and confirm your QRZ.com username (callsign) and password.",
+          "Verify your account has an active QRZ XML Logbook Data subscription in QRZ Account Manager.",
+          "US callsigns fall back to Callook.info automatically if you prefer to continue without QRZ.",
+        ],
+        helpLinks: [
+          { label: "QRZ XML Logbook Data", url: "https://www.qrz.com/page/xml_data.html" },
+          { label: "QRZ Account Manager", url: "https://www.qrz.com/manager" },
+        ],
+      };
+    }
+    if (hay.includes("0 static talkgroups") || hay.includes("no static talkgroups")) {
+      return {
+        helpTitle: "No static talkgroups configured on your hotspot",
+        helpSteps: [
+          "Add at least one static talkgroup to your hotspot in BrandMeister SelfCare or TGIF Dashboard, OR",
+          "Check 'Use default talkgroups from Preferences if hotspot has 0 static TGs configured' in DMR Studio → Hotspot Sync to populate your My Hotspot zone immediately.",
+        ],
+        helpLinks: [
+          { label: "BrandMeister SelfCare", url: "https://brandmeister.network/?page=profile" },
+          { label: "TGIF Dashboard", url: "https://tgif.network/" },
+        ],
+      };
+    }
+    if (hay.includes("hotspot dmr id") || hay.includes("dmr id + essid")) {
+      return {
+        helpTitle: "Configure your 9-digit Hotspot DMR ID + ESSID",
+        helpSteps: [
+          "Open Preferences → DMR (Alt+,) and enter your 9-digit DMR ID + ESSID under the BrandMeister and/or TGIF section.",
+          "Click Save Preferences, then retry.",
+        ],
+        helpLinks: [],
+      };
+    }
+    if (hay.includes("yaml") || hay.includes("validation")) {
+      return {
+        helpTitle: "Fix YAML formatting or required fields",
+        helpSteps: [
+          "Check the line/field details shown in the error message above for indentation or missing required keys.",
+          "Fix the YAML syntax (2-space indentation, valid numbers/callsigns) and retry saving or importing.",
+        ],
+        helpLinks: [],
+      };
+    }
+    return {
+      helpTitle: "Troubleshooting & Configuration Help",
+      helpSteps: [
+        "Verify your settings in Preferences (Alt+,) and double-check the input values for this action.",
+        "If this appears to be a software defect, click 'Report Bug on GitHub ↗' to submit the pre-filled diagnostic details.",
+      ],
+      helpLinks: [
+        { label: "RadioPlanner GitHub Issues", url: "https://github.com/edenhare/w5cdn-radio-planner/issues" },
+      ],
     };
+  }
+
+  function renderStructuredHelp(titleEl, textEl, stepsEl, linksEl, helpSpec) {
+    const title = helpSpec?.helpTitle || "Troubleshooting & Configuration Help";
+    const steps = Array.isArray(helpSpec?.helpSteps) ? helpSpec.helpSteps.filter(Boolean) : [];
+    const links = Array.isArray(helpSpec?.helpLinks)
+      ? helpSpec.helpLinks.filter((l) => l && l.label && /^https:\/\//i.test(String(l.url || "")))
+      : [];
+    const fallbackText = typeof helpSpec?.helpText === "string" ? helpSpec.helpText.trim() : "";
+
+    if (titleEl) titleEl.textContent = `💡 ${title}`;
+    if (stepsEl) {
+      if (steps.length > 0) {
+        stepsEl.innerHTML = steps.map((s) => `<li>${escHtml(s)}</li>`).join("");
+        stepsEl.classList.remove("hidden");
+        if (textEl) {
+          textEl.textContent = "";
+          textEl.classList.add("hidden");
+        }
+      } else {
+        stepsEl.innerHTML = "";
+        stepsEl.classList.add("hidden");
+        if (textEl) {
+          textEl.textContent = fallbackText;
+          textEl.classList.toggle("hidden", !fallbackText);
+        }
+      }
+    } else if (textEl) {
+      textEl.textContent = steps.length ? steps.map((s, i) => `${i + 1}. ${s}`).join("\n") : fallbackText;
+    }
+
+    if (linksEl) {
+      if (links.length > 0) {
+        linksEl.innerHTML = links
+          .map(
+            (l) =>
+              `<a class="error-help-link" href="${escHtml(l.url)}" target="_blank" rel="noopener noreferrer">${escHtml(l.label)} ↗</a>`,
+          )
+          .join("");
+        linksEl.classList.remove("hidden");
+      } else {
+        linksEl.innerHTML = "";
+        linksEl.classList.add("hidden");
+      }
+    }
+  }
+
+  function formatErrorDetailsText(details, diagnostic = null) {
+    if (!details && !diagnostic) return "";
+    if (typeof details === "string") return details.trim();
+    const lines = [];
+    if (details?.method || details?.url) {
+      lines.push(`Target URL: ${[details.method, details.url].filter(Boolean).join(" ")}`);
+    }
+    if (details?.endpoint) lines.push(`Local API: ${[details.method, details.endpoint].filter(Boolean).join(" ")}`);
+    if (details?.httpStatus || details?.status) lines.push(`HTTP Status: ${details.httpStatus || details.status}`);
+    if (details?.errorCode) lines.push(`Error Code: ${details.errorCode}`);
+    if (details?.errorCause) lines.push(`Cause: ${details.errorCause}`);
+    if (details?.userAgent) lines.push(`User-Agent: ${details.userAgent}`);
+    if (diagnostic) {
+      lines.push(`Diagnosis Category: ${diagnostic.category}`);
+      if (diagnostic.probeUrl) lines.push(`Health Probe URL: ${diagnostic.probeUrl}`);
+      if (diagnostic.targetStatus) {
+        lines.push(
+          `Target Reachability: ${diagnostic.targetStatus}${diagnostic.targetHttpStatus ? ` (HTTP ${diagnostic.targetHttpStatus})` : ""}`,
+        );
+      }
+      if (diagnostic.internetReachable !== null && diagnostic.internetReachable !== undefined) {
+        lines.push(`General Internet Check: ${diagnostic.internetReachable ? "Online" : "Offline / DNS interrupted"}`);
+      }
+    }
+    if (details && typeof details === "object") {
+      for (const [k, v] of Object.entries(details)) {
+        if (["method", "url", "endpoint", "httpStatus", "status", "errorCode", "errorCause", "userAgent", "help", "diagnostic"].includes(k)) continue;
+        if (v === undefined || v === null || v === "") continue;
+        lines.push(`${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`);
+      }
+    }
+    return lines.join("\n");
+  }
+
+  /**
+   * Shows the non-blocking Transient Service Notice dialog (Retry / Continue Without Service)
+   * when pre-diagnostics indicate a target-side outage, rate limit, or transient network hiccup.
+   */
+  function showServiceNoticeDialog(opts = {}) {
+    const diag = opts.diagnostic || {};
+    const svcName = diag.serviceName || opts.serviceName || "Remote Service";
+    const summaryText =
+      diag.diagnosisSummary ||
+      opts.message ||
+      `${svcName} appears temporarily unreachable. You can retry or continue without it.`;
+    const fallbackNote =
+      diag.continueFallbackNote ||
+      `You can continue working in RadioPlanner without ${svcName} using local and cached data.`;
+    const detailsText = formatErrorDetailsText(opts.details || null, diag);
+
+    lastServiceNoticeState = {
+      title: opts.title || `${svcName} Temporarily Unavailable`,
+      message: String(opts.message || summaryText),
+      context: String(opts.context || ""),
+      details: opts.details || null,
+      diagnostic: diag,
+      onRetry: typeof opts.onRetry === "function" ? opts.onRetry : null,
+    };
+
+    if ($("serviceNoticeTitle")) $("serviceNoticeTitle").textContent = lastServiceNoticeState.title;
+    if ($("serviceNoticeSummary")) $("serviceNoticeSummary").textContent = summaryText;
+    if ($("serviceNoticeFallback")) $("serviceNoticeFallback").textContent = fallbackNote;
+    renderStructuredHelp(
+      $("serviceNoticeHelpTitle"),
+      null,
+      $("serviceNoticeHelpSteps"),
+      $("serviceNoticeHelpLinks"),
+      {
+        helpTitle: diag.helpTitle || `What you can do for ${svcName}`,
+        helpSteps: diag.helpSteps,
+        helpLinks: diag.helpLinks,
+      },
+    );
+    if ($("serviceNoticeTechDetails")) $("serviceNoticeTechDetails").textContent = detailsText || lastServiceNoticeState.message;
+    if ($("serviceNoticeTechDetailsWrap")) $("serviceNoticeTechDetailsWrap").open = false;
+    if ($("btnServiceNoticeContinue")) {
+      $("btnServiceNoticeContinue").textContent = `Continue Without ${svcName.split(" (")[0]}`;
+    }
+    if ($("btnServiceNoticeRetry")) {
+      $("btnServiceNoticeRetry").classList.toggle("hidden", !lastServiceNoticeState.onRetry);
+    }
+    $("serviceNoticeBackdrop")?.classList.remove("hidden");
+    ($("btnServiceNoticeContinue") || $("btnServiceNoticeRetry"))?.focus();
+  }
+
+  function dismissServiceNoticeDialog() {
+    $("serviceNoticeBackdrop")?.classList.add("hidden");
+  }
+
+  /**
+   * Identifies user input / missing configuration / credential errors so they render as
+   * calm configuration guidance (without the app bug-report prompt) rather than an app error.
+   */
+  function isLikelyUserConfigError(message, details = null, diagnostic = null) {
+    if (diagnostic?.isUserError === true || diagnostic?.category === "config_error") return true;
+    const status = Number(details?.httpStatus ?? details?.status ?? 0);
+    if (status === 400 || status === 401 || status === 403 || status === 404) return true;
+    const low = String(message || "").toLowerCase();
+    return (
+      low.includes("no tgif network api key entered") ||
+      low.includes("no brandmeister api key entered") ||
+      low.includes("enter a repeaterbook api key") ||
+      low.includes("enter your brandmeister dmr id") ||
+      low.includes("enter your tgif dmr id") ||
+      low.includes("enter your hotspot dmr id") ||
+      low.includes("qrz credentials not configured") ||
+      low.includes("is not configured in preferences") ||
+      low.includes("enter a callsign first") ||
+      low.includes("assemble a plan before") ||
+      low.includes("at least 2 waypoints") ||
+      low.includes("add at least one talkgroup") ||
+      low.includes("csv file is empty") ||
+      low.includes("no csv headers found") ||
+      low.includes("0 static talkgroups") ||
+      low.includes("no static talkgroups") ||
+      low.includes("rejected the api") ||
+      low.includes("rejected this request") ||
+      low.includes("rejected credentials") ||
+      low.includes("yaml validation failed")
+    );
+  }
+
+  /**
+   * Routes a service failure intelligently:
+   * - Transient target outages / rate limits / DNS hiccups -> Service Notice dialog (Retry / Continue Without Service).
+   * - User / configuration errors (missing key, wrong ESSID, 401/403/404, invalid input) -> Configuration Guidance dialog (no bug report prompt).
+   * - Real application / unexpected errors -> Error Dialog (with Technical Details, Copy, Report Bug on GitHub).
+   */
+  function handleServiceFailure(opts = {}) {
+    const diag = opts.diagnostic || opts.details?.diagnostic || null;
+    if (diag && diag.isTransient) {
+      showServiceNoticeDialog({
+        title: opts.transientTitle || `${diag.serviceName || "Remote Service"} Temporarily Unavailable`,
+        message: opts.message,
+        context: opts.context,
+        details: opts.details,
+        diagnostic: diag,
+        onRetry: opts.onRetry,
+      });
+      return;
+    }
+    const userErr = isLikelyUserConfigError(opts.message, opts.details, diag);
+    const resolvedTitle = userErr
+      ? (diag?.helpTitle || opts.userTitle || "Configuration Required")
+      : (opts.title || "Error");
+    showErrorDialog(resolvedTitle, opts.message, {
+      context: opts.context,
+      help: opts.help,
+      details: opts.details,
+      diagnostic: diag,
+      isUserError: userErr,
+    });
+  }
+
+  /**
+   * Shows either a calm Configuration Guidance dialog (when `isUserError` is true — hiding the
+   * bug-report prompt) or the red Error Dialog (for real application/unexpected errors) with
+   * specific step-by-step instructions, clickable reference links, Technical Diagnostics, and GitHub Bug Report.
+   */
+  function showErrorDialog(title, message, contextOrOpts = "") {
+    const opts =
+      contextOrOpts && typeof contextOrOpts === "object"
+        ? contextOrOpts
+        : { context: String(contextOrOpts || "") };
+    const cleanMsg = String(message ?? "An unexpected error occurred.").trim();
+    const details = opts.details || null;
+    const diag = opts.diagnostic || details?.diagnostic || null;
+    const isUserError =
+      opts.isUserError !== undefined
+        ? Boolean(opts.isUserError)
+        : isLikelyUserConfigError(cleanMsg, details, diag);
+    const inferred = inferErrorHelp(cleanMsg, details);
+    const helpSpec = diag && Array.isArray(diag.helpSteps) && diag.helpSteps.length > 0
+      ? {
+          helpTitle: diag.helpTitle || inferred.helpTitle,
+          helpSteps: diag.helpSteps,
+          helpLinks: diag.helpLinks && diag.helpLinks.length ? diag.helpLinks : inferred.helpLinks,
+        }
+      : {
+          helpTitle: inferred.helpTitle,
+          helpSteps: opts.help ? String(opts.help).split(/\r?\n/).map((s) => s.trim()).filter(Boolean) : inferred.helpSteps,
+          helpLinks: inferred.helpLinks,
+        };
+    const detailsText = isUserError ? "" : formatErrorDetailsText(details, diag);
+
+    lastErrorDialogState = {
+      title: String(isUserError && title === "Error" ? (helpSpec.helpTitle || "Configuration Required") : (title || "Error")),
+      message: cleanMsg,
+      context: String(opts.context || ""),
+      help: helpSpec.helpSteps.join("\n"),
+      details,
+      diagnostic: diag,
+      isUserError,
+    };
+    const modalEl = $("errorAlertBackdrop")?.querySelector(".error-alert-modal");
+    if (modalEl) modalEl.classList.toggle("user-guidance", isUserError);
     if ($("errorAlertTitle")) $("errorAlertTitle").textContent = lastErrorDialogState.title;
     if ($("errorAlertMessage")) $("errorAlertMessage").textContent = cleanMsg;
+    renderStructuredHelp(
+      $("errorAlertHelpTitle"),
+      $("errorAlertHelp"),
+      $("errorAlertHelpSteps"),
+      $("errorAlertHelpLinks"),
+      helpSpec,
+    );
+    if ($("errorAlertHelpBox")) $("errorAlertHelpBox").classList.remove("hidden");
+    if ($("errorAlertDetails")) $("errorAlertDetails").textContent = detailsText;
+    if ($("errorAlertDetailsWrap")) $("errorAlertDetailsWrap").classList.toggle("hidden", !detailsText);
+    if ($("errorAlertBugReportHint")) $("errorAlertBugReportHint").classList.toggle("hidden", isUserError);
+    if ($("errorAlertBugActions")) $("errorAlertBugActions").classList.toggle("hidden", isUserError);
     if ($("btnErrorCopy")) $("btnErrorCopy").textContent = "Copy Error";
     $("errorAlertBackdrop")?.classList.remove("hidden");
     $("btnErrorDismiss")?.focus();
@@ -303,6 +770,7 @@
           title: opts.title || "",
           error: opts.error || "",
           context: opts.context || "",
+          details: opts.details || undefined,
         }),
       });
       if (res?.url && /^https?:\/\/\S+$/i.test(res.url)) {
@@ -316,13 +784,38 @@
   }
 
   /**
-   * Handles toast. Errors open the persistent error acknowledgement dialog instead of auto-dismissing.
+   * Handles toast. Real errors open the Error Dialog; transient target/network outages open
+   * the Service Notice dialog offering Retry or Continue Without Service.
    * @param message — message input parameter.
    * @param type — type input parameter.
+   * @param errorOrOpts — optional Error object or `{ title, context, help, details, diagnostic, onRetry }`.
    */
-  function toast(message, type = "info") {
+  function toast(message, type = "info", errorOrOpts = null) {
     if (type === "error") {
-      showErrorDialog("Error", message);
+      const isErr = errorOrOpts instanceof Error;
+      const opts = isErr
+        ? {
+            help: errorOrOpts.helpText || "",
+            details: errorOrOpts.diagnosticDetails || null,
+            diagnostic: errorOrOpts.diagnosticDetails?.diagnostic || null,
+          }
+        : errorOrOpts && typeof errorOrOpts === "object"
+          ? { ...errorOrOpts }
+          : {};
+      if (!opts.details && lastFailedApiDiag.details && Date.now() - lastFailedApiDiag.at < 2000) {
+        opts.details = lastFailedApiDiag.details;
+        if (!opts.help && lastFailedApiDiag.help) opts.help = lastFailedApiDiag.help;
+        if (!opts.diagnostic && lastFailedApiDiag.details?.diagnostic) opts.diagnostic = lastFailedApiDiag.details.diagnostic;
+      }
+      handleServiceFailure({
+        title: opts.title || "Error",
+        message,
+        context: opts.context,
+        help: opts.help,
+        details: opts.details,
+        diagnostic: opts.diagnostic,
+        onRetry: opts.onRetry,
+      });
       return;
     }
     const stack = $("toastStack");
@@ -541,8 +1034,10 @@
    */
   function applySavedPrefs(prefs) {
     const nextLayout = sanitizePanelLayout(prefs.panel_layout || state.prefs.panel_layout);
-    state.prefs = { ...state.prefs, ...prefs, panel_layout: nextLayout };
+    const nextCols = sanitizeChannelTableColumns(prefs.channelTableColumns || state.prefs.channelTableColumns);
+    state.prefs = { ...state.prefs, ...prefs, panel_layout: nextLayout, channelTableColumns: nextCols };
     applyVisualPrefs(state.prefs);
+    applyChannelTableColumns(nextCols);
 
     try {
       localStorage.setItem(
@@ -604,8 +1099,13 @@
    * Renders the QRZ verification status pill next to Test QRZ Login.
    * @param status — "verified", "unverified", or "invalid".
    */
-  function renderQrzStatusPill(status) {
-    const pill = $("qrzStatusPill");
+  /**
+   * Updates any API verification status pill (QRZ, RepeaterBook, RadioID, BrandMeister, TGIF).
+   * @param elementId — DOM element ID of the status pill.
+   * @param status — "verified", "unverified", or "invalid".
+   */
+  function renderVerificationPill(elementId, status) {
+    const pill = $(elementId);
     if (!pill) return;
     pill.classList.remove("verified", "unverified", "failed");
     if (status === "verified") {
@@ -618,6 +1118,56 @@
       pill.textContent = "Unverified";
       pill.classList.add("unverified");
     }
+  }
+
+  function renderQrzStatusPill(status) {
+    renderVerificationPill("qrzStatusPill", status);
+  }
+
+  /**
+   * Shows a clear lock/masked visual indicator inside API key and password inputs
+   * when a secret is already saved on disk, instead of generic empty placeholder text.
+   * @param inputId — DOM ID of the password input element.
+   * @param statusId — DOM ID of the status label element.
+   * @param isConfigured — whether a secret is currently stored.
+   * @param defaultPlaceholder — fallback placeholder when no secret is stored.
+   */
+  function syncSecretFieldIndicator(inputId, statusId, isConfigured, defaultPlaceholder) {
+    const input = $(inputId);
+    const statusEl = $(statusId);
+    const saved = Boolean(isConfigured);
+    if (input) {
+      input.value = "";
+      input.placeholder = saved ? "🔒 •••••••••••• (Saved — type to replace)" : defaultPlaceholder;
+      input.closest(".secret-input-wrap")?.classList.toggle("has-saved-secret", saved);
+    }
+    if (statusEl) {
+      statusEl.textContent = saved ? "🔒 Saved" : "Not Set";
+    }
+  }
+
+  function formatNetworkPrefixesStr(map) {
+    if (!map || typeof map !== "object") return "";
+    return Object.entries(map)
+      .filter(([k, v]) => k && v)
+      .map(([k, v]) => `${k}=${v}`)
+      .join(", ");
+  }
+
+  function parseNetworkPrefixesStr(raw) {
+    const out = {};
+    String(raw || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .forEach((part) => {
+        const idx = part.indexOf("=");
+        if (idx <= 0) return;
+        const net = part.slice(0, idx).trim();
+        const pref = part.slice(idx + 1).trim().replace(/\D+/g, "");
+        if (net && pref) out[net] = pref;
+      });
+    return out;
   }
 
   // Flash-free localStorage visual bootstrap
@@ -638,8 +1188,14 @@
   // -------------------------------------------------------------------------
   function defaultSequenceForMode(mode) {
     if (mode === "AVIATION_PLANNER") return ["AVIATION_BLOCK", "TEMPLATE:noaa_wx_channels"];
-    if (mode === "PROXIMITY_SEARCH") return ["TEMPLATE:calling_channels", "PROXIMITY_PLAN", "TEMPLATE:noaa_wx_channels"];
-    return ["TEMPLATE:calling_channels", "ROUTE_PLAN", "TEMPLATE:noaa_wx_channels"];
+    const base =
+      mode === "PROXIMITY_SEARCH"
+        ? ["TEMPLATE:calling_channels", "PROXIMITY_PLAN", "TEMPLATE:noaa_wx_channels"]
+        : ["TEMPLATE:calling_channels", "ROUTE_PLAN", "TEMPLATE:noaa_wx_channels"];
+    if (state.prefs?.autoIncludeHotspot) {
+      base.push("MY_HOTSPOT");
+    }
+    return base;
   }
 
   /**
@@ -724,6 +1280,9 @@
         if (isPrimary) {
           title = primMeta.title;
           badge = primMeta.badge;
+        } else if (key === "MY_HOTSPOT") {
+          title = "Personal Hotspot (My Hotspot)";
+          badge = "HOTSPOT";
         } else if (key.startsWith("TEMPLATE:")) {
           const tplId = key.slice(9);
           const tpl = state.templates.find((t) => t.id === tplId);
@@ -755,9 +1314,12 @@
   function renderTemplatePicker() {
     const sel = $("addTemplateSelect");
     if (!sel) return;
-    sel.innerHTML = state.templates
-      .map((t) => `<option value="TEMPLATE:${escHtml(t.id)}">+ ${escHtml(t.name)} [${escHtml(t.tagText)}]</option>`)
-      .join("");
+    const hotspotOpt = `<option value="MY_HOTSPOT">+ Personal Hotspot (My Hotspot) [HOTSPOT]</option>`;
+    sel.innerHTML =
+      hotspotOpt +
+      state.templates
+        .map((t) => `<option value="TEMPLATE:${escHtml(t.id)}">+ ${escHtml(t.name)} [${escHtml(t.tagText)}]</option>`)
+        .join("");
   }
 
   /**
@@ -891,7 +1453,7 @@
       renderActivePlan(result);
       toast(result.message || "Plan assembled", "success");
     } catch (err) {
-      toast(`Plan assembly failed: ${err.message}`, "error");
+      toast(`Plan assembly failed: ${err.message}`, "error", err);
     } finally {
       if (btn) btn.disabled = false;
     }
@@ -900,6 +1462,61 @@
   // -------------------------------------------------------------------------
   // Active Plan, Target Radio Controls, Channel Table & Undo Delete
   // -------------------------------------------------------------------------
+  const DRAFT_PLAN_TITLES = {
+    ROUTE_CORRIDOR: "Untitled Route (Draft)",
+    PROXIMITY_SEARCH: "Untitled Proximity (Draft)",
+    AVIATION_PLANNER: "Untitled Aviation (Draft)",
+  };
+
+  /**
+   * Clears the active channel list and displays a fresh temporary draft title
+   * when starting a new route, proximity, or aviation plan.
+   * @param mode — target builder mode.
+   */
+  function startFreshDraftPlan(mode = state.builderMode) {
+    const upper = String(mode || state.builderMode || "ROUTE_CORRIDOR").toUpperCase();
+    const draftTitle = DRAFT_PLAN_TITLES[upper] || "Untitled Plan (Draft)";
+    state.loadedRecipeFile = null;
+    state.loadedRecipeName = "";
+    state.loadedRecipeDescription = "";
+    state.activePlan = null;
+    state.dmrArtifacts = null;
+    state.checkedSlots.clear();
+    state.selectedSlot = null;
+    state.channelFilter = "ALL";
+    state.bandFilter = "ALL";
+    state.searchQuery = "";
+    if ($("searchChannels")) $("searchChannels").value = "";
+    $("loadedRecipeBanner")?.classList.add("hidden");
+    $("emptyWorkspace")?.classList.add("hidden");
+    $("activePlanWorkspace")?.classList.remove("hidden");
+    if ($("planTitle")) $("planTitle").textContent = draftTitle;
+    if ($("planModePill")) $("planModePill").textContent = "DRAFT";
+    if ($("planNoticesWrap")) {
+      $("planNoticesWrap").classList.add("hidden");
+      $("planNoticesWrap").innerHTML = "";
+    }
+    if ($("channelsTbody")) $("channelsTbody").innerHTML = "";
+    if ($("tableEmpty")) {
+      $("tableEmpty").textContent = "New draft plan — configure your route or proximity settings in Plan Builder and click Assemble Plan & Map.";
+      $("tableEmpty").classList.remove("hidden");
+    }
+    if ($("selectAllChannels")) $("selectAllChannels").checked = false;
+    if ($("bandKpiStrip")) $("bandKpiStrip").innerHTML = "";
+    if ($("memoryChannelPill")) $("memoryChannelPill").textContent = "MEM 0 / 0 (0%)";
+    if ($("summaryMetricBadge")) $("summaryMetricBadge").textContent = "Draft";
+    if ($("summaryRowsList")) {
+      $("summaryRowsList").innerHTML = `<div class="mgr-card-sub">Click <strong>Assemble Plan &amp; Map</strong> to populate channels for <strong>${escHtml(draftTitle)}</strong>.</div>`;
+    }
+    if ($("summaryBandBreakdown")) $("summaryBandBreakdown").innerHTML = "";
+    if ($("summaryStatesLine")) $("summaryStatesLine").textContent = "";
+    if ($("mapSubtitle")) $("mapSubtitle").textContent = "Draft — ready to assemble";
+    if ($("footerStatus")) $("footerStatus").textContent = `RadioPlanner Cockpit • ${draftTitle}`;
+    updateSelectedCountUi();
+    renderChannelTypeFilterButtons();
+    clearMapLayers();
+  }
+
   function renderActivePlan(plan) {
     state.activePlan = plan && plan.active ? plan : null;
     const hasPlan = Boolean(state.activePlan);
@@ -920,19 +1537,37 @@
 
     const { recipe, codeplug, radio_spec: spec, summary, notices, map_data: mapData } = state.activePlan;
 
-    // Header
+    // Header — only show mode-specific expansion buttons when relevant channels exist
     $("planTitle").textContent = codeplug.name;
     $("planModePill").textContent = recipe.mode;
+    const planChannels = codeplug.channels || [];
+    const hasDmrChannels =
+      planChannels.some((c) => String(c.mode || "").toUpperCase() === "DMR") ||
+      Boolean(state.activePlan.dmr_artifacts?.resolutions?.length);
+    const hasDvChannels = planChannels.some((c) => {
+      const m = String(c.mode || "").toUpperCase();
+      return m === "DV" || m === "D-STAR" || m === "DSTAR";
+    });
+    const expandDmrBtn = $("btnPlanExpandDmr");
+    if (expandDmrBtn) {
+      expandDmrBtn.classList.toggle("hidden", !hasDmrChannels);
+    }
     const expandDstarBtn = $("btnPlanExpandDstar");
     if (expandDstarBtn) {
-      const supportsDv =
-        (spec.supportedModes || []).some((m) => String(m).toUpperCase() === "DV") ||
-        (codeplug.channels || []).some((c) => String(c.mode || "").toUpperCase() === "DV");
-      expandDstarBtn.classList.toggle("hidden", !supportsDv);
+      expandDstarBtn.classList.toggle("hidden", !hasDvChannels);
     }
 
-    // Export controls
-    $("exportProgrammerSelect").value = recipe.radio_target.programmer_format || spec.programmerType || "CHIRP";
+    // Export controls (preserve DMR Linked Bundle selection if expanded DMR channels are present)
+    const expSel = $("exportProgrammerSelect");
+    const hasExpandedDmr = planChannels.some(
+      (c) => String(c.mode || "").toUpperCase() === "DMR" && (c.dmrId || c.dmrResolutionSource),
+    );
+    const curExpVal = expSel.value;
+    const keepDmrBundle =
+      hasExpandedDmr && (curExpVal === "DMR_BUNDLE_BTECH" || curExpVal === "DMR_BUNDLE_OPENGD77");
+    if (!keepDmrBundle) {
+      expSel.value = recipe.radio_target.programmer_format || spec.programmerType || "CHIRP";
+    }
     $("exportFilenameInput").value = state.activePlan.default_export_filename || "codeplug.csv";
     const hasBandBanks = Boolean(spec.bandMemoryBanks && Object.keys(spec.bandMemoryBanks).length > 0);
     if (state.lastExportSplitRadioId !== spec.id) {
@@ -941,18 +1576,63 @@
       if (splitChk) splitChk.checked = hasBandBanks;
     }
     syncExportSplitByBandUi();
+    updateTargetBarCollapsedSummary();
+
+    // Keep Plan Builder sequence blocks synchronized with the active plan's sequence_order
+    if (Array.isArray(recipe.sequence_order) && recipe.sequence_order.length > 0) {
+      state.sequenceOrder = [...recipe.sequence_order];
+      renderSequenceList();
+    }
+
+    // Sync radio-aware Zone vs. Bank labels and datalist
+    const zbProfile = state.activePlan.zone_bank_profile || {
+      kind: "zone",
+      label: "Zone",
+      pluralLabel: "Zones",
+      maxNameLength: 16,
+      maxChannelsPerGroup: 64,
+    };
+    const zbGroups = state.activePlan.zone_bank_groups || [];
+    if ($("btnOpenZonesBanksLabel")) {
+      $("btnOpenZonesBanksLabel").textContent = zbGroups.length
+        ? `${zbProfile.pluralLabel} (${zbGroups.length})`
+        : zbProfile.pluralLabel;
+    }
+    if ($("btnAssignZoneSelectedLabel")) {
+      $("btnAssignZoneSelectedLabel").textContent = `Set ${zbProfile.label}`;
+    }
+    if ($("zoneColHeader")) {
+      const colTh = $("zoneColHeader");
+      const firstText = colTh.childNodes[0];
+      if (firstText && firstText.nodeType === Node.TEXT_NODE) {
+        firstText.nodeValue = `${zbProfile.label} / TG`;
+      }
+    }
+    if ($("activeZoneBankDatalist")) {
+      $("activeZoneBankDatalist").innerHTML = zbGroups
+        .map((g) => `<option value="${escHtml(g.name)}"></option>`)
+        .join("");
+    }
+    if (!$("zonesBanksModalBackdrop")?.classList.contains("hidden")) {
+      renderZonesBanksModal();
+    }
 
     // Notices
     const noticesWrap = $("planNoticesWrap");
     if (notices && notices.length) {
       noticesWrap.classList.remove("hidden");
       noticesWrap.innerHTML = notices
-        .map(
-          (n) => `
-        <div class="notice-banner ${n.level === "error" ? "error" : ""}">
-          <span>⚠ ${escHtml(n.message)}</span>
-        </div>`
-        )
+        .map((n) => {
+          const level = n.level === "error" ? "error" : n.level === "info" ? "info" : "";
+          const icon = level === "info" ? "ℹ️" : "⚠";
+          const actionBtn = n.action
+            ? `<span class="notice-banner-actions"><button type="button" class="btn btn-xs" data-notice-action="${escHtml(n.action)}">${escHtml(n.actionLabel || "Details")}</button></span>`
+            : "";
+          return `
+        <div class="notice-banner ${level}">
+          <span>${icon} ${escHtml(n.message)}</span>${actionBtn}
+        </div>`;
+        })
         .join("");
     } else {
       noticesWrap.classList.add("hidden");
@@ -996,19 +1676,38 @@
     );
     const hasGmrsCapable = seenBandKeys.has("gmrs");
     const hasGmrsStd = hasGmrsCapable && (recipe.sequence_order || []).includes("TEMPLATE:gmrs_channels");
+    const hasCallingTemplate = (recipe.sequence_order || []).some(
+      (k) => k === "TEMPLATE:calling_channels" || k === "TEMPLATE:builtin_calling_channels"
+    );
+    const fmModeActive = (recipe.radio_target.modes || []).some((m) => ["FM", "ANALOG"].includes(String(m || "").toUpperCase()));
+    const callingChipHtml = `
+      <label class="band-chip-label ${hasCallingTemplate && fmModeActive ? "active" : ""}" title="Include or hide National Simplex Calling channels (CALL)">
+        <input type="checkbox" id="chkTargetCalling" ${hasCallingTemplate ? "checked" : ""} />
+        <span class="band-dot" style="background:${getBandColor("Other")};"></span>
+        <span>Calling</span>
+      </label>`;
+    let callingInserted = false;
     let bandsHtml = `<span class="section-label">Bands:</span>`;
     bandsHtml += effectiveSupportedBands
       .map((band) => {
         const checked = activeBandsLower.has(band.toLowerCase());
         const dotColor = getBandColor(band);
-        return `
+        const chip = `
         <label class="band-chip-label ${checked ? "active" : ""}">
           <input type="checkbox" data-target-band="${escHtml(band)}" ${checked ? "checked" : ""} />
           <span class="band-dot" style="background:${dotColor};"></span>
           <span>${escHtml(band)}</span>
         </label>`;
+        if (band.toLowerCase() === "wx") {
+          callingInserted = true;
+          return chip + callingChipHtml;
+        }
+        return chip;
       })
       .join("");
+    if (!callingInserted) {
+      bandsHtml += callingChipHtml;
+    }
     if (hasGmrsCapable) {
       bandsHtml += `
         <label class="band-chip-label ${hasGmrsStd ? "active" : ""}" style="margin-left:auto;" title="Include 30 official FCC GMRS channels (Ch 1-22 &amp; 15R-22R)">
@@ -1032,6 +1731,7 @@
         const up = String(rm || "").trim().toUpperCase();
         if (!up) continue;
         if (up === "ANALOG") normSet.add("FM");
+        else if (up === "DIGITAL") normSet.add("DMR");
         else if (up === "D-STAR" || up === "DSTAR") normSet.add("DV");
         else normSet.add(up);
       }
@@ -1049,6 +1749,7 @@
         (recipe.radio_target.modes || []).map((m) => {
           const up = String(m || "").trim().toUpperCase();
           if (up === "ANALOG") return "FM";
+          if (up === "DIGITAL") return "DMR";
           if (up === "D-STAR" || up === "DSTAR") return "DV";
           return up;
         })
@@ -1245,10 +1946,42 @@
   /**
    * Updates selected count UI.
    */
+  /**
+   * Updates the 1-line summary shown in the Target Radio header when the Target Bar is collapsed.
+   */
+  function updateTargetBarCollapsedSummary() {
+    const el = $("targetBarCollapsedSummary");
+    const bodyEl = $("targetBarBody");
+    if (!el) return;
+    if (!state.activePlan || !state.activePlan.active) {
+      el.textContent = "";
+      el.classList.add("hidden");
+      return;
+    }
+    const spec = state.activePlan.radio_spec || {};
+    const rt = state.activePlan.recipe?.radio_target || {};
+    const radioLabel = `${spec.brand || ""} ${spec.model || ""}`.trim();
+    const bandsLabel = (rt.bands || []).join(", ");
+    const modesLabel = (rt.modes || []).join(", ");
+    const previews = state.activePlan.naming_previews || [];
+    const curNaming = rt.naming_format || "CITY_FREQ";
+    const namingObj = previews.find((p) => p.code === curNaming);
+    const namingLabel = namingObj ? namingObj.label : curNaming;
+    el.textContent = [radioLabel, bandsLabel, modesLabel, namingLabel].filter(Boolean).join(" • ");
+    const isCollapsed = Boolean(bodyEl && bodyEl.classList.contains("hidden"));
+    el.classList.toggle("hidden", !isCollapsed);
+  }
+
   function updateSelectedCountUi() {
     const count = state.checkedSlots.size;
     $("selectedCount").textContent = String(count);
     $("btnDeleteSelected").disabled = count === 0;
+    if ($("selectedZoneCount")) $("selectedZoneCount").textContent = String(count);
+    if ($("btnAssignZoneSelected")) $("btnAssignZoneSelected").disabled = count === 0;
+    if ($("bulkSelectionBar")) $("bulkSelectionBar").classList.toggle("hidden", count === 0);
+    if (!$("zonesBanksModalBackdrop")?.classList.contains("hidden")) {
+      renderZonesBanksModal();
+    }
   }
 
   /**
@@ -1294,6 +2027,7 @@
 
     if (!rows.length) {
       tbody.innerHTML = "";
+      $("tableEmpty").textContent = "No channels match this filter. Clear search or switch filter buttons above.";
       $("tableEmpty").classList.remove("hidden");
       $("selectAllChannels").checked = false;
       updateSelectedCountUi();
@@ -1314,9 +2048,24 @@
         else if (typeTag === "WX") typePill = `<span class="pill pill-cyan">WX</span>`;
         else if (typeTag === "AIR") typePill = `<span class="pill pill-violet">AIR</span>`;
 
+        const modeUp = String(ch.mode || "FM").toUpperCase();
+        let modePill = `<span class="pill mono">${escHtml(ch.mode || "FM")}</span>`;
+        if (modeUp === "DMR") {
+          modePill = `<span class="pill pill-violet mono" title="Digital Mobile Radio (DMR)">DMR</span>`;
+        } else if (modeUp === "DV" || modeUp === "D-STAR" || modeUp === "DSTAR") {
+          modePill = `<span class="pill pill-cyan mono" title="D-STAR Digital Voice">D-STAR</span>`;
+        } else if (modeUp === "AM") {
+          modePill = `<span class="pill pill-amber mono">AM</span>`;
+        }
+
         const dupText = ch.is_simplex ? "Simplex" : `${ch.offsetDir} ${Number(ch.offset).toFixed(3)}`;
         let toneText = "-";
-        if (String(ch.mode || "").toUpperCase() === "DV") {
+        if (modeUp === "DMR") {
+          const ccStr = ch.colorCode !== null && ch.colorCode !== undefined ? `CC ${ch.colorCode}` : "CC ?";
+          const tsStr = ch.timeSlot ? ` TS${ch.timeSlot}` : "";
+          const tgStr = ch.dmrId ? ` · TG ${ch.dmrId}` : "";
+          toneText = `${ccStr}${tsStr}${tgStr}`;
+        } else if (modeUp === "DV") {
           toneText = ch.rpt1Call || ch.urcall || "D-STAR";
         } else if (["Tone", "TSQL"].includes(ch.toneMode) && ch.ctcss && ch.ctcss !== "None") {
           toneText = `${ch.toneMode} ${ch.ctcss}`;
@@ -1329,22 +2078,31 @@
             : ch.city && ch.state
               ? `${ch.city}, ${ch.state}`
               : ch.city || ch.comment || "-";
+        const zoneTgText = [ch.zoneName, ch.contact].filter(Boolean).join(" / ") || (ch.dmrId ? `TG ${ch.dmrId}` : "-");
+        const isDefaultTgFallback =
+          modeUp === "DMR" &&
+          (ch.dmrResolutionStatus === "UNVERIFIED_NON_BM" || ch.dmrResolutionSource === "FALLBACK");
+        const defaultTgBadge = isDefaultTgFallback
+          ? `<button type="button" class="dmr-default-tg-pill" data-dmr-customize-slot="${ch.number}" title="Using default fallback talkgroup (not on BrandMeister). Click to customize this repeater's profile.">Default TG ✎</button>`
+          : "";
         const hasCoords = Boolean(ch.lat && ch.lon);
 
         return `
-        <tr data-slot="${ch.number}" class="${isSelected ? "selected" : ""}">
+        <tr data-slot="${ch.number}" class="${isSelected ? "selected" : ""} ${isDefaultTgFallback ? "row-dmr-fallback" : ""}">
           <td class="col-chk">
             <input type="checkbox" class="ch-row-chk" data-chk-slot="${ch.number}" ${isChecked ? "checked" : ""} aria-label="Select slot ${ch.number}" />
           </td>
-          <td class="col-slot mono">${ch.number}</td>
-          <td class="col-badges">${typePill} <span class="pill mono">${escHtml(ch.mode)}</span></td>
-          <td class="col-lcd"><span class="lcd-badge">${escHtml(ch.name)}</span></td>
-          <td class="col-call mono">${escHtml(ch.callsign || "-")}</td>
-          <td class="col-freq mono freq-rx">${Number(ch.rxFreq).toFixed(5)}</td>
-          <td class="col-freq mono freq-tx">${Number(ch.txFreq).toFixed(5)}</td>
-          <td class="col-dup mono">${escHtml(dupText)}</td>
-          <td class="col-tone mono">${escHtml(toneText)}</td>
-          <td class="col-loc" title="${escHtml(locText)}">${escHtml(locText)}</td>
+          <td class="col-slot mono" data-col="slot">${ch.number}</td>
+          <td class="col-badges" data-col="badges">${typePill} ${modePill}</td>
+          <td class="col-lcd" data-col="lcd"><span class="lcd-badge">${escHtml(ch.name)}</span></td>
+          <td class="col-call mono" data-col="call">${escHtml(ch.callsign || "-")}</td>
+          <td class="col-freq mono freq-rx" data-col="rx">${Number(ch.rxFreq).toFixed(5)}</td>
+          <td class="col-freq mono freq-tx" data-col="tx">${Number(ch.txFreq).toFixed(5)}</td>
+          <td class="col-dup mono" data-col="dup">${escHtml(dupText)}</td>
+          <td class="col-tone mono" data-col="tone" title="${escHtml(toneText)}">${escHtml(toneText)}${defaultTgBadge}</td>
+          <td class="col-power mono" data-col="power">${escHtml(ch.power || "High")}</td>
+          <td class="col-zone mono" data-col="zone" title="${escHtml(zoneTgText)}">${escHtml(zoneTgText)}</td>
+          <td class="col-loc" data-col="loc" title="${escHtml(locText)}">${escHtml(locText)}</td>
           <td class="col-act">
             <div class="row-actions">
               <button type="button" class="btn btn-ghost btn-xs" data-row-action="edit" title="Edit channel (E)">Edit</button>
@@ -1356,7 +2114,127 @@
         </tr>`;
       })
       .join("");
+    applyChannelTableColumns(state.prefs.channelTableColumns);
     updateSelectedCountUi();
+  }
+
+  /**
+   * Applies visibility and pixel widths from Preferences to the main Route / Proximity / Aviation channel table.
+   */
+  function applyChannelTableColumns(rawCols) {
+    const cols = sanitizeChannelTableColumns(rawCols || state.prefs.channelTableColumns);
+    const table = $("channelsTable");
+    if (!table) return;
+    let totalVisiblePx = 42 + 184; // checkbox + sticky Actions
+    for (const def of CHANNEL_TABLE_COL_DEFS) {
+      const cfg = cols[def.key];
+      const hidden = !cfg.visible;
+      if (!hidden) totalVisiblePx += cfg.width;
+      const th = table.querySelector(`thead th[data-col="${def.key}"]`);
+      if (th) {
+        th.classList.toggle("col-hidden", hidden);
+        th.style.width = hidden ? "" : `${cfg.width}px`;
+      }
+      table.querySelectorAll(`tbody td[data-col="${def.key}"]`).forEach((td) => {
+        td.classList.toggle("col-hidden", hidden);
+        td.style.width = hidden ? "" : `${cfg.width}px`;
+      });
+    }
+    table.style.minWidth = `${Math.max(520, totalVisiblePx)}px`;
+  }
+
+  function renderPrefChannelColumnsEditor(rawCols) {
+    const container = $("prefChannelColumnsList");
+    if (!container) return;
+    const cols = sanitizeChannelTableColumns(rawCols || state.prefs.channelTableColumns);
+    container.innerHTML = CHANNEL_TABLE_COL_DEFS.map((def) => {
+      const cfg = cols[def.key];
+      return `
+        <div class="pref-col-row" data-pref-col-row="${escHtml(def.key)}">
+          <label>
+            <input type="checkbox" data-pref-col-vis="${escHtml(def.key)}" ${cfg.visible ? "checked" : ""} />
+            <span>${escHtml(def.label)}</span>
+          </label>
+          <span style="display:inline-flex; align-items:center; gap:4px;">
+            <input type="number" class="input input-sm mono pref-col-width-input" data-pref-col-width="${escHtml(def.key)}" min="44" max="600" value="${cfg.width}" aria-label="${escHtml(def.label)} width (px)" />
+            <span class="mono" style="font-size:0.8em; color:var(--text-muted);">px</span>
+          </span>
+        </div>`;
+    }).join("");
+  }
+
+  function readPrefChannelColumnsFromDom() {
+    const out = sanitizeChannelTableColumns(state.prefs.channelTableColumns);
+    for (const def of CHANNEL_TABLE_COL_DEFS) {
+      const visEl = document.querySelector(`[data-pref-col-vis="${def.key}"]`);
+      const wEl = document.querySelector(`[data-pref-col-width="${def.key}"]`);
+      if (visEl) out[def.key].visible = Boolean(visEl.checked);
+      if (wEl) {
+        const n = Number(wEl.value);
+        if (Number.isFinite(n)) out[def.key].width = Math.max(44, Math.min(600, Math.round(n)));
+      }
+    }
+    return sanitizeChannelTableColumns(out);
+  }
+
+  function initChannelColumnResizers() {
+    const table = $("channelsTable");
+    if (!table) return;
+    table.querySelectorAll("[data-col-resize]").forEach((handle) => {
+      const colKey = handle.dataset.colResize;
+      let startX = 0;
+      let startW = 100;
+      let dragging = false;
+
+      handle.addEventListener("dblclick", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const def = CHANNEL_TABLE_COL_DEFS.find((d) => d.key === colKey);
+        if (!def) return;
+        const next = sanitizeChannelTableColumns(state.prefs.channelTableColumns);
+        next[colKey].width = def.defaultWidth;
+        state.prefs.channelTableColumns = next;
+        applyChannelTableColumns(next);
+        void api("/api/preferences", {
+          method: "PUT",
+          body: JSON.stringify({ channelTableColumns: next }),
+        }).catch(() => {});
+      });
+
+      handle.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const th = handle.closest("th[data-col]");
+        if (!th) return;
+        dragging = true;
+        startX = e.clientX;
+        startW = Math.round(th.getBoundingClientRect().width) || state.prefs.channelTableColumns?.[colKey]?.width || 100;
+        handle.classList.add("resizing");
+        handle.setPointerCapture(e.pointerId);
+      });
+
+      handle.addEventListener("pointermove", (e) => {
+        if (!dragging) return;
+        const nextW = Math.max(44, Math.min(600, Math.round(startW + (e.clientX - startX))));
+        const next = sanitizeChannelTableColumns(state.prefs.channelTableColumns);
+        next[colKey].width = nextW;
+        state.prefs.channelTableColumns = next;
+        applyChannelTableColumns(next);
+      });
+
+      const finishResize = () => {
+        if (!dragging) return;
+        dragging = false;
+        handle.classList.remove("resizing");
+        const next = sanitizeChannelTableColumns(state.prefs.channelTableColumns);
+        void api("/api/preferences", {
+          method: "PUT",
+          body: JSON.stringify({ channelTableColumns: next }),
+        }).catch(() => {});
+      };
+      handle.addEventListener("pointerup", finishResize);
+      handle.addEventListener("pointercancel", finishResize);
+    });
   }
 
   /**
@@ -1388,6 +2266,8 @@
     );
     const gmrsChk = $("chkTargetGmrsStd");
     const includeGmrsStd = gmrsChk ? gmrsChk.checked : false;
+    const callingChk = $("chkTargetCalling");
+    const includeCalling = callingChk ? callingChk.checked : undefined;
 
     try {
       const updated = await api("/api/codeplug/update", {
@@ -1399,6 +2279,7 @@
           modes,
           changed,
           include_gmrs_std: includeGmrsStd,
+          ...(includeCalling !== undefined ? { include_calling: includeCalling } : {}),
           radio_changed: radioChanged,
         }),
       });
@@ -1451,11 +2332,32 @@
   async function expandDmrTalkgroups() {
     if (!state.activePlan) return;
     try {
-      const updated = await api("/api/codeplug/expand-dmr", { method: "POST" });
+      const routeZone = ($("dmrRouteZoneOverride")?.value || "").trim();
+      const updated = await api("/api/codeplug/expand-dmr", {
+        method: "POST",
+        body: JSON.stringify(routeZone ? { dmr_zone: routeZone } : {}),
+      });
+      state.dmrArtifacts = updated.dmr_artifacts || updated.active_plan?.dmr_artifacts || null;
       renderActivePlan(updated);
+      // Auto-select Linked DMR Bundle (ZIP) in the main export bar for DMR CPS radios
+      const spec = state.activePlan?.radio_spec || {};
+      const expSel = $("exportProgrammerSelect");
+      if (expSel && spec.dmr?.limits) {
+        expSel.value = "DMR_BUNDLE_BTECH";
+        syncExportSplitByBandUi();
+      }
+      if (!$("dmrStudioBackdrop")?.classList.contains("hidden")) {
+        renderDmrArtifactsView();
+      }
       toast(updated.message || "DMR talkgroups expanded", "success");
+      const fallbackCount = (state.dmrArtifacts?.resolutions || []).filter(
+        (r) => r.status === "UNVERIFIED_NON_BM" || r.source === "FALLBACK"
+      ).length;
+      if (fallbackCount > 0) {
+        openDmrFallbackDialog(state.dmrArtifacts);
+      }
     } catch (err) {
-      toast(`DMR expansion failed: ${err.message}`, "error");
+      toast(`DMR expansion failed: ${err.message}`, "error", err);
     }
   }
 
@@ -1474,12 +2376,21 @@
   }
 
   /**
-   * Syncs Export button label/tooltip with the Split by Band toggle.
+   * Syncs Export button label/tooltip with the selected export format and Split by Band toggle.
    */
   function syncExportSplitByBandUi() {
     const splitChk = $("chkExportSplitByBand");
+    const splitWrap = $("exportSplitBandWrap");
+    const prog = $("exportProgrammerSelect")?.value || "";
     const btn = $("btnPlanExportCsv");
     if (!btn) return;
+    const isDmrBundle = prog === "DMR_BUNDLE_BTECH" || prog === "DMR_BUNDLE_OPENGD77";
+    if (splitWrap) splitWrap.classList.toggle("hidden", isDmrBundle);
+    if (isDmrBundle) {
+      btn.textContent = "⬇ Export DMR ZIP";
+      btn.title = "Download linked DMR CPS ZIP bundle (Channels + Talkgroup Contacts + Zones + RX Group Lists)";
+      return;
+    }
     const isSplit = Boolean(splitChk && splitChk.checked);
     btn.textContent = isSplit ? "⬇ Export Band CSVs" : "⬇ Export CSV";
     btn.title = isSplit
@@ -1488,11 +2399,15 @@
   }
 
   /**
-   * Exports active CSV (or one consecutively numbered CSV per band when Split by Band is checked).
+   * Exports active CSV, per-band CSVs, or a linked DMR CPS ZIP bundle directly from the main Export bar.
    */
   async function exportActiveCsv() {
     if (!state.activePlan) return;
     const programmer = $("exportProgrammerSelect").value;
+    if (programmer === "DMR_BUNDLE_BTECH" || programmer === "DMR_BUNDLE_OPENGD77") {
+      await exportDmrCpsBundleZip(programmer === "DMR_BUNDLE_OPENGD77" ? "OPENGD77" : "BTECH_CPS");
+      return;
+    }
     const filename = $("exportFilenameInput").value.trim() || "codeplug.csv";
     const splitByBand = Boolean($("chkExportSplitByBand")?.checked);
 
@@ -1556,7 +2471,7 @@
         toast(`Exported ${outName} (${programmer}) & saved to ./exports/`, "success");
       }
     } catch (err) {
-      toast(`Export failed: ${err.message}`, "error");
+      toast(`Export failed: ${err.message}`, "error", err);
     }
   }
 
@@ -1588,21 +2503,40 @@
       }
     }
 
-    const tm = $("editChToneMode").value;
+    const modeUp = String($("editChMode").value || "").toUpperCase();
+    const isDmr = modeUp === "DMR";
+    const tmEl = $("editChToneMode");
     const tv = $("editChToneVal");
-    if (tm === "None") {
+    if (isDmr) {
+      tmEl.value = "None";
+      tmEl.disabled = true;
       tv.value = "None";
       tv.readOnly = true;
     } else {
-      tv.readOnly = false;
-      if (!tv.value || tv.value === "None") {
-        tv.value = tm === "DCS" ? "023" : "100.0";
+      tmEl.disabled = false;
+      const tm = tmEl.value;
+      if (tm === "None") {
+        tv.value = "None";
+        tv.readOnly = true;
+      } else {
+        tv.readOnly = false;
+        if (!tv.value || tv.value === "None") {
+          tv.value = tm === "DCS" ? "023" : "100.0";
+        }
+      }
+    }
+
+    const dmrSection = $("editChDmrSection");
+    if (dmrSection) {
+      dmrSection.classList.toggle("hidden", !isDmr);
+      if (isDmr && $("editChColorCode") && $("editChColorCode").value === "") {
+        $("editChColorCode").value = "1";
       }
     }
 
     const dstarSection = $("editChDstarSection");
     if (dstarSection) {
-      const isDv = String($("editChMode").value || "").toUpperCase() === "DV";
+      const isDv = modeUp === "DV";
       dstarSection.classList.toggle("hidden", !isDv);
       if (isDv) {
         const prefUr = (state.prefs && state.prefs.defaultDstarUrcall) || "CQCQCQ";
@@ -1681,6 +2615,16 @@
           : "None";
     $("editChCity").value = ch.city || "";
     $("editChState").value = ch.state || "";
+    if ($("editChColorCode")) {
+      $("editChColorCode").value =
+        ch.colorCode !== null && ch.colorCode !== undefined ? String(ch.colorCode) : "1";
+    }
+    if ($("editChTimeSlot")) {
+      $("editChTimeSlot").value = Number(ch.timeSlot) === 2 ? "2" : "1";
+    }
+    if ($("editChDmrRepeaterId")) $("editChDmrRepeaterId").value = ch.dmrRepeaterId || "";
+    if ($("editChDmrId")) $("editChDmrId").value = ch.dmrId || "";
+    if ($("editChContact")) $("editChContact").value = ch.contact || "";
     if ($("editChUrcall")) $("editChUrcall").value = ch.urcall || "";
     if ($("editChRpt1")) $("editChRpt1").value = ch.rpt1Call || "";
     if ($("editChRpt2")) $("editChRpt2").value = ch.rpt2Call || "";
@@ -1697,6 +2641,15 @@
         ch.dvCode !== null && ch.dvCode !== undefined
           ? String(ch.dvCode)
           : String(state.prefs?.defaultDstarDvCode ?? 0);
+    }
+    const zbProf = state.activePlan.zone_bank_profile || { label: "Zone", maxNameLength: 16 };
+    if ($("editChZoneLabel")) {
+      $("editChZoneLabel").textContent = `${zbProf.label} (Optional — comma-separated for multiple, max ${zbProf.maxNameLength} chars each)`;
+    }
+    if ($("editChZoneName")) {
+      $("editChZoneName").value = ch.zoneName || "";
+      $("editChZoneName").maxLength = 120;
+      $("editChZoneName").placeholder = `Leave blank or enter one or more ${zbProf.label} names (e.g. Calling, East TX)`;
     }
     $("editChComment").value = ch.comment || "";
 
@@ -1767,25 +2720,39 @@
     const rowsHtml = (report.channels || [])
       .map((ch) => {
         const dup = ch.is_simplex ? "Simplex" : `${ch.offsetDir}${Number(ch.offset).toFixed(3)}`;
-        const tone =
-          ["Tone", "TSQL"].includes(ch.toneMode) && ch.ctcss !== "None"
-            ? `${ch.toneMode} ${ch.ctcss}`
-            : ["DCS", "DTCS"].includes(ch.toneMode) && ch.dcs !== "None"
-              ? `DCS ${ch.dcs}`
-              : "CSQ";
-        const loc =
+        const modeUp = String(ch.mode || "FM").toUpperCase();
+        let tone = "CSQ";
+        if (modeUp === "DMR") {
+          const ccPart = ch.colorCode !== null && ch.colorCode !== undefined ? `CC ${ch.colorCode}` : "CC ?";
+          const tsPart = ch.timeSlot ? ` TS${ch.timeSlot}` : "";
+          const tgPart = ch.dmrId ? ` TG ${ch.dmrId}` : "";
+          tone = `${ccPart}${tsPart}${tgPart}`;
+        } else if (modeUp === "DV" || modeUp === "D-STAR" || modeUp === "DSTAR") {
+          tone = [ch.rpt1Call?.trim(), ch.urcall?.trim()].filter(Boolean).join(" / ") || "D-STAR";
+        } else if (["Tone", "TSQL"].includes(ch.toneMode) && ch.ctcss !== "None") {
+          tone = `${ch.toneMode} ${ch.ctcss}`;
+        } else if (["DCS", "DTCS"].includes(ch.toneMode) && ch.dcs !== "None") {
+          tone = `DCS ${ch.dcs}`;
+        } else if (modeUp === "AM") {
+          tone = "AM";
+        }
+        const zoneContact = [ch.zoneName, ch.contact].filter(Boolean).join(" / ");
+        const locBase =
           (ch.specialType === "AVIATION" || ch.band === "Airband") && ch.comment
             ? ch.comment
             : ch.city && ch.state
               ? `${ch.city}, ${ch.state}`
               : ch.city || ch.comment || "-";
+        const loc = zoneContact ? `${zoneContact} — ${locBase}` : locBase;
         return `
           <tr>
             <td class="mono">${ch.number}</td>
             <td class="mono"><strong>${escHtml(ch.name)}</strong></td>
             <td class="mono">${escHtml(ch.callsign || "-")}</td>
             <td class="mono">${Number(ch.rxFreq).toFixed(4)}</td>
+            <td class="mono">${Number(ch.txFreq).toFixed(4)}</td>
             <td class="mono">${escHtml(dup)}</td>
+            <td class="mono">${escHtml(ch.power || "High")}</td>
             <td class="mono">${escHtml(tone)}</td>
             <td class="mono">${escHtml(ch.mode)}</td>
             <td>${escHtml(loc)}</td>
@@ -1797,7 +2764,7 @@
       <div class="print-card-header">
         <h2 style="margin:0 0 4px 0;">RadioPlanner Channel Listing — ${escHtml(report.name)}</h2>
         <div class="mono" style="font-size:9pt;">
-          Target: ${escHtml(report.radio)} | Mode: ${escHtml(report.mode)} | Operator: ${escHtml(report.operator)} | Generated: ${escHtml(report.generated_at)}
+          Target: ${escHtml(report.radio)} | Mode: ${escHtml(report.mode)}${report.scope_label ? ` | ${escHtml(report.scope_label)}` : ""} | Operator: ${escHtml(report.operator)} | Generated: ${escHtml(report.generated_at)}
         </div>
         ${report.coverage ? `<div style="font-size:9pt; margin-top:2px;">Coverage: ${escHtml(report.coverage)}</div>` : ""}
       </div>
@@ -1808,10 +2775,12 @@
             <th>LCD Name</th>
             <th>Callsign</th>
             <th>RX (MHz)</th>
+            <th>TX (MHz)</th>
             <th>Duplex</th>
-            <th>Tone / DCS</th>
+            <th>Pwr</th>
+            <th>Tone / CC / RPT</th>
             <th>Mode</th>
-            <th>Location / Notes</th>
+            <th>Zone / Location</th>
           </tr>
         </thead>
         <tbody>${rowsHtml}</tbody>
@@ -1851,12 +2820,52 @@
   }
 
   /**
-   * Opens plan report modal asynchronously.
+   * Opens plan report modal asynchronously, honoring checked/selected rows or active filters when applicable.
+   * @param requestedScope — optional override: "selected" | "filtered" | "all".
    */
-  async function openPlanReportModal() {
+  async function openPlanReportModal(requestedScope = null) {
     if (!state.activePlan) return;
+    const allChannels = state.activePlan.codeplug?.channels || [];
+    const filteredChannels = getFilteredChannels();
+    const checkedArr = Array.from(state.checkedSlots).filter((slot) => allChannels.some((c) => c.number === slot));
+    const isFiltered = filteredChannels.length !== allChannels.length;
+
+    let scope = requestedScope;
+    if (!scope) {
+      if (checkedArr.length > 0) scope = "selected";
+      else if (isFiltered) scope = "filtered";
+      else scope = "all";
+    }
+    if (scope === "selected" && checkedArr.length === 0) scope = "all";
+    if (scope === "filtered" && filteredChannels.length === 0) scope = "all";
+    state.reportScope = scope;
+
+    const scopeSel = $("reportScopeSelect");
+    if (scopeSel) {
+      const optSel = scopeSel.querySelector('option[value="selected"]');
+      const optFilt = scopeSel.querySelector('option[value="filtered"]');
+      const optAll = scopeSel.querySelector('option[value="all"]');
+      if (optAll) optAll.textContent = `All Channels (${allChannels.length})`;
+      if (optFilt) optFilt.textContent = `Filtered View (${filteredChannels.length})`;
+      if (optSel) {
+        optSel.textContent = `Selected Checked Rows (${checkedArr.length})`;
+        optSel.disabled = checkedArr.length === 0;
+      }
+      scopeSel.value = scope;
+    }
+
+    const params = new URLSearchParams();
+    if (scope === "selected" && checkedArr.length > 0) {
+      params.set("slots", checkedArr.sort((a, b) => a - b).join(","));
+      params.set("scope", "selected");
+    } else if (scope === "filtered" && filteredChannels.length > 0 && filteredChannels.length < allChannels.length) {
+      params.set("slots", filteredChannels.map((c) => c.number).join(","));
+      params.set("scope", "filtered");
+    }
+    const reportUrl = params.toString() ? `/api/codeplug/report?${params.toString()}` : "/api/codeplug/report";
+
     try {
-      const report = await api("/api/codeplug/report");
+      const report = await api(reportUrl);
       state.activeReport = report;
       state.reportDrafts = {
         full: report.text || "",
@@ -1866,6 +2875,7 @@
       $("reportModePill").textContent = report.mode;
       $("reportMetaStrip").innerHTML = `
         <span>Radio: <strong>${escHtml(report.radio)}</strong></span>
+        <span>Scope: <strong>${escHtml(report.scope_label || "All Channels")}</strong></span>
         <span>Programmer: <strong class="mono">${escHtml(report.programmer)}</strong></span>
         <span>LCD: <strong class="mono">${report.lcd_limit} chars</strong></span>
         <span>Operator: <strong class="mono">${escHtml(report.operator)}</strong></span>
@@ -1873,7 +2883,7 @@
       `;
       const k = report.kpis || {};
       $("reportKpiGrid").innerHTML = `
-        <div class="report-kpi-card"><span class="report-kpi-label">Total Channels</span><span class="report-kpi-value">${k.total_channels ?? 0}</span></div>
+        <div class="report-kpi-card"><span class="report-kpi-label">Listed Channels</span><span class="report-kpi-value">${k.total_channels ?? 0}</span></div>
         <div class="report-kpi-card"><span class="report-kpi-label">Memory Used</span><span class="report-kpi-value">${k.capacity_pct ?? 0}%</span></div>
         <div class="report-kpi-card"><span class="report-kpi-label">Repeaters</span><span class="report-kpi-value">${k.repeaters ?? 0}</span></div>
         <div class="report-kpi-card"><span class="report-kpi-label">Simplex</span><span class="report-kpi-value">${k.simplex ?? 0}</span></div>
@@ -1883,7 +2893,7 @@
       setReportView(state.reportView || "full", false);
       $("planReportBackdrop").classList.remove("hidden");
     } catch (err) {
-      toast(`Could not load report: ${err.message}`, "error");
+      toast(`Could not load report: ${err.message}`, "error", err);
     }
   }
 
@@ -2751,6 +3761,26 @@
     if ($("prefDefaultCorridorWidth")) $("prefDefaultCorridorWidth").value = String(state.prefs.defaultCorridorWidthMiles || 25);
     if ($("prefDefaultProximityRadius")) $("prefDefaultProximityRadius").value = String(state.prefs.defaultProximityRadiusMiles || 50);
     if ($("prefDefaultDmrTgs")) $("prefDefaultDmrTgs").value = state.prefs.defaultDmrTalkgroups || "Local 9=9:2,Parrot=9990:2,Statewide=3148:1,USA Nationwide=3100:1,TAC 310=310:1";
+    if ($("prefAutoExpandDmr")) $("prefAutoExpandDmr").checked = Boolean(state.prefs.autoExpandDmr);
+    if ($("prefAutoIncludeHotspot")) $("prefAutoIncludeHotspot").checked = Boolean(state.prefs.autoIncludeHotspot);
+    if ($("prefDmrOverridesFile")) $("prefDmrOverridesFile").value = state.prefs.dmrOverridesFile || "dmr_overrides.yaml";
+    if ($("prefDmrZoneStrategy")) $("prefDmrZoneStrategy").value = state.prefs.dmrZoneStrategy || "per_repeater";
+    if ($("prefDmrDefaultZone")) $("prefDmrDefaultZone").value = state.prefs.dmrDefaultZoneName || "DMR Route";
+    if ($("prefDmrZoneTemplate")) $("prefDmrZoneTemplate").value = state.prefs.dmrZoneNameTemplate || "{callsign} {freq}";
+    if ($("prefBmDmrId")) $("prefBmDmrId").value = state.prefs.bmHotspotDmrId || state.prefs.hotspotDmrId || "";
+    if ($("prefTgifDmrId")) $("prefTgifDmrId").value = state.prefs.tgifHotspotDmrId || "";
+    if ($("prefHotspotNetwork")) $("prefHotspotNetwork").value = state.prefs.hotspotNetwork || "BRANDMEISTER";
+    if ($("prefHotspotMode")) $("prefHotspotMode").value = state.prefs.hotspotMode || "simplex";
+    const hsRx = state.prefs.hotspotRxFreqMhz ?? state.prefs.hotspotFreqMhz ?? 438.8;
+    const hsTx = state.prefs.hotspotMode === "duplex" ? (state.prefs.hotspotTxFreqMhz ?? hsRx) : hsRx;
+    if ($("prefHotspotFreq")) $("prefHotspotFreq").value = String(hsRx);
+    if ($("prefHotspotTxFreq")) {
+      $("prefHotspotTxFreq").value = String(hsTx);
+      $("prefHotspotTxFreq").disabled = (state.prefs.hotspotMode || "simplex") === "simplex";
+    }
+    if ($("prefHotspotPower")) $("prefHotspotPower").value = state.prefs.hotspotPower || "Low";
+    if ($("prefHotspotCc")) $("prefHotspotCc").value = String(state.prefs.hotspotColorCode ?? 1);
+    if ($("prefHotspotPrefixes")) $("prefHotspotPrefixes").value = formatNetworkPrefixesStr(state.prefs.hotspotNetworkPrefixes);
     if ($("prefDstarUrcall")) $("prefDstarUrcall").value = state.prefs.defaultDstarUrcall || "CQCQCQ";
     if ($("prefDstarRpt2Mode")) $("prefDstarRpt2Mode").value = state.prefs.defaultDstarRpt2Mode || "GATEWAY";
     if ($("prefDstarDigitalSquelch")) $("prefDstarDigitalSquelch").value = state.prefs.defaultDstarDigitalSquelch || "Off";
@@ -2761,10 +3791,22 @@
         "Use Reflector=CQCQCQ,Info=       I,Echo=       E,Unlink=       U,REF030C=REF030CL,REF001C=REF001CL";
     }
     if ($("prefDefaultExportsDir")) $("prefDefaultExportsDir").value = state.prefs.defaultExportsDir || "";
+    if ($("prefCacheDir")) $("prefCacheDir").value = state.prefs.cacheDir || "";
+    if ($("prefEffectiveCacheDirHint")) {
+      $("prefEffectiveCacheDirHint").textContent = `Active cache: ${state.prefs.effectiveCacheDir || "(OS user cache)"} (radioid/, brandmeister/, repeaterbook/)`;
+    }
+    const canPickDir = Boolean(window.desktopApi && typeof window.desktopApi.selectDirectory === "function");
+    if ($("btnBrowseExportsDir")) $("btnBrowseExportsDir").classList.toggle("hidden", !canPickDir);
+    if ($("btnBrowseCacheDir")) $("btnBrowseCacheDir").classList.toggle("hidden", !canPickDir);
+    renderPrefChannelColumnsEditor(state.prefs.channelTableColumns);
     $("prefWebPort").value = String(state.prefs.webPort || 8000);
 
-    $("prefRbKey").value = "";
-    $("prefRbKeyStatus").textContent = state.prefs.repeaterBookApiKeySet ? "Configured" : "Not Set";
+    syncSecretFieldIndicator(
+      "prefRbKey",
+      "prefRbKeyStatus",
+      state.prefs.repeaterBookApiKeySet,
+      "Enter new key to save or update (e.g. rbuapp_...)"
+    );
     if ($("prefRbUserAgent")) {
       $("prefRbUserAgent").value = state.prefs.repeaterBookUserAgent || "";
       if (state.prefs.defaultRepeaterBookUserAgent) {
@@ -2773,13 +3815,38 @@
     }
     $("prefClearRbKey").checked = false;
     $("rbTestBanner")?.classList.add("hidden");
+    renderVerificationPill("rbStatusPill", state.prefs.repeaterBookStatus || "unverified");
     $("prefRadioIdUser").value = state.prefs.radioIdUsername || "";
-    $("prefRadioIdKey").value = "";
-    $("prefRadioIdKeyStatus").textContent = state.prefs.radioIdApiKeySet ? "Configured" : "Not Set";
+    syncSecretFieldIndicator("prefRadioIdKey", "prefRadioIdKeyStatus", state.prefs.radioIdApiKeySet, "Enter new key to save");
     $("prefClearRadioIdKey").checked = false;
+    $("radioIdTestBanner")?.classList.add("hidden");
+    renderVerificationPill("radioIdStatusPill", state.prefs.radioIdStatus || "unverified");
+    syncSecretFieldIndicator(
+      "prefBmKey",
+      "prefBmKeyStatus",
+      state.prefs.brandMeisterApiKeySet,
+      "Enter BrandMeister SelfCare v2 API key"
+    );
+    $("prefClearBmKey").checked = false;
+    $("bmTestBanner")?.classList.add("hidden");
+    renderVerificationPill("bmStatusPill", state.prefs.brandMeisterStatus || "unverified");
+    syncSecretFieldIndicator(
+      "prefTgifKey",
+      "prefTgifKeyStatus",
+      state.prefs.tgifApiKeySet,
+      "Enter TGIF Static TG API token"
+    );
+    $("prefClearTgifKey").checked = false;
+    $("tgifTestBanner")?.classList.add("hidden");
+    renderVerificationPill("tgifStatusPill", state.prefs.tgifStatus || "unverified");
+    document.querySelectorAll("[data-toggle-secret]").forEach((btn) => {
+      const input = $(btn.dataset.toggleSecret);
+      if (input) input.type = "password";
+      btn.textContent = "Show";
+      btn.setAttribute("aria-pressed", "false");
+    });
     $("prefQrzUser").value = state.prefs.qrzUsername || "";
-    $("prefQrzPass").value = "";
-    $("prefQrzStatus").textContent = state.prefs.qrzConfigured ? "Configured" : "Not Set";
+    syncSecretFieldIndicator("prefQrzPass", "prefQrzStatus", state.prefs.qrzConfigured, "Enter password to save");
     $("prefClearQrzPass").checked = false;
     renderQrzStatusPill(state.prefs.qrzStatus || (state.prefs.qrzVerified ? "verified" : "unverified"));
     $("qrzTestBanner").classList.add("hidden");
@@ -2831,7 +3898,7 @@
     try {
       return await api(`/api/lookup/${encodeURIComponent(clean)}`);
     } catch (err) {
-      toast(`Lookup failed: ${err.message}`, "error");
+      toast(`Lookup failed: ${err.message}`, "error", err);
       return null;
     }
   }
@@ -2869,8 +3936,29 @@
       const states = data.states || [];
       $("nwsStatesPill").textContent = states.length ? states.join(", ") : "NONE";
       if (!data.online) {
-        $("nwsMetaLine").textContent = data.error || "Offline / NWS unreachable";
-        listEl.innerHTML = `<div class="notice-banner warning">${escHtml(data.error || "Could not reach api.weather.gov.")}</div>`;
+        const msg = data.error || "Could not reach api.weather.gov.";
+        $("nwsMetaLine").textContent = msg;
+        listEl.innerHTML = `<div class="notice-banner warning">${escHtml(msg)}</div>`;
+        handleServiceFailure({
+          title: "NWS Weather Alerts Unavailable",
+          message: msg,
+          context: "NWS Weather Alerts Modal (GET /api/nws/plan-alerts)",
+          diagnostic: data.diagnostic || {
+            serviceId: "nws",
+            serviceName: "NWS Weather Alerts",
+            category: "transient_target_outage",
+            isTransient: true,
+            canContinueWithoutService: true,
+            continueFallbackNote: "You can continue without live NWS Alerts — NOAA Weather Radio frequencies are still included in your codeplug.",
+          },
+          details: {
+            url: "https://api.weather.gov/alerts/active",
+            method: "GET",
+            endpoint: "/api/nws/plan-alerts",
+            states: states.join(", ") || "none",
+          },
+          onRetry: fetchNwsPlanAlerts,
+        });
         return;
       }
       $("nwsMetaLine").textContent = `${data.count || 0} active alert(s) • Updated ${data.fetched_at || ""}`;
@@ -2897,6 +3985,10 @@
     } catch (err) {
       $("nwsMetaLine").textContent = `Error: ${err.message}`;
       listEl.innerHTML = `<div class="notice-banner warning">${escHtml(err.message)}</div>`;
+      showErrorDialog("NWS Weather Alerts Error", err.message, {
+        context: "NWS Weather Alerts Modal",
+        details: err.diagnosticDetails || { endpoint: "/api/nws/plan-alerts", method: "GET" },
+      });
     }
   }
 
@@ -2928,9 +4020,165 @@
       });
       banner.className = `qrz-test-banner ${res.ok ? "ok" : "err"}`;
       banner.textContent = res.message || (res.ok ? "RepeaterBook API key verified" : "RepeaterBook API key test failed");
+      state.prefs.repeaterBookStatus = res.repeaterBookStatus || (res.ok ? "verified" : state.prefs.repeaterBookStatus || "unverified");
+      renderVerificationPill("rbStatusPill", state.prefs.repeaterBookStatus);
+      if (!res.ok) {
+        handleServiceFailure({
+          title: "RepeaterBook API Key Verification Failed",
+          message: banner.textContent,
+          context: "Preferences → RepeaterBook → Test RepeaterBook Key",
+          help: res.help,
+          diagnostic: res.diagnostic,
+          details: {
+            url: res.url,
+            method: res.method || "GET",
+            httpStatus: res.httpStatus,
+            errorCode: res.errorCode,
+            errorCause: res.errorCause,
+            userAgent: res.userAgent,
+          },
+          onRetry: testRepeaterBookKey,
+        });
+      }
     } catch (err) {
       banner.className = "qrz-test-banner err";
       banner.textContent = `RepeaterBook test failed: ${err.message}`;
+      showErrorDialog("RepeaterBook API Test Error", banner.textContent, {
+        context: "Preferences → RepeaterBook → Test RepeaterBook Key",
+        details: err.diagnosticDetails || { endpoint: "/api/preferences/test-repeaterbook", method: "POST" },
+      });
+    }
+  }
+
+  async function testRadioIdCredentials() {
+    const banner = $("radioIdTestBanner");
+    if (!banner) return;
+    banner.className = "qrz-test-banner";
+    banner.textContent = "Testing RadioID.net API...";
+    banner.classList.remove("hidden");
+    try {
+      const res = await api("/api/preferences/test-radioid", {
+        method: "POST",
+        body: JSON.stringify({
+          radioIdUsername: $("prefRadioIdUser")?.value.trim() || undefined,
+          radioIdApiKey: $("prefRadioIdKey")?.value.trim() || null,
+        }),
+      });
+      banner.className = `qrz-test-banner ${res.ok ? "ok" : "err"}`;
+      banner.textContent = res.message || (res.ok ? "RadioID.net verified" : "RadioID.net test failed");
+      state.prefs.radioIdStatus = res.radioIdStatus || (res.ok ? "verified" : state.prefs.radioIdStatus || "unverified");
+      renderVerificationPill("radioIdStatusPill", state.prefs.radioIdStatus);
+      if (!res.ok) {
+        handleServiceFailure({
+          title: "RadioID.net Verification Failed",
+          message: banner.textContent,
+          context: "Preferences → DMR → Test RadioID.net",
+          help: res.help,
+          diagnostic: res.diagnostic,
+          details: {
+            url: res.url,
+            method: res.method || "GET",
+            httpStatus: res.status,
+            errorCause: res.errorCause,
+          },
+          onRetry: testRadioIdCredentials,
+        });
+      }
+    } catch (err) {
+      banner.className = "qrz-test-banner err";
+      banner.textContent = `RadioID.net test failed: ${err.message}`;
+      showErrorDialog("RadioID.net Test Error", banner.textContent, {
+        context: "Preferences → DMR → Test RadioID.net",
+        details: err.diagnosticDetails || { endpoint: "/api/preferences/test-radioid", method: "POST" },
+      });
+    }
+  }
+
+  async function testBrandMeisterKey() {
+    const banner = $("bmTestBanner");
+    if (!banner) return;
+    banner.className = "qrz-test-banner";
+    banner.textContent = "Testing BrandMeister API v2 key...";
+    banner.classList.remove("hidden");
+    try {
+      const res = await api("/api/preferences/test-brandmeister", {
+        method: "POST",
+        body: JSON.stringify({
+          brandMeisterApiKey: $("prefBmKey")?.value.trim() || null,
+          bmHotspotDmrId: $("prefBmDmrId")?.value.trim() || undefined,
+        }),
+      });
+      banner.className = `qrz-test-banner ${res.ok ? "ok" : "err"}`;
+      banner.textContent = res.message || (res.ok ? "BrandMeister API key verified" : "BrandMeister key test failed");
+      state.prefs.brandMeisterStatus = res.brandMeisterStatus || (res.ok ? "verified" : state.prefs.brandMeisterStatus || "unverified");
+      renderVerificationPill("bmStatusPill", state.prefs.brandMeisterStatus);
+      if (!res.ok) {
+        handleServiceFailure({
+          title: "BrandMeister API Key Verification Failed",
+          message: banner.textContent,
+          context: "Preferences → DMR → BrandMeister (API v2) → Test BrandMeister Key",
+          help: res.help,
+          diagnostic: res.diagnostic,
+          details: {
+            url: res.url,
+            method: res.method || "GET",
+            httpStatus: res.status,
+            errorCause: res.errorCause,
+          },
+          onRetry: testBrandMeisterKey,
+        });
+      }
+    } catch (err) {
+      banner.className = "qrz-test-banner err";
+      banner.textContent = `BrandMeister test failed: ${err.message}`;
+      showErrorDialog("BrandMeister API Test Error", banner.textContent, {
+        context: "Preferences → DMR → BrandMeister (API v2) → Test BrandMeister Key",
+        details: err.diagnosticDetails || { endpoint: "/api/preferences/test-brandmeister", method: "POST" },
+      });
+    }
+  }
+
+  async function testTgifKey() {
+    const banner = $("tgifTestBanner");
+    if (!banner) return;
+    banner.className = "qrz-test-banner";
+    banner.textContent = "Testing TGIF Static Talkgroups API v1 key...";
+    banner.classList.remove("hidden");
+    try {
+      const res = await api("/api/preferences/test-tgif", {
+        method: "POST",
+        body: JSON.stringify({
+          tgifApiKey: $("prefTgifKey")?.value.trim() || null,
+          tgifHotspotDmrId: $("prefTgifDmrId")?.value.trim() || undefined,
+        }),
+      });
+      banner.className = `qrz-test-banner ${res.ok ? "ok" : "err"}`;
+      banner.textContent = res.message || (res.ok ? "TGIF API key verified" : "TGIF key test failed");
+      state.prefs.tgifStatus = res.tgifStatus || (res.ok ? "verified" : state.prefs.tgifStatus || "unverified");
+      renderVerificationPill("tgifStatusPill", state.prefs.tgifStatus);
+      if (!res.ok) {
+        handleServiceFailure({
+          title: "TGIF Network API Key Verification Failed",
+          message: banner.textContent,
+          context: "Preferences → DMR → TGIF Network (API v1) → Test TGIF Key",
+          help: res.help,
+          diagnostic: res.diagnostic,
+          details: {
+            url: res.url,
+            method: res.method || "GET",
+            httpStatus: res.status,
+            errorCause: res.errorCause,
+          },
+          onRetry: testTgifKey,
+        });
+      }
+    } catch (err) {
+      banner.className = "qrz-test-banner err";
+      banner.textContent = `TGIF test failed: ${err.message}`;
+      showErrorDialog("TGIF API Test Error", banner.textContent, {
+        context: "Preferences → DMR → TGIF Network (API v1) → Test TGIF Key",
+        details: err.diagnosticDetails || { endpoint: "/api/preferences/test-tgif", method: "POST" },
+      });
     }
   }
 
@@ -2958,14 +4206,17 @@
         });
         if (saved?.preferences) {
           applySavedPrefs(saved.preferences);
-          $("prefQrzPass").value = "";
-          $("prefQrzStatus").textContent = state.prefs.qrzConfigured ? "Configured" : "Not Set";
+          syncSecretFieldIndicator("prefQrzPass", "prefQrzStatus", state.prefs.qrzConfigured, "Enter password to save");
           $("prefClearQrzPass").checked = false;
         }
       } catch (err) {
         banner.className = "qrz-test-banner err";
         banner.textContent = `Could not save credentials: ${err.message}`;
         renderQrzStatusPill("invalid");
+        showErrorDialog("QRZ Credential Save Failed", banner.textContent, {
+          context: "Preferences → QRZ Lookup → Save before Test",
+          details: err.diagnosticDetails || { endpoint: "/api/preferences", method: "PUT" },
+        });
         return;
       }
     }
@@ -2981,6 +4232,22 @@
       state.prefs.qrzStatus = res.ok ? "verified" : "invalid";
       renderQrzStatusPill(state.prefs.qrzStatus);
       updateLookupSourcePill();
+      if (!res.ok) {
+        handleServiceFailure({
+          title: "QRZ XML Login Failed",
+          message: banner.textContent,
+          context: "Preferences → QRZ Lookup → Test QRZ Login",
+          help: res.help,
+          diagnostic: res.diagnostic,
+          details: {
+            url: res.url,
+            method: res.method || "GET",
+            httpStatus: res.status,
+            errorCause: res.errorCause,
+          },
+          onRetry: testQrzCredentials,
+        });
+      }
     } catch (err) {
       banner.className = "qrz-test-banner err";
       banner.textContent = `QRZ test failed: ${err.message}`;
@@ -2988,6 +4255,10 @@
       state.prefs.qrzStatus = "invalid";
       renderQrzStatusPill("invalid");
       updateLookupSourcePill();
+      showErrorDialog("QRZ XML Login Error", banner.textContent, {
+        context: "Preferences → QRZ Lookup → Test QRZ Login",
+        details: err.diagnosticDetails || { endpoint: "/api/preferences/test-qrz", method: "POST" },
+      });
     }
   }
 
@@ -3275,11 +4546,15 @@
     "templateEditorBackdrop",
     "templateImportBackdrop",
     "radioEditorBackdrop",
+    "dmrStudioBackdrop",
     "saveRecipeBackdrop",
     "saveRecipeAsTemplateBackdrop",
     "nwsAlertsBackdrop",
     "shortcutsBackdrop",
     "recipesDrawerBackdrop",
+    "serviceNoticeBackdrop",
+    "dmrFallbackModalBackdrop",
+    "zonesBanksModalBackdrop",
   ];
 
   /**
@@ -3300,6 +4575,574 @@
     $("btnToggleRecipes")?.classList.remove("active");
     $("btnToggleTemplates")?.classList.remove("active");
     $("btnToggleRadios")?.classList.remove("active");
+    $("btnToggleDmrStudio")?.classList.remove("active");
+  }
+
+  // -------------------------------------------------------------------------
+  // DMR Studio Window (Local Repeater Overrides, Resolution/CPS & Hotspot Sync)
+  // -------------------------------------------------------------------------
+  function setDmrStudioTab(tab) {
+    const valid = ["overrides", "artifacts", "hotspot"].includes(tab) ? tab : "overrides";
+    state.dmrStudioTab = valid;
+    document.querySelectorAll("[data-dmr-tab]").forEach((btn) => {
+      const active = btn.dataset.dmrTab === valid;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    $("dmrViewOverrides").classList.toggle("hidden", valid !== "overrides");
+    $("dmrViewArtifacts").classList.toggle("hidden", valid !== "artifacts");
+    $("dmrViewHotspot").classList.toggle("hidden", valid !== "hotspot");
+    if (valid === "artifacts") {
+      renderDmrArtifactsView();
+    } else if (valid === "hotspot") {
+      syncDmrHotspotFormDefaults();
+    }
+  }
+
+  function updateDmrOverridesBadges() {
+    const count = state.dmrOverrides.length;
+    if ($("railDmrBadge")) $("railDmrBadge").textContent = String(count);
+    if ($("dmrOverridesCountPill")) {
+      $("dmrOverridesCountPill").textContent = `${count} profile${count === 1 ? "" : "s"}`;
+    }
+    if ($("dmrOverridesPathHint")) {
+      $("dmrOverridesPathHint").textContent = state.dmrOverridesPath || state.prefs.dmrOverridesFile || "dmr_overrides.yaml";
+    }
+  }
+
+  async function loadDmrOverrides() {
+    try {
+      const res = await api("/api/dmr/overrides");
+      state.dmrOverrides = Array.isArray(res.overrides) ? res.overrides : [];
+      state.dmrOverridesPath = res.file_path || state.prefs.dmrOverridesFile || "dmr_overrides.yaml";
+      updateDmrOverridesBadges();
+      renderDmrOverridesList();
+    } catch (err) {
+      toast(`Failed to load DMR overrides: ${err.message}`, "error");
+    }
+  }
+
+  function renderDmrOverridesList() {
+    updateDmrOverridesBadges();
+    const listEl = $("dmrOverridesList");
+    if (!listEl) return;
+    const q = ($("dmrOverridesSearch")?.value || "").trim().toLowerCase();
+    const filtered = state.dmrOverrides.filter((ov) => {
+      if (!q) return true;
+      return `${ov.callsign} ${ov.id || ""} ${ov.output_freq} ${ov.network || ""}`.toLowerCase().includes(q);
+    });
+    listEl.innerHTML = filtered.length
+      ? filtered
+          .map(
+            (ov) => `
+          <div class="mgr-card ${state.editingDmrOverrideKey === ov.key ? "active" : ""}" data-dmr-ov-key="${escHtml(ov.key)}">
+            <div class="mgr-card-head">
+              <span class="mgr-card-title">${escHtml(ov.callsign)} <span class="mono">${Number(ov.output_freq).toFixed(4)}</span></span>
+              <span class="pill pill-violet mono">CC ${ov.color_code} • ${(ov.talkgroups || []).length} TG</span>
+            </div>
+            <div class="mgr-card-sub mono">${ov.id ? `ID ${escHtml(ov.id)}` : `Key ${escHtml(ov.compositeKey)}`} • ${escHtml(ov.network || "Local")}</div>
+            <div class="recipe-card-actions">
+              <button type="button" class="btn btn-primary btn-xs" data-dmr-ov-action="edit">Edit</button>
+              <button type="button" class="btn btn-danger btn-xs" data-dmr-ov-action="delete">Delete</button>
+            </div>
+          </div>`
+          )
+          .join("")
+      : `<div class="table-empty">No custom DMR repeater profiles yet. BrandMeister repeaters resolve automatically; click "+ New" or "Import YAML" to add a custom or non-BM repeater profile.</div>`;
+  }
+
+  function addDmrTalkgroupRow(tg = null) {
+    const tbody = $("dmrOvTgsTbody");
+    if (!tbody) return;
+    const tr = document.createElement("tr");
+    const callType = tg?.call_type === "Private" ? "Private" : "Group";
+    const ts = Number(tg?.ts) === 2 ? 2 : 1;
+    const isStatic = tg?.static === undefined ? true : Boolean(tg.static);
+    const tgNet = tg?.network ?? ($("dmrOvNetwork")?.value.trim() || "");
+    tr.innerHTML = `
+      <td><input type="number" class="input input-sm mono" data-dmr-tg-field="tg" min="1" max="16777215" required value="${tg?.tg ?? ""}" placeholder="3148" /></td>
+      <td><input type="text" class="input input-sm" data-dmr-tg-field="name" required value="${escHtml(tg?.name ?? "")}" placeholder="Texas Statewide" /></td>
+      <td><input type="text" class="input input-sm" data-dmr-tg-field="network" list="dmrNetworksDatalist" value="${escHtml(tgNet)}" placeholder="Default" /></td>
+      <td>
+        <select class="select select-sm" data-dmr-tg-field="ts">
+          <option value="1" ${ts === 1 ? "selected" : ""}>TS 1</option>
+          <option value="2" ${ts === 2 ? "selected" : ""}>TS 2</option>
+        </select>
+      </td>
+      <td style="text-align:center;"><input type="checkbox" data-dmr-tg-field="static" ${isStatic ? "checked" : ""} /></td>
+      <td>
+        <select class="select select-sm" data-dmr-tg-field="call_type">
+          <option value="Group" ${callType === "Group" ? "selected" : ""}>Group</option>
+          <option value="Private" ${callType === "Private" ? "selected" : ""}>Private</option>
+        </select>
+      </td>
+      <td><button type="button" class="btn btn-danger btn-xs" data-dmr-tg-del="1" title="Remove talkgroup">✕</button></td>
+    `;
+    tbody.appendChild(tr);
+  }
+
+  function populateDmrOverrideEditor(entry = null) {
+    state.editingDmrOverrideKey = entry ? entry.key || null : null;
+    $("dmrOvOriginalKey").value = entry?.key || "";
+    $("dmrOverrideEditorTitle").textContent = entry
+      ? `Edit Profile — ${entry.callsign} (${Number(entry.output_freq).toFixed(4)} MHz)`
+      : "New Custom DMR Repeater Profile";
+    $("dmrOvId").value = entry?.id || "";
+    $("dmrOvCallsign").value = entry?.callsign || "";
+    $("dmrOvNetwork").value = entry?.network || "BrandMeister";
+    $("dmrOvFreq").value = entry?.output_freq !== undefined ? String(entry.output_freq) : "";
+    $("dmrOvOffset").value = entry?.offset !== undefined ? String(entry.offset) : "5.0";
+    $("dmrOvCc").value = entry?.color_code !== undefined ? String(entry.color_code) : "1";
+    if ($("dmrOvZoneName")) $("dmrOvZoneName").value = entry?.zone_name || "";
+    $("dmrOvNotes").value = entry?.notes || "";
+    const tbody = $("dmrOvTgsTbody");
+    tbody.innerHTML = "";
+    const tgs = entry?.talkgroups && entry.talkgroups.length > 0
+      ? entry.talkgroups
+      : [
+          { tg: 9, name: "Local 9", ts: 2, static: true, call_type: "Group", network: entry?.network || "BrandMeister" },
+          { tg: 3148, name: "Statewide", ts: 1, static: true, call_type: "Group", network: entry?.network || "BrandMeister" },
+        ];
+    tgs.forEach((tg) => addDmrTalkgroupRow(tg));
+    renderDmrOverridesList();
+  }
+
+  function renderDmrArtifactsView() {
+    const artifacts = state.activePlan?.dmr_artifacts || state.dmrArtifacts || null;
+    const resolutions = artifacts?.resolutions || [];
+    const contacts = artifacts?.contacts || [];
+    const zones = artifacts?.zones || [];
+    const rxGroups = artifacts?.rxGroupLists || [];
+
+    $("dmrArtifactsStatsPill").textContent = `${resolutions.length} repeater${resolutions.length === 1 ? "" : "s"} • ${contacts.length} contact${contacts.length === 1 ? "" : "s"} • ${zones.length} zone${zones.length === 1 ? "" : "s"}`;
+    $("dmrSummaryTablePre").textContent =
+      artifacts?.summaryTableText ||
+      'Assemble a plan with DMR repeaters and click "Resolve & Expand DMR" to run the 3-tier waterfall.';
+
+    const unverified = resolutions.filter((r) => r.status === "UNVERIFIED_NON_BM");
+    $("dmrUnverifiedList").innerHTML = unverified.length
+      ? unverified
+          .map(
+            (u) => `
+          <div class="summary-row-item">
+            <span class="mono"><strong>${escHtml(u.callsign)}</strong> (${Number(u.outputFreq).toFixed(4)} MHz • CC ${u.colorCode}) — <span style="color:var(--accent-cyan-text);">Default TGs (${u.repeaterId ? `ID ${escHtml(u.repeaterId)} not on BM` : "No 6-digit DMR ID"})</span></span>
+            <button type="button" class="btn btn-sm btn-xs" data-dmr-create-override="${escHtml(u.compositeKey)}">+ Customize Profile</button>
+          </div>`
+          )
+          .join("")
+      : "";
+
+    $("dmrContactsCount").textContent = String(contacts.length);
+    $("dmrContactsList").innerHTML = contacts.length
+      ? contacts
+          .map(
+            (c) => `<div class="summary-row-item"><span class="mono"><strong>${c.id}</strong> — ${escHtml(c.name)}</span><span class="pill ${c.callType === "Private" ? "pill-amber" : "pill-cyan"} mono">${escHtml(c.callType)}</span></div>`
+          )
+          .join("")
+      : `<div class="mgr-card-sub">No DMR talkgroup contacts yet.</div>`;
+
+    $("dmrZonesCount").textContent = String(zones.length);
+    $("dmrZonesList").innerHTML = zones.length
+      ? zones
+          .map(
+            (z) => `<div class="summary-row-item"><span class="mono"><strong>${escHtml(z.name)}</strong></span><span class="mono">${z.channels.length} ch</span></div>`
+          )
+          .join("")
+      : `<div class="mgr-card-sub">No DMR zones yet.</div>`;
+
+    $("dmrRxGroupsCount").textContent = String(rxGroups.length);
+    $("dmrRxGroupsList").innerHTML = rxGroups.length
+      ? rxGroups
+          .map(
+            (g) => `<div class="summary-row-item"><span class="mono"><strong>${escHtml(g.name)}</strong></span><span class="mono">${g.contacts.length} TG</span></div>`
+          )
+          .join("")
+      : `<div class="mgr-card-sub">No RX group lists yet.</div>`;
+  }
+
+  /**
+   * Opens DMR Studio on the Custom DMR Repeater Profiles tab pre-populated for a fallback repeater.
+   * @param compKey — composite key of the resolved DMR repeater.
+   */
+  async function openDmrProfileEditorForResolution(compKey) {
+    const resolutions = state.activePlan?.dmr_artifacts?.resolutions || state.dmrArtifacts?.resolutions || [];
+    const match = resolutions.find((r) => r.compositeKey === compKey);
+    if (!match) return;
+    $("dmrFallbackModalBackdrop")?.classList.add("hidden");
+    if ($("dmrStudioBackdrop")?.classList.contains("hidden")) {
+      await toggleDmrStudioWindow(true, "overrides");
+    } else {
+      setDmrStudioTab("overrides");
+    }
+    populateDmrOverrideEditor({
+      id: match.repeaterId || "",
+      callsign: match.callsign,
+      output_freq: match.outputFreq,
+      offset: match.offset ?? 5.0,
+      color_code: match.colorCode ?? 1,
+      network: "Local / Non-BM",
+      talkgroups: [
+        { tg: 9, name: "Local 9", ts: 2, static: true, call_type: "Group", network: "Local / Non-BM" },
+        { tg: 3148, name: "Statewide", ts: 1, static: true, call_type: "Group", network: "Local / Non-BM" },
+      ],
+    });
+    $("dmrOvCallsign")?.focus();
+  }
+
+  /**
+   * Opens DMR Studio on the Custom DMR Repeater Profiles tab pre-populated from a channel table slot.
+   * @param slot — channel slot number in the active plan.
+   */
+  async function openDmrProfileEditorForSlot(slot) {
+    const ch = (state.activePlan?.codeplug?.channels || []).find((c) => c.number === slot);
+    if (!ch) return;
+    if (ch.dmrCompositeKey) {
+      const resolutions = state.activePlan?.dmr_artifacts?.resolutions || state.dmrArtifacts?.resolutions || [];
+      if (resolutions.some((r) => r.compositeKey === ch.dmrCompositeKey)) {
+        return openDmrProfileEditorForResolution(ch.dmrCompositeKey);
+      }
+    }
+    if ($("dmrStudioBackdrop")?.classList.contains("hidden")) {
+      await toggleDmrStudioWindow(true, "overrides");
+    } else {
+      setDmrStudioTab("overrides");
+    }
+    const signedOffset = ch.offsetDir === "-" ? -Math.abs(Number(ch.offset || 0)) : Math.abs(Number(ch.offset || 0));
+    populateDmrOverrideEditor({
+      id: ch.dmrRepeaterId || "",
+      callsign: ch.callsign || ch.name || "DMR",
+      output_freq: Number(ch.rxFreq),
+      offset: Number.isFinite(signedOffset) ? signedOffset : 5.0,
+      color_code: ch.colorCode ?? 1,
+      network: ch.dmrNetwork || "Local / Non-BM",
+      zone_name: ch.zoneName || "",
+      talkgroups: [
+        { tg: Number(ch.dmrId) || 9, name: ch.contact || "Local 9", ts: Number(ch.timeSlot) === 1 ? 1 : 2, static: true, call_type: "Group", network: ch.dmrNetwork || "Local / Non-BM" },
+        { tg: 3148, name: "Statewide", ts: 1, static: true, call_type: "Group", network: ch.dmrNetwork || "Local / Non-BM" },
+      ],
+    });
+    $("dmrOvCallsign")?.focus();
+  }
+
+  /**
+   * Syncs builder sequence_order changes (add, remove, drag reorder) immediately into the active plan in-memory.
+   */
+  async function syncBuilderSequenceToActivePlan() {
+    if (!state.activePlan || !state.activePlan.active) return;
+    try {
+      const updated = await api("/api/codeplug/update", {
+        method: "POST",
+        body: JSON.stringify({
+          radio_id: state.activePlan.radio_spec?.id || $("targetRadioSelect")?.value || "",
+          sequence_order: [...state.sequenceOrder],
+        }),
+      });
+      renderActivePlan(updated);
+      toast("Updated channel list from Sequence Blocks", "success");
+    } catch (err) {
+      toast(`Sequence update failed: ${err.message}`, "error", err);
+    }
+  }
+
+  /**
+   * Ensures the Zone / Bank column is visible in the channel table when the user assigns Zones or Banks.
+   */
+  async function ensureZoneColumnVisible() {
+    const cols = sanitizeChannelTableColumns(state.prefs.channelTableColumns);
+    if (cols.zone && !cols.zone.visible) {
+      cols.zone.visible = true;
+      state.prefs.channelTableColumns = cols;
+      applyChannelTableColumns(cols);
+      try {
+        await api("/api/preferences", {
+          method: "POST",
+          body: JSON.stringify({ channelTableColumns: cols }),
+        });
+      } catch {
+        // non-fatal
+      }
+    }
+  }
+
+  /**
+   * Renders the Radio-Aware Zones / Banks Organizer modal content from the active plan.
+   */
+  function renderZonesBanksModal() {
+    if (!state.activePlan) return;
+    const spec = state.activePlan.radio_spec || {};
+    const profile = state.activePlan.zone_bank_profile || {
+      kind: "zone",
+      label: "Zone",
+      pluralLabel: "Zones",
+      maxNameLength: 16,
+      maxChannelsPerGroup: 64,
+    };
+    const groups = state.activePlan.zone_bank_groups || [];
+    const checkedCount = state.checkedSlots.size;
+
+    if ($("zonesBanksTitle")) {
+      $("zonesBanksTitle").textContent = `🗂 Organize ${profile.pluralLabel}`;
+    }
+    if ($("zbRadioProfilePill")) {
+      $("zbRadioProfilePill").textContent =
+        `${spec.brand || ""} ${spec.model || ""} • ${profile.pluralLabel} • Max ${profile.maxNameLength} chars • ${profile.maxChannelsPerGroup} ch/${profile.label.toLowerCase()}`.trim();
+    }
+    if ($("zbRuleSectionTitle")) {
+      $("zbRuleSectionTitle").textContent = `Auto-Assign ${profile.pluralLabel} by Rule`;
+    }
+    if ($("zbManualSectionTitle")) {
+      $("zbManualSectionTitle").textContent = `Manual ${profile.label} Assignment (Checked Rows)`;
+    }
+    if ($("zbCustomNameLabel")) {
+      $("zbCustomNameLabel").textContent = `Custom ${profile.label} Name (max ${profile.maxNameLength} chars)`;
+    }
+    if ($("zbCustomNameInput")) {
+      $("zbCustomNameInput").maxLength = profile.maxNameLength;
+    }
+    if ($("zbManualNameInput")) {
+      $("zbManualNameInput").maxLength = 120;
+      $("zbManualNameInput").placeholder = `Type new or pick existing ${profile.label} (comma-separated for multiple)...`;
+    }
+    if ($("zbScopeSelectedOpt")) {
+      $("zbScopeSelectedOpt").textContent = `Checked rows only (${checkedCount})`;
+      $("zbScopeSelectedOpt").disabled = checkedCount === 0;
+      if (checkedCount === 0 && $("zbRuleScopeSelect")?.value === "selected") {
+        $("zbRuleScopeSelect").value = "all";
+      }
+    }
+    if ($("zbManualSlotsInfo")) {
+      $("zbManualSlotsInfo").textContent =
+        checkedCount > 0
+          ? `${checkedCount} channel row${checkedCount === 1 ? "" : "s"} checked — click + Add to keep existing ${profile.pluralLabel} or Replace to overwrite.`
+          : `Check rows in the channel table (Shift+Click selects a range) to add or replace their ${profile.label}.`;
+    }
+    if ($("btnZbAddManual")) $("btnZbAddManual").disabled = checkedCount === 0;
+    if ($("btnZbAssignManual")) $("btnZbAssignManual").disabled = checkedCount === 0;
+    if ($("btnZbClearManual")) $("btnZbClearManual").disabled = checkedCount === 0;
+    if ($("btnZbUndo")) $("btnZbUndo").disabled = !state.activePlan.can_undo;
+    if ($("zbGroupsListHeader")) {
+      $("zbGroupsListHeader").textContent = `Current ${profile.pluralLabel}`;
+    }
+    if ($("zbGroupsCountPill")) {
+      $("zbGroupsCountPill").textContent = String(groups.length);
+    }
+    if ($("zbGroupsList")) {
+      $("zbGroupsList").innerHTML = groups.length
+        ? groups
+            .map((g) => {
+              const overCap = g.count > profile.maxChannelsPerGroup;
+              const pillCls = overCap ? "pill-rose" : "pill-emerald";
+              return `
+                <div class="zb-group-row">
+                  <div class="zb-group-meta">
+                    <strong class="mono">${escHtml(g.name)}</strong>
+                    <span class="pill ${pillCls} mono">${g.count} / ${profile.maxChannelsPerGroup} ch</span>
+                  </div>
+                  <div class="zb-group-actions">
+                    <button type="button" class="btn btn-ghost btn-xs" data-zb-select="${escHtml(g.name)}" title="Check all rows in this ${escHtml(profile.label)}">Select</button>
+                    <button type="button" class="btn btn-ghost btn-xs" data-zb-rename="${escHtml(g.name)}" title="Rename this ${escHtml(profile.label)}">Rename</button>
+                    <button type="button" class="btn btn-ghost btn-xs" data-zb-clear="${escHtml(g.name)}" title="Clear ${escHtml(profile.label)} from these rows">Clear</button>
+                  </div>
+                </div>`;
+            })
+            .join("")
+        : `<div class="mgr-card-sub">No ${escHtml(profile.pluralLabel.toLowerCase())} assigned yet. Pick a rule above or check rows to assign manually.</div>`;
+    }
+    if ($("zbCustomNameWrap")) {
+      $("zbCustomNameWrap").classList.toggle("hidden", $("zbRuleSelect")?.value !== "SINGLE");
+    }
+  }
+
+  function openZonesBanksModal(focusManual = false) {
+    if (!state.activePlan) {
+      toast("Assemble or open a plan first to organize Zones / Banks", "warning");
+      return;
+    }
+    renderZonesBanksModal();
+    $("zonesBanksModalBackdrop")?.classList.remove("hidden");
+    if (focusManual && state.checkedSlots.size > 0) {
+      $("zbManualNameInput")?.focus();
+    }
+  }
+
+  async function submitZonesBanksAssignment(payload) {
+    try {
+      const updated = await api("/api/codeplug/assign-zones", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      renderActivePlan(updated);
+      if (payload.rule !== "CLEAR" && (payload.rule || payload.zone_name)) {
+        await ensureZoneColumnVisible();
+      }
+      renderZonesBanksModal();
+      toast(updated.message || "Updated Zones / Banks", "success");
+    } catch (err) {
+      toast(`Zone / Bank update failed: ${err.message}`, "error", err);
+    }
+  }
+
+  /**
+   * Opens the calm informational dialog explaining why some DMR repeaters used default fallback talkgroups
+   * and letting the operator jump directly into customizing any repeater's profile.
+   * @param artifactsArg — optional DMR artifacts snapshot from /api/codeplug/expand-dmr.
+   */
+  function openDmrFallbackDialog(artifactsArg = null) {
+    const backdrop = $("dmrFallbackModalBackdrop");
+    if (!backdrop) return;
+    const artifacts = artifactsArg || state.activePlan?.dmr_artifacts || state.dmrArtifacts || null;
+    const resolutions = artifacts?.resolutions || [];
+    const fallbackList = resolutions.filter((r) => r.status === "UNVERIFIED_NON_BM" || r.source === "FALLBACK");
+    const bmCount = resolutions.filter((r) => r.source === "BRANDMEISTER").length;
+    const ovCount = resolutions.filter((r) => r.source === "OVERRIDE").length;
+    const fbCount = fallbackList.length;
+    const totalCount = resolutions.length;
+    const defaultTgs = (state.prefs.defaultDmrTalkgroups || "TS2 TG 9 Local").trim();
+
+    if ($("dmrFallbackTitle")) {
+      $("dmrFallbackTitle").textContent =
+        fbCount > 0
+          ? `ℹ️ DMR Expanded — ${fbCount} Repeater${fbCount === 1 ? "" : "s"} Used Default Talkgroups`
+          : "ℹ️ DMR Talkgroup Lookup Summary";
+    }
+    if ($("dmrFallbackSummary")) {
+      $("dmrFallbackSummary").innerHTML =
+        fbCount > 0
+          ? `<strong>This is not an error</strong> — your DMR channels were created successfully. <strong>${fbCount}</strong> of <strong>${totalCount || fbCount}</strong> DMR repeater${totalCount === 1 ? "" : "s"} did not have live talkgroup data on BrandMeister, so RadioPlanner applied your default talkgroups.`
+          : "All DMR repeaters in this plan matched either BrandMeister live data or your saved Custom DMR Repeater Profiles.";
+    }
+    if ($("dmrFallbackDefaultTgs")) {
+      $("dmrFallbackDefaultTgs").textContent = defaultTgs;
+    }
+    if ($("dmrFallbackStats")) {
+      const pills = [];
+      if (ovCount > 0) pills.push(`<span class="pill pill-emerald mono">Custom Profiles: ${ovCount}</span>`);
+      if (bmCount > 0) pills.push(`<span class="pill pill-blue mono">BrandMeister Live: ${bmCount}</span>`);
+      pills.push(`<span class="pill pill-cyan mono">Default Talkgroups: ${fbCount}</span>`);
+      $("dmrFallbackStats").innerHTML = pills.join("");
+    }
+    if ($("dmrFallbackCountPill")) {
+      $("dmrFallbackCountPill").textContent = String(fbCount);
+    }
+    if ($("dmrFallbackRepeaterList")) {
+      $("dmrFallbackRepeaterList").innerHTML = fallbackList.length
+        ? fallbackList
+            .map((u) => {
+              const reason = u.repeaterId
+                ? `DMR ID ${u.repeaterId} not listed on BrandMeister (likely c-Bridge, TGIF, or standalone)`
+                : "No 6-digit DMR Repeater ID listed in RepeaterBook / RadioID.net";
+              return `
+                <div class="dmr-fallback-row">
+                  <div class="dmr-fallback-row-meta">
+                    <span class="mono"><strong>${escHtml(u.callsign)}</strong> — ${Number(u.outputFreq).toFixed(4)} MHz • CC ${u.colorCode}</span>
+                    <span class="dmr-fallback-row-reason">${escHtml(reason)}</span>
+                  </div>
+                  <button type="button" class="btn btn-xs" data-dmr-create-override="${escHtml(u.compositeKey)}">+ Customize Profile</button>
+                </div>`;
+            })
+            .join("")
+        : `<div class="mgr-card-sub">No repeaters fell back to default talkgroups.</div>`;
+    }
+    backdrop.classList.remove("hidden");
+  }
+
+  function syncDmrHotspotKeyPill() {
+    const net = $("dmrHsNetwork")?.value || "BRANDMEISTER";
+    const pill = $("dmrHotspotKeyPill");
+    if (!pill) return;
+    if (net === "TGIF") {
+      const ok = Boolean(state.prefs.tgifApiKeySet);
+      pill.textContent = ok ? "TGIF API Key: Configured" : "TGIF API Key: Required in Prefs";
+      pill.className = `pill mono ${ok ? "pill-emerald" : "pill-amber"}`;
+    } else {
+      const ok = Boolean(state.prefs.brandMeisterApiKeySet);
+      pill.textContent = ok ? "BM API Key: Configured" : "BM API Key: Public Read-Only";
+      pill.className = `pill mono ${ok ? "pill-emerald" : "pill-cyan"}`;
+    }
+  }
+
+  function syncDmrHotspotFormDefaults() {
+    if ($("dmrHsNetwork") && !$("dmrHsNetwork").dataset.userEdited) {
+      $("dmrHsNetwork").value = state.prefs.hotspotNetwork || "BRANDMEISTER";
+    }
+    const net = $("dmrHsNetwork")?.value || "BRANDMEISTER";
+    const netLabel = net === "TGIF" ? "TGIF" : "BrandMeister";
+    const dmrId =
+      net === "TGIF"
+        ? (state.prefs.tgifHotspotDmrId || state.prefs.hotspotDmrId || "").trim()
+        : (state.prefs.bmHotspotDmrId || state.prefs.hotspotDmrId || "").trim();
+    const mode = state.prefs.hotspotMode || "simplex";
+    const rx = Number(state.prefs.hotspotRxFreqMhz ?? state.prefs.hotspotFreqMhz ?? 438.8);
+    const tx = mode === "duplex" ? Number(state.prefs.hotspotTxFreqMhz ?? rx) : rx;
+    const cc = state.prefs.hotspotColorCode ?? 1;
+    const power = state.prefs.hotspotPower || "Low";
+    const prefixes = state.prefs.hotspotNetworkPrefixes || {};
+    const prefixMatch = Object.entries(prefixes).find(([k]) => k.toLowerCase() === netLabel.toLowerCase());
+    const summaryEl = $("dmrHsConfigSummary");
+    if (summaryEl) {
+      const idStr = dmrId ? `ID ${dmrId}` : `⚠ No ${netLabel} DMR ID + ESSID set`;
+      const freqStr = mode === "duplex" ? `RX ${rx.toFixed(4)} / TX ${tx.toFixed(4)} MHz (Duplex)` : `${rx.toFixed(4)} MHz (Simplex → TS2)`;
+      const pfxStr = prefixMatch ? ` • Prefix ${prefixMatch[1]}` : "";
+      summaryEl.textContent = `${idStr} • ${freqStr} • CC ${cc} • ${power}${pfxStr}`;
+    }
+    syncDmrHotspotKeyPill();
+  }
+
+  async function toggleDmrStudioWindow(forceOpen = null, initialTab = null) {
+    const backdrop = $("dmrStudioBackdrop");
+    if (!backdrop) return;
+    const isOpen = !backdrop.classList.contains("hidden");
+    const willOpen = forceOpen === null ? !isOpen : Boolean(forceOpen);
+    if (!willOpen) {
+      backdrop.classList.add("hidden");
+      $("btnToggleDmrStudio")?.classList.remove("active");
+      return;
+    }
+    await loadDmrOverrides();
+    if (!state.editingDmrOverrideKey && state.dmrOverrides.length > 0) {
+      populateDmrOverrideEditor(state.dmrOverrides[0]);
+    } else if (!state.editingDmrOverrideKey) {
+      populateDmrOverrideEditor(null);
+    }
+    setDmrStudioTab(initialTab || state.dmrStudioTab || "overrides");
+    backdrop.classList.remove("hidden");
+    $("btnToggleDmrStudio")?.classList.add("active");
+  }
+
+  async function exportDmrCpsBundleZip(formatOverride = null) {
+    if (!state.activePlan) {
+      toast("Assemble a plan before exporting a DMR CPS bundle", "error");
+      return;
+    }
+    const format =
+      typeof formatOverride === "string" && formatOverride.trim()
+        ? formatOverride.trim()
+        : $("dmrBundleFormatSelect")?.value || "BTECH_CPS";
+    const baseName = ($("exportFilenameInput")?.value || state.activePlan.codeplug?.name || "dmr_codeplug").trim();
+    try {
+      const resp = await fetch("/api/codeplug/export-dmr-bundle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ format, filename: baseName, download_zip: true }),
+      });
+      if (!resp.ok) {
+        const text = await resp.text();
+        throw new Error(text || `HTTP ${resp.status}`);
+      }
+      const blob = await resp.blob();
+      const zipName = `${baseName.replace(/\.(csv|zip)$/i, "")}_${format.toLowerCase()}.zip`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = zipName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast(`Exported linked ${format} DMR CPS bundle (${zipName})`, "success");
+    } catch (err) {
+      toast(`DMR CPS export failed: ${err.message}`, "error");
+    }
   }
 
   /**
@@ -3393,18 +5236,16 @@
       if (e.target === $("recipesDrawerBackdrop")) toggleRecipesDrawer(false);
     });
     $("btnNewPlan").addEventListener("click", () => {
-      state.loadedRecipeFile = null;
-      state.loadedRecipeName = "";
-      state.loadedRecipeDescription = "";
-      $("loadedRecipeBanner").classList.add("hidden");
       if (!state.prefs.panel_layout?.builder?.visible) togglePanel("builder", true);
-      toast("Plan Builder reset for new plan");
+      startFreshDraftPlan(state.builderMode);
+      toast("Started new draft plan");
     });
     $("btnToggleBuilder").addEventListener("click", () => togglePanel("builder"));
     $("btnToggleMap").addEventListener("click", () => togglePanel("map"));
     $("btnToggleSummary").addEventListener("click", () => togglePanel("summary"));
     $("btnToggleTemplates").addEventListener("click", () => toggleTemplatesWindow());
     $("btnToggleRadios").addEventListener("click", () => toggleRadiosWindow());
+    $("btnToggleDmrStudio").addEventListener("click", () => toggleDmrStudioWindow());
     $("btnRailPanels").addEventListener("click", () => $("panelsModalBackdrop").classList.remove("hidden"));
     $("btnShortcuts").addEventListener("click", () => $("shortcutsBackdrop").classList.remove("hidden"));
     $("btnOpenPrefs").addEventListener("click", () => openPreferencesModal("appearance"));
@@ -3483,6 +5324,9 @@
           : collapsed
             ? "▸ Expand"
             : "▾ Collapse";
+        if (paneId === "targetBarBody") {
+          updateTargetBarCollapsedSummary();
+        }
       };
       if (savedCollapsed[`pane:${paneId}`] === true) {
         applyPaneCollapse(true);
@@ -3538,13 +5382,19 @@
           $("btnToggleTemplates")?.classList.remove("active");
         } else if (modalId === "radioEditorBackdrop") {
           $("btnToggleRadios")?.classList.remove("active");
+        } else if (modalId === "dmrStudioBackdrop") {
+          $("btnToggleDmrStudio")?.classList.remove("active");
         }
       });
     });
 
     // Builder Controls
     document.querySelectorAll("[data-builder-mode]").forEach((btn) => {
-      btn.addEventListener("click", () => setBuilderMode(btn.dataset.builderMode, false));
+      btn.addEventListener("click", () => {
+        const nextMode = btn.dataset.builderMode;
+        setBuilderMode(nextMode, false);
+        startFreshDraftPlan(nextMode);
+      });
     });
     $("inCenterLocation")?.addEventListener("change", () => {
       const val = $("inCenterLocation").value.trim();
@@ -3602,16 +5452,19 @@
       if (!val || state.sequenceOrder.includes(val)) return;
       state.sequenceOrder.push(val);
       renderSequenceList();
+      syncBuilderSequenceToActivePlan();
     });
     $("sequenceList").addEventListener("click", (e) => {
       const rem = e.target.closest("[data-seq-remove]");
       if (!rem) return;
       state.sequenceOrder.splice(Number(rem.dataset.seqRemove), 1);
       renderSequenceList();
+      syncBuilderSequenceToActivePlan();
     });
     bindDragSort($("sequenceList"), () => {
       syncSequenceFromDom();
       renderSequenceList();
+      syncBuilderSequenceToActivePlan();
     });
 
     $("btnUseCurrentLocation").addEventListener("click", detectCurrentLocation);
@@ -3629,6 +5482,8 @@
         updateCodeplugTarget(false, { kind: "band", value: target.dataset.targetBand, checked: target.checked });
       } else if (target && target.id === "chkTargetGmrsStd") {
         updateCodeplugTarget(false, { kind: "band", value: "GMRS", checked: target.checked });
+      } else if (target && target.id === "chkTargetCalling") {
+        updateCodeplugTarget(false);
       } else {
         updateCodeplugTarget(false);
       }
@@ -3652,7 +5507,14 @@
       $("editChUrcall").value = btn.dataset.dstarUrcall || "CQCQCQ";
       $("editChUrcall").focus();
     });
-    $("btnPlanReport").addEventListener("click", openPlanReportModal);
+    $("btnPlanReport").addEventListener("click", () => openPlanReportModal());
+    $("btnTableColumnsPrefs")?.addEventListener("click", async () => {
+      await openPreferencesModal("planner");
+      $("prefChannelColumnsCard")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+    $("btnResetChannelColumns")?.addEventListener("click", () => {
+      renderPrefChannelColumnsEditor(defaultChannelTableColumns());
+    });
     $("btnPlanExportCsv").addEventListener("click", exportActiveCsv);
     $("chkExportSplitByBand")?.addEventListener("change", syncExportSplitByBandUi);
     const openSaveRecipeModal = () => {
@@ -3866,10 +5728,120 @@
       renderChannelsTable();
     });
     $("btnDeleteSelected").addEventListener("click", () => deleteSlots(Array.from(state.checkedSlots)));
+    $("btnAssignZoneSelected")?.addEventListener("click", () => openZonesBanksModal(true));
+    $("btnClearSelection")?.addEventListener("click", () => {
+      state.checkedSlots.clear();
+      renderChannelsTable();
+    });
+    $("btnOpenZonesBanks")?.addEventListener("click", () => openZonesBanksModal(false));
+    $("exportProgrammerSelect")?.addEventListener("change", syncExportSplitByBandUi);
     $("btnUndoDelete").addEventListener("click", undoLastChannelChange);
+
+    // Radio-Aware Zones / Banks Organizer Modal Events
+    const closeZonesBanksModal = () => $("zonesBanksModalBackdrop")?.classList.add("hidden");
+    $("btnCloseZonesBanks")?.addEventListener("click", closeZonesBanksModal);
+    $("btnZbDone")?.addEventListener("click", closeZonesBanksModal);
+    $("zonesBanksModalBackdrop")?.addEventListener("click", (e) => {
+      if (e.target === $("zonesBanksModalBackdrop")) closeZonesBanksModal();
+    });
+    $("zbRuleSelect")?.addEventListener("change", () => {
+      $("zbCustomNameWrap")?.classList.toggle("hidden", $("zbRuleSelect").value !== "SINGLE");
+    });
+    $("btnZbApplyRule")?.addEventListener("click", async () => {
+      const rule = $("zbRuleSelect")?.value || "BY_BAND";
+      const scope = $("zbRuleScopeSelect")?.value || "all";
+      const custom_name = ($("zbCustomNameInput")?.value || "").trim();
+      const append = Boolean($("zbRuleAppendChk")?.checked) && rule !== "CLEAR";
+      if (rule === "SINGLE" && !custom_name) {
+        toast("Enter a custom Zone / Bank name first", "warning");
+        $("zbCustomNameInput")?.focus();
+        return;
+      }
+      const payload = {
+        rule,
+        mode: append ? "append" : "replace",
+        ...(custom_name ? { custom_name } : {}),
+      };
+      if (scope === "selected" && state.checkedSlots.size > 0) {
+        payload.slots = Array.from(state.checkedSlots);
+      }
+      await submitZonesBanksAssignment(payload);
+    });
+    $("btnZbAddManual")?.addEventListener("click", async () => {
+      if (state.checkedSlots.size === 0) return;
+      const zone_name = ($("zbManualNameInput")?.value || "").trim();
+      if (!zone_name) {
+        toast("Enter or pick a Zone / Bank name to add", "warning");
+        $("zbManualNameInput")?.focus();
+        return;
+      }
+      await submitZonesBanksAssignment({
+        slots: Array.from(state.checkedSlots),
+        zone_name,
+        mode: "append",
+      });
+    });
+    $("btnZbAssignManual")?.addEventListener("click", async () => {
+      if (state.checkedSlots.size === 0) return;
+      const zone_name = ($("zbManualNameInput")?.value || "").trim();
+      if (!zone_name) {
+        toast("Enter or pick a Zone / Bank name to assign", "warning");
+        $("zbManualNameInput")?.focus();
+        return;
+      }
+      await submitZonesBanksAssignment({
+        slots: Array.from(state.checkedSlots),
+        zone_name,
+        mode: "replace",
+      });
+    });
+    $("btnZbClearManual")?.addEventListener("click", async () => {
+      if (state.checkedSlots.size === 0) return;
+      await submitZonesBanksAssignment({
+        slots: Array.from(state.checkedSlots),
+        zone_name: "",
+      });
+    });
+    $("btnZbUndo")?.addEventListener("click", async () => {
+      await undoLastChannelChange();
+      renderZonesBanksModal();
+    });
+    $("zbGroupsList")?.addEventListener("click", async (e) => {
+      const selBtn = e.target.closest("[data-zb-select]");
+      if (selBtn) {
+        const name = selBtn.dataset.zbSelect;
+        const grp = (state.activePlan?.zone_bank_groups || []).find((g) => g.name === name);
+        if (grp) {
+          state.checkedSlots = new Set(grp.slots);
+          renderChannelsTable();
+          toast(`Selected ${grp.slots.length} channel(s) in '${name}'`, "info");
+        }
+        return;
+      }
+      const renBtn = e.target.closest("[data-zb-rename]");
+      if (renBtn) {
+        const oldName = renBtn.dataset.zbRename;
+        const nextName = window.prompt(`Rename '${oldName}' to:`, oldName);
+        if (nextName === null) return;
+        await submitZonesBanksAssignment({ rename_from: oldName, zone_name: nextName.trim() });
+        return;
+      }
+      const clrBtn = e.target.closest("[data-zb-clear]");
+      if (clrBtn) {
+        const oldName = clrBtn.dataset.zbClear;
+        await submitZonesBanksAssignment({ rename_from: oldName, zone_name: "" });
+      }
+    });
 
     // Channel Table Interactions (Shift+Click Multi-Select, Row Selection, Edit, Locate, Delete)
     $("channelsTbody").addEventListener("click", (e) => {
+      const dmrCustBtn = e.target.closest("[data-dmr-customize-slot]");
+      if (dmrCustBtn) {
+        e.stopPropagation();
+        openDmrProfileEditorForSlot(Number(dmrCustBtn.dataset.dmrCustomizeSlot));
+        return;
+      }
+
       const tr = e.target.closest("tr[data-slot]");
       if (!tr) return;
       const slot = Number(tr.dataset.slot);
@@ -3957,11 +5929,32 @@
             dcs: toneMode === "DCS" ? toneVal : "None",
             city: $("editChCity").value.trim(),
             state: $("editChState").value.trim().toUpperCase(),
+            colorCode:
+              $("editChColorCode") && $("editChMode").value === "DMR"
+                ? Number($("editChColorCode").value || 0)
+                : undefined,
+            timeSlot:
+              $("editChTimeSlot") && $("editChMode").value === "DMR"
+                ? Number($("editChTimeSlot").value || 1)
+                : undefined,
+            dmrRepeaterId:
+              $("editChDmrRepeaterId") && $("editChMode").value === "DMR"
+                ? $("editChDmrRepeaterId").value.trim() || null
+                : undefined,
+            dmrId:
+              $("editChDmrId") && $("editChMode").value === "DMR"
+                ? $("editChDmrId").value.trim() || null
+                : undefined,
+            contact:
+              $("editChContact") && $("editChMode").value === "DMR"
+                ? $("editChContact").value.trim() || null
+                : undefined,
             urcall: $("editChUrcall") ? $("editChUrcall").value.toUpperCase() : undefined,
             rpt1Call: $("editChRpt1") ? $("editChRpt1").value.toUpperCase() : undefined,
             rpt2Call: $("editChRpt2") ? $("editChRpt2").value.toUpperCase() : undefined,
             dvSquelch: $("editChDvSquelch") && $("editChMode").value === "DV" ? $("editChDvSquelch").value : undefined,
             dvCode: $("editChDvCode") && $("editChMode").value === "DV" ? Number($("editChDvCode").value || 0) : undefined,
+            zoneName: $("editChZoneName") ? $("editChZoneName").value.trim() : undefined,
             comment: $("editChComment").value.trim(),
           }),
         });
@@ -3977,7 +5970,8 @@
     document.querySelectorAll("[data-report-view]").forEach((btn) => {
       btn.addEventListener("click", () => setReportView(btn.dataset.reportView, true));
     });
-    $("btnReportRefresh").addEventListener("click", openPlanReportModal);
+    $("btnReportRefresh").addEventListener("click", () => openPlanReportModal($("reportScopeSelect")?.value || state.reportScope));
+    $("reportScopeSelect")?.addEventListener("change", () => openPlanReportModal($("reportScopeSelect").value));
     $("btnReportCopy").addEventListener("click", async () => {
       try {
         await navigator.clipboard.writeText($("planReportText").value);
@@ -4095,6 +6089,7 @@
         if (!state.sequenceOrder.includes(key)) {
           state.sequenceOrder.push(key);
           renderSequenceList();
+          syncBuilderSequenceToActivePlan();
           toast(`Inserted '${tpl.name}' into Plan Sequence`, "success");
         }
       } else if (action === "delete") {
@@ -4516,12 +6511,30 @@
             defaultCorridorWidthMiles: $("prefDefaultCorridorWidth") ? (Number($("prefDefaultCorridorWidth").value) || 25) : 25,
             defaultProximityRadiusMiles: $("prefDefaultProximityRadius") ? (Number($("prefDefaultProximityRadius").value) || 50) : 50,
             defaultDmrTalkgroups: $("prefDefaultDmrTgs") ? $("prefDefaultDmrTgs").value.trim() : undefined,
+            autoExpandDmr: $("prefAutoExpandDmr") ? Boolean($("prefAutoExpandDmr").checked) : undefined,
+            autoIncludeHotspot: $("prefAutoIncludeHotspot") ? Boolean($("prefAutoIncludeHotspot").checked) : undefined,
+            dmrOverridesFile: $("prefDmrOverridesFile") ? $("prefDmrOverridesFile").value.trim() : undefined,
+            dmrZoneStrategy: $("prefDmrZoneStrategy") ? $("prefDmrZoneStrategy").value : undefined,
+            dmrDefaultZoneName: $("prefDmrDefaultZone") ? $("prefDmrDefaultZone").value.trim() : undefined,
+            dmrZoneNameTemplate: $("prefDmrZoneTemplate") ? $("prefDmrZoneTemplate").value.trim() : undefined,
+            bmHotspotDmrId: $("prefBmDmrId") ? $("prefBmDmrId").value.trim() : undefined,
+            tgifHotspotDmrId: $("prefTgifDmrId") ? $("prefTgifDmrId").value.trim() : undefined,
+            hotspotNetwork: $("prefHotspotNetwork") ? $("prefHotspotNetwork").value : undefined,
+            hotspotMode: $("prefHotspotMode") ? $("prefHotspotMode").value : undefined,
+            hotspotPower: $("prefHotspotPower") ? $("prefHotspotPower").value : undefined,
+            hotspotRxFreqMhz: $("prefHotspotFreq") ? Number($("prefHotspotFreq").value) : undefined,
+            hotspotFreqMhz: $("prefHotspotFreq") ? Number($("prefHotspotFreq").value) : undefined,
+            hotspotTxFreqMhz: $("prefHotspotTxFreq") ? Number($("prefHotspotTxFreq").value) : undefined,
+            hotspotColorCode: $("prefHotspotCc") ? Number($("prefHotspotCc").value) : undefined,
+            hotspotNetworkPrefixes: $("prefHotspotPrefixes") ? parseNetworkPrefixesStr($("prefHotspotPrefixes").value) : undefined,
             defaultDstarUrcall: $("prefDstarUrcall") ? $("prefDstarUrcall").value.toUpperCase() : undefined,
             defaultDstarRpt2Mode: $("prefDstarRpt2Mode") ? $("prefDstarRpt2Mode").value : undefined,
             defaultDstarDigitalSquelch: $("prefDstarDigitalSquelch") ? $("prefDstarDigitalSquelch").value : undefined,
             defaultDstarDvCode: $("prefDstarDvCode") ? Number($("prefDstarDvCode").value || 0) : undefined,
             defaultDstarPresets: $("prefDefaultDstarPresets") ? $("prefDefaultDstarPresets").value : undefined,
             defaultExportsDir: $("prefDefaultExportsDir") ? $("prefDefaultExportsDir").value.trim() : undefined,
+            cacheDir: $("prefCacheDir") ? $("prefCacheDir").value.trim() : undefined,
+            channelTableColumns: $("prefChannelColumnsList") ? readPrefChannelColumnsFromDom() : undefined,
             webPort: Number($("prefWebPort").value) || 8000,
             repeaterBookApiKey: $("prefRbKey").value.trim() || null,
             repeaterBookUserAgent: $("prefRbUserAgent") ? $("prefRbUserAgent").value.trim() : "",
@@ -4529,6 +6542,10 @@
             radioIdUsername: $("prefRadioIdUser").value.trim(),
             radioIdApiKey: $("prefRadioIdKey").value.trim() || null,
             clearRadioIdApiKey: $("prefClearRadioIdKey").checked,
+            brandMeisterApiKey: $("prefBmKey").value.trim() || null,
+            clearBrandMeisterApiKey: $("prefClearBmKey").checked,
+            tgifApiKey: $("prefTgifKey").value.trim() || null,
+            clearTgifApiKey: $("prefClearTgifKey").checked,
             qrzUsername: $("prefQrzUser").value.trim(),
             qrzPassword: $("prefQrzPass").value.trim() || null,
             clearQrzPassword: $("prefClearQrzPass").checked,
@@ -4537,6 +6554,9 @@
         applySavedPrefs(res.preferences);
         state.cachedStates = res.cached_states || [];
         $("prefsModalBackdrop").classList.add("hidden");
+        if (!$("dmrStudioBackdrop")?.classList.contains("hidden")) {
+          syncDmrHotspotFormDefaults();
+        }
         toast("Preferences saved", "success");
       } catch (err) {
         toast(`Failed to save preferences: ${err.message}`, "error");
@@ -4561,6 +6581,41 @@
     });
     $("btnErrorDismiss")?.addEventListener("click", dismissErrorDialog);
     $("btnErrorCloseTop")?.addEventListener("click", dismissErrorDialog);
+    $("btnServiceNoticeCloseTop")?.addEventListener("click", dismissServiceNoticeDialog);
+    $("btnServiceNoticeContinue")?.addEventListener("click", () => {
+      const diag = lastServiceNoticeState.diagnostic;
+      if (diag?.serviceId) state.skippedServices.add(diag.serviceId);
+      dismissServiceNoticeDialog();
+      toast(
+        diag?.continueFallbackNote || `Continuing without ${diag?.serviceName || "remote service"}`,
+        "info",
+      );
+    });
+    $("btnServiceNoticeRetry")?.addEventListener("click", () => {
+      const retryFn = lastServiceNoticeState.onRetry;
+      dismissServiceNoticeDialog();
+      if (typeof retryFn === "function") {
+        void retryFn();
+      }
+    });
+    $("btnServiceNoticeReport")?.addEventListener("click", () => {
+      void openGitHubBugReport({
+        title: `Service Connectivity: ${lastServiceNoticeState.message.split(/\r?\n/)[0].slice(0, 64)}`,
+        error: lastServiceNoticeState.message,
+        context: lastServiceNoticeState.context,
+        details: {
+          ...(lastServiceNoticeState.details || {}),
+          ...(lastServiceNoticeState.diagnostic
+            ? {
+                diagnosisCategory: lastServiceNoticeState.diagnostic.category,
+                targetStatus: lastServiceNoticeState.diagnostic.targetStatus,
+                internetReachable: lastServiceNoticeState.diagnostic.internetReachable,
+                probeUrl: lastServiceNoticeState.diagnostic.probeUrl,
+              }
+            : {}),
+        },
+      });
+    });
     $("btnErrorCopy")?.addEventListener("click", async () => {
       try {
         let textToCopy = lastErrorDialogState.message;
@@ -4571,6 +6626,7 @@
               title: lastErrorDialogState.title,
               error: lastErrorDialogState.message,
               context: lastErrorDialogState.context,
+              details: lastErrorDialogState.details || undefined,
             }),
           });
           if (rep?.markdown) textToCopy = rep.markdown;
@@ -4591,6 +6647,7 @@
         title: `Bug: ${lastErrorDialogState.message.split(/\r?\n/)[0].slice(0, 72)}`,
         error: lastErrorDialogState.message,
         context: lastErrorDialogState.context,
+        details: lastErrorDialogState.details || undefined,
       });
     });
     $("btnHelpReportBug")?.addEventListener("click", () => {
@@ -4598,12 +6655,43 @@
     });
 
     $("btnTestRbKey")?.addEventListener("click", testRepeaterBookKey);
+    $("btnTestRadioId")?.addEventListener("click", testRadioIdCredentials);
+    $("btnTestBm")?.addEventListener("click", testBrandMeisterKey);
+    $("btnTestTgif")?.addEventListener("click", testTgifKey);
     $("btnTestQrz").addEventListener("click", testQrzCredentials);
     $("lookupSourcePill")?.addEventListener("click", () => openPreferencesModal("qrz"));
     const markQrzUnverified = () => renderQrzStatusPill("unverified");
     $("prefQrzUser")?.addEventListener("input", markQrzUnverified);
     $("prefQrzPass")?.addEventListener("input", markQrzUnverified);
     $("prefClearQrzPass")?.addEventListener("change", markQrzUnverified);
+    const markRbUnverified = () => renderVerificationPill("rbStatusPill", "unverified");
+    $("prefRbKey")?.addEventListener("input", markRbUnverified);
+    $("prefRbUserAgent")?.addEventListener("input", markRbUnverified);
+    $("prefClearRbKey")?.addEventListener("change", markRbUnverified);
+    const markRidUnverified = () => renderVerificationPill("radioIdStatusPill", "unverified");
+    $("prefRadioIdUser")?.addEventListener("input", markRidUnverified);
+    $("prefRadioIdKey")?.addEventListener("input", markRidUnverified);
+    $("prefClearRadioIdKey")?.addEventListener("change", markRidUnverified);
+    const markBmUnverified = () => renderVerificationPill("bmStatusPill", "unverified");
+    $("prefBmDmrId")?.addEventListener("input", markBmUnverified);
+    $("prefBmKey")?.addEventListener("input", markBmUnverified);
+    $("prefClearBmKey")?.addEventListener("change", markBmUnverified);
+    const markTgifUnverified = () => renderVerificationPill("tgifStatusPill", "unverified");
+    $("prefTgifDmrId")?.addEventListener("input", markTgifUnverified);
+    $("prefTgifKey")?.addEventListener("input", markTgifUnverified);
+    $("prefClearTgifKey")?.addEventListener("change", markTgifUnverified);
+    $("prefHotspotMode")?.addEventListener("change", () => {
+      const isSimplex = $("prefHotspotMode").value === "simplex";
+      if ($("prefHotspotTxFreq")) {
+        $("prefHotspotTxFreq").disabled = isSimplex;
+        if (isSimplex && $("prefHotspotFreq")) $("prefHotspotTxFreq").value = $("prefHotspotFreq").value;
+      }
+    });
+    $("prefHotspotFreq")?.addEventListener("input", () => {
+      if ($("prefHotspotMode")?.value === "simplex" && $("prefHotspotTxFreq")) {
+        $("prefHotspotTxFreq").value = $("prefHotspotFreq").value;
+      }
+    });
     window.addEventListener("focus", async () => {
       if (!$("prefsModalBackdrop")?.classList.contains("hidden")) return;
       try {
@@ -4611,6 +6699,26 @@
         if (res?.preferences) applySavedPrefs(res.preferences);
       } catch {
         // ignore transient focus refresh errors
+      }
+    });
+    $("btnBrowseExportsDir")?.addEventListener("click", async () => {
+      if (!window.desktopApi || typeof window.desktopApi.selectDirectory !== "function") return;
+      const res = await window.desktopApi.selectDirectory({
+        title: "Select Default CSV Export Archive Folder",
+        defaultPath: $("prefDefaultExportsDir")?.value.trim() || undefined,
+      });
+      if (res && res.selected && res.path && $("prefDefaultExportsDir")) {
+        $("prefDefaultExportsDir").value = res.path;
+      }
+    });
+    $("btnBrowseCacheDir")?.addEventListener("click", async () => {
+      if (!window.desktopApi || typeof window.desktopApi.selectDirectory !== "function") return;
+      const res = await window.desktopApi.selectDirectory({
+        title: "Select API Cache Root Directory",
+        defaultPath: $("prefCacheDir")?.value.trim() || state.prefs.effectiveCacheDir || undefined,
+      });
+      if (res && res.selected && res.path && $("prefCacheDir")) {
+        $("prefCacheDir").value = res.path;
       }
     });
     $("btnDownloadBackup").addEventListener("click", downloadConfigBackup);
@@ -4628,6 +6736,10 @@
         if (res.radios) state.radios = res.radios;
         if (res.templates) state.templates = res.templates;
         if (res.recipes) state.recipes = res.recipes;
+        if (typeof res.dmr_overrides_count === "number" && $("railDmrBadge")) {
+          $("railDmrBadge").textContent = String(res.dmr_overrides_count);
+        }
+        if (res.dmr_overrides_file) state.dmrOverridesPath = res.dmr_overrides_file;
         renderTemplatesPanel();
         renderRadiosPanel();
         renderRecipesList();
@@ -4656,6 +6768,197 @@
         toast("NWS weather briefing copied to clipboard", "success");
       } catch {
         toast("Could not access clipboard", "error");
+      }
+    });
+
+    // DMR Studio Window Interactions (Overrides Manager, Resolution/CPS & Hotspot Sync)
+    document.querySelectorAll("[data-dmr-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => setDmrStudioTab(btn.dataset.dmrTab));
+    });
+    $("dmrOverridesSearch")?.addEventListener("input", renderDmrOverridesList);
+    $("btnDmrNewOverride")?.addEventListener("click", () => {
+      populateDmrOverrideEditor(null);
+      $("dmrOvCallsign")?.focus();
+    });
+    $("btnDmrResetOverrideEditor")?.addEventListener("click", () => {
+      populateDmrOverrideEditor(null);
+      $("dmrOvCallsign")?.focus();
+    });
+    $("btnDmrAddTgRow")?.addEventListener("click", () => addDmrTalkgroupRow());
+    $("dmrOvTgsTbody")?.addEventListener("click", (e) => {
+      const delBtn = e.target.closest("[data-dmr-tg-del]");
+      if (!delBtn) return;
+      delBtn.closest("tr")?.remove();
+    });
+    $("dmrOverridesList")?.addEventListener("click", async (e) => {
+      const card = e.target.closest("[data-dmr-ov-key]");
+      if (!card) return;
+      const key = card.dataset.dmrOvKey;
+      const act = e.target.closest("[data-dmr-ov-action]")?.dataset.dmrOvAction || "edit";
+      const found = state.dmrOverrides.find((o) => o.key === key);
+      if (act === "edit" && found) {
+        populateDmrOverrideEditor(found);
+      } else if (act === "delete") {
+        try {
+          const res = await api(`/api/dmr/overrides/${encodeURIComponent(key)}`, { method: "DELETE" });
+          state.dmrOverrides = res.overrides || [];
+          if (state.editingDmrOverrideKey === key) populateDmrOverrideEditor(state.dmrOverrides[0] || null);
+          else renderDmrOverridesList();
+          toast("Deleted DMR override", "success");
+        } catch (err) {
+          toast(`Delete failed: ${err.message}`, "error");
+        }
+      }
+    });
+    $("dmrOverrideForm")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const rows = Array.from($("dmrOvTgsTbody").querySelectorAll("tr"));
+      const talkgroups = rows.map((tr) => {
+        const netVal = tr.querySelector('[data-dmr-tg-field="network"]')?.value.trim() || "";
+        return {
+          tg: Number(tr.querySelector('[data-dmr-tg-field="tg"]').value),
+          name: tr.querySelector('[data-dmr-tg-field="name"]').value.trim(),
+          ...(netVal ? { network: netVal } : {}),
+          ts: Number(tr.querySelector('[data-dmr-tg-field="ts"]').value),
+          static: Boolean(tr.querySelector('[data-dmr-tg-field="static"]').checked),
+          call_type: tr.querySelector('[data-dmr-tg-field="call_type"]').value,
+        };
+      });
+      if (talkgroups.length === 0) {
+        toast("Add at least one talkgroup row before saving", "error");
+        return;
+      }
+      const entry = {
+        id: $("dmrOvId").value.trim() || undefined,
+        callsign: $("dmrOvCallsign").value.trim().toUpperCase(),
+        output_freq: Number($("dmrOvFreq").value),
+        offset: Number($("dmrOvOffset").value || 0),
+        color_code: Number($("dmrOvCc").value || 1),
+        network: $("dmrOvNetwork").value.trim() || "Local",
+        zone_name: $("dmrOvZoneName")?.value.trim() || undefined,
+        notes: $("dmrOvNotes").value.trim() || undefined,
+        talkgroups,
+      };
+      try {
+        const res = await api("/api/dmr/overrides", {
+          method: "POST",
+          body: JSON.stringify({
+            originalKey: $("dmrOvOriginalKey").value.trim() || undefined,
+            entry,
+            apply_to_plan: true,
+          }),
+        });
+        state.dmrOverrides = res.overrides || [];
+        state.dmrOverridesPath = res.file_path || state.dmrOverridesPath;
+        const savedMatch =
+          state.dmrOverrides.find((o) => (entry.id && o.id === entry.id) || o.callsign === entry.callsign) || null;
+        populateDmrOverrideEditor(savedMatch);
+        if (res.applied_to_plan && res.active_plan) {
+          state.dmrArtifacts = res.dmr_artifacts || res.active_plan.dmr_artifacts || null;
+          renderActivePlan(res.active_plan);
+          renderDmrArtifactsView();
+        }
+        toast(res.message || "Saved DMR profile", "success");
+      } catch (err) {
+        toast(`Failed to save DMR override: ${err.message}`, "error");
+      }
+    });
+    $("btnDmrExportYaml")?.addEventListener("click", async () => {
+      try {
+        const resp = await fetch("/api/dmr/overrides/export");
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const yamlText = await resp.text();
+        await downloadTextFile("dmr_overrides.yaml", yamlText, "application/x-yaml;charset=utf-8");
+        toast("Exported dmr_overrides.yaml", "success");
+      } catch (err) {
+        toast(`Export failed: ${err.message}`, "error");
+      }
+    });
+    $("btnDmrImportYaml")?.addEventListener("click", () => $("dmrImportYamlFile")?.click());
+    $("dmrImportYamlFile")?.addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = "";
+      if (!file) return;
+      try {
+        const yaml_text = await file.text();
+        const res = await api("/api/dmr/overrides/import", {
+          method: "POST",
+          body: JSON.stringify({ yaml_text, filename: file.name, mode: "merge" }),
+        });
+        state.dmrOverrides = res.overrides || [];
+        populateDmrOverrideEditor(state.dmrOverrides[0] || null);
+        toast(res.message || "Imported DMR overrides YAML", "success");
+      } catch (err) {
+        toast(`Import failed: ${err.message}`, "error");
+      }
+    });
+    $("btnDmrResolvePlan")?.addEventListener("click", expandDmrTalkgroups);
+    $("btnDmrExportBundleZip")?.addEventListener("click", exportDmrCpsBundleZip);
+    $("dmrUnverifiedList")?.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-dmr-create-override]");
+      if (!btn) return;
+      openDmrProfileEditorForResolution(btn.dataset.dmrCreateOverride);
+    });
+    $("dmrFallbackRepeaterList")?.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-dmr-create-override]");
+      if (!btn) return;
+      openDmrProfileEditorForResolution(btn.dataset.dmrCreateOverride);
+    });
+    $("planNoticesWrap")?.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-notice-action]");
+      if (!btn) return;
+      if (btn.dataset.noticeAction === "dmr_fallback_guide") {
+        openDmrFallbackDialog();
+      }
+    });
+    const closeDmrFallbackModal = () => $("dmrFallbackModalBackdrop")?.classList.add("hidden");
+    $("btnCloseDmrFallbackModal")?.addEventListener("click", closeDmrFallbackModal);
+    $("btnDmrFallbackGotIt")?.addEventListener("click", closeDmrFallbackModal);
+    $("dmrFallbackModalBackdrop")?.addEventListener("click", (e) => {
+      if (e.target === $("dmrFallbackModalBackdrop")) closeDmrFallbackModal();
+    });
+    $("btnDmrFallbackOpenStudio")?.addEventListener("click", () => {
+      closeDmrFallbackModal();
+      toggleDmrStudioWindow(true, "artifacts");
+    });
+    const openHotspotPrefsFromDmrStudio = () => {
+      toggleDmrStudioWindow(false);
+      openPreferencesModal("dmr");
+    };
+    $("btnDmrOpenHotspotPrefs")?.addEventListener("click", openHotspotPrefsFromDmrStudio);
+    $("btnDmrHotspotEditPrefsFooter")?.addEventListener("click", openHotspotPrefsFromDmrStudio);
+    $("dmrHsNetwork")?.addEventListener("change", () => {
+      $("dmrHsNetwork").dataset.userEdited = "1";
+      syncDmrHotspotFormDefaults();
+    });
+    $("dmrHotspotForm")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const submitBtn = $("btnDmrSyncHotspot");
+      const prev = submitBtn.textContent;
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Syncing...";
+      try {
+        const res = await api("/api/dmr/sync-hotspot", {
+          method: "POST",
+          body: JSON.stringify({
+            network: $("dmrHsNetwork").value,
+            use_fallback_if_empty: Boolean($("dmrHsUseFallback")?.checked),
+            append: Boolean($("dmrHsAppend")?.checked),
+          }),
+        });
+        state.dmrArtifacts = res.dmr_artifacts || state.dmrArtifacts;
+        renderActivePlan(res);
+        renderDmrArtifactsView();
+        if (res.hotspot_sync) {
+          $("dmrHotspotResultCard").classList.remove("hidden");
+          $("dmrHotspotResultSummary").textContent = `${res.hotspot_sync.network} Hotspot ${res.hotspot_sync.hotspot_dmr_id} (${res.hotspot_sync.mode}, ${res.hotspot_sync.power}) -> Zone "${res.hotspot_sync.zone_name}" (${res.hotspot_sync.channel_count} channel(s), RX Group "${res.hotspot_sync.rx_group_list?.name || "My Hotspot TS2"}")`;
+        }
+        toast(res.message || "Hotspot synced to My Hotspot zone", "success");
+      } catch (err) {
+        toast(`Hotspot sync failed: ${err.message}`, "error", err);
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = prev;
       }
     });
 
@@ -4716,6 +7019,7 @@
         if (lower === "u") { e.preventDefault(); togglePanel("summary"); return; }
         if (lower === "t") { e.preventDefault(); toggleTemplatesWindow(); return; }
         if (lower === "r") { e.preventDefault(); toggleRadiosWindow(); return; }
+        if (lower === "d") { e.preventDefault(); toggleDmrStudioWindow(); return; }
         if (lower === "l") { e.preventDefault(); $("panelsModalBackdrop").classList.toggle("hidden"); return; }
         if (lower === "n") { e.preventDefault(); $("btnNewPlan").click(); return; }
         if (key === ",") {
@@ -4816,6 +7120,7 @@
 
   window.refreshSuiteAppSwitcher = refreshSuiteAppSwitcher;
   window.showErrorDialog = showErrorDialog;
+  window.handleServiceFailure = handleServiceFailure;
 
   // -------------------------------------------------------------------------
   // Boot
@@ -4823,6 +7128,7 @@
   async function boot() {
     bindEvents();
     initDockResizers();
+    initChannelColumnResizers();
     updateClocks();
     setInterval(updateClocks, 1000);
     renderWaypointsList();
@@ -4841,6 +7147,8 @@
         state.cirExportFields = cfg.cir_export_fields;
       }
       $("railRecipeBadge").textContent = String(cfg.recipes_count || 0);
+      if ($("railDmrBadge")) $("railDmrBadge").textContent = String(cfg.dmr_overrides_count || 0);
+      if (cfg.dmr_overrides_file) state.dmrOverridesPath = cfg.dmr_overrides_file;
       if (cfg.preferences) applySavedPrefs(cfg.preferences);
       renderTemplatesPanel();
       renderRadiosPanel();

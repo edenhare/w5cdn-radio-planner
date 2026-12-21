@@ -28,6 +28,8 @@ import { DEFAULT_DSTAR_PRESETS, formatDstarUrcall } from "./sanitize";
 import {
   ApiTokens,
   CIR_EXPORT_FIELDS,
+  ChannelTableColumnKey,
+  ChannelTableColumnsConfig,
   CirExportFieldKey,
   CustomColumnMapping,
   DEFAULT_PANEL_LAYOUT,
@@ -436,6 +438,24 @@ export function validateRadioSpec(raw: Record<string, unknown>, sourceLabel?: st
   if (bandMemoryBanks && Object.keys(bandMemoryBanks).length > 0) {
     validated.bandMemoryBanks = bandMemoryBanks;
   }
+  if (raw.dmr && typeof raw.dmr === "object" && !Array.isArray(raw.dmr)) {
+    const rawDmr = raw.dmr as Record<string, unknown>;
+    if (rawDmr.limits && typeof rawDmr.limits === "object" && !Array.isArray(rawDmr.limits)) {
+      const lim = rawDmr.limits as Record<string, unknown>;
+      const maxZoneNameLen = asNumber(lim.max_zone_name_len ?? lim.maxZoneNameLen);
+      const maxChPerZone = asNumber(lim.max_channels_per_zone ?? lim.maxChannelsPerZone);
+      const parsedLimits: { max_zone_name_len?: number; max_channels_per_zone?: number } = {};
+      if (maxZoneNameLen !== null && maxZoneNameLen >= 4 && maxZoneNameLen <= 64) {
+        parsedLimits.max_zone_name_len = Math.round(maxZoneNameLen);
+      }
+      if (maxChPerZone !== null && maxChPerZone >= 1 && maxChPerZone <= 4000) {
+        parsedLimits.max_channels_per_zone = Math.round(maxChPerZone);
+      }
+      if (Object.keys(parsedLimits).length > 0) {
+        validated.dmr = { limits: parsedLimits };
+      }
+    }
+  }
   return validated;
 }
 
@@ -724,6 +744,7 @@ export function validateRecipe(raw: Record<string, unknown>, sourceLabel?: strin
     });
   }
 
+  const dmrZoneRaw = asString(raw.dmr_zone ?? raw.dmrZone);
   return {
     version,
     mode: modeRaw,
@@ -735,7 +756,45 @@ export function validateRecipe(raw: Record<string, unknown>, sourceLabel?: strin
     radio_target,
     sequence_order,
     export: expCfg,
+    ...(dmrZoneRaw ? { dmr_zone: dmrZoneRaw } : {}),
   };
+}
+
+export const DEFAULT_CHANNEL_TABLE_COLUMNS: ChannelTableColumnsConfig = {
+  slot: { visible: true, width: 58 },
+  badges: { visible: true, width: 132 },
+  lcd: { visible: true, width: 158 },
+  call: { visible: true, width: 96 },
+  rx: { visible: true, width: 104 },
+  tx: { visible: true, width: 104 },
+  dup: { visible: true, width: 102 },
+  tone: { visible: true, width: 132 },
+  power: { visible: false, width: 72 },
+  zone: { visible: false, width: 132 },
+  loc: { visible: true, width: 220 },
+};
+
+/**
+ * Validates and clamps user-configured channel table column visibility and widths.
+ */
+export function sanitizeChannelTableColumns(raw: unknown): ChannelTableColumnsConfig {
+  const src = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const out = {} as ChannelTableColumnsConfig;
+  for (const key of Object.keys(DEFAULT_CHANNEL_TABLE_COLUMNS) as ChannelTableColumnKey[]) {
+    const def = DEFAULT_CHANNEL_TABLE_COLUMNS[key];
+    const item = src[key] && typeof src[key] === "object" && !Array.isArray(src[key])
+      ? (src[key] as Record<string, unknown>)
+      : {};
+    const visible = typeof item.visible === "boolean" ? item.visible : def.visible;
+    const wNum = asNumber(item.width);
+    const width = wNum !== null ? Math.max(44, Math.min(600, Math.round(wNum))) : def.width;
+    out[key] = { visible, width };
+  }
+  if (!(Object.keys(out) as ChannelTableColumnKey[]).some((k) => out[k].visible)) {
+    out.lcd.visible = true;
+    out.rx.visible = true;
+  }
+  return out;
 }
 
 /**
@@ -768,12 +827,31 @@ export function defaultUserPreferences(): UserPreferences {
     defaultProximityRadiusMiles: 50,
     lastProximityLocation: "",
     defaultDmrTalkgroups: "Local 9=9:2,Parrot=9990:2,Statewide=3148:1,USA Nationwide=3100:1,TAC 310=310:1",
+    autoExpandDmr: false,
+    autoIncludeHotspot: false,
+    dmrOverridesFile: "dmr_overrides.yaml",
+    dmrZoneStrategy: "per_repeater",
+    dmrDefaultZoneName: "DMR Route",
+    dmrZoneNameTemplate: "{callsign} {freq}",
+    hotspotDmrId: null,
+    bmHotspotDmrId: null,
+    tgifHotspotDmrId: null,
+    hotspotNetwork: "BRANDMEISTER",
+    hotspotFreqMhz: 438.8,
+    hotspotRxFreqMhz: 438.8,
+    hotspotTxFreqMhz: 438.8,
+    hotspotMode: "simplex",
+    hotspotPower: "Low",
+    hotspotColorCode: 1,
+    hotspotNetworkPrefixes: {},
     defaultDstarUrcall: "CQCQCQ",
     defaultDstarRpt2Mode: "GATEWAY",
     defaultDstarDigitalSquelch: "Off",
     defaultDstarDvCode: 0,
     defaultDstarPresets: DEFAULT_DSTAR_PRESETS,
     defaultExportsDir: "",
+    cacheDir: "",
+    channelTableColumns: sanitizeChannelTableColumns(DEFAULT_CHANNEL_TABLE_COLUMNS),
     webPort: 8000,
   };
 }
@@ -894,6 +972,50 @@ export function normalizeUserPreferences(raw: Record<string, unknown>): UserPref
 
   const defaultDmrTalkgroups =
     asString(raw.defaultDmrTalkgroups ?? base.defaultDmrTalkgroups) || base.defaultDmrTalkgroups!;
+  const autoExpandDmr =
+    typeof raw.autoExpandDmr === "boolean" ? raw.autoExpandDmr : Boolean(base.autoExpandDmr);
+  const autoIncludeHotspot =
+    typeof raw.autoIncludeHotspot === "boolean" ? raw.autoIncludeHotspot : Boolean(base.autoIncludeHotspot);
+  const dmrOverridesFile = asString(raw.dmrOverridesFile ?? base.dmrOverridesFile) || "dmr_overrides.yaml";
+  const zStratRaw = asString(raw.dmrZoneStrategy ?? base.dmrZoneStrategy).toLowerCase();
+  const dmrZoneStrategy: "single" | "per_repeater" | "per_network" =
+    zStratRaw === "single" ? "single" : zStratRaw === "per_network" ? "per_network" : "per_repeater";
+  const dmrDefaultZoneName = asString(raw.dmrDefaultZoneName ?? base.dmrDefaultZoneName) || "DMR Route";
+  const dmrZoneNameTemplate = asString(raw.dmrZoneNameTemplate ?? base.dmrZoneNameTemplate) || "{callsign} {freq}";
+  const hotspotDmrIdRaw = asString(raw.hotspotDmrId ?? "");
+  const hotspotDmrId = hotspotDmrIdRaw || null;
+  const bmHotspotDmrId = asString(raw.bmHotspotDmrId ?? raw.hotspotDmrId ?? "") || null;
+  const tgifHotspotDmrId = asString(raw.tgifHotspotDmrId ?? raw.hotspotDmrId ?? "") || null;
+  const hotspotNetRaw = asString(raw.hotspotNetwork ?? base.hotspotNetwork).toUpperCase();
+  const hotspotNetwork: "BRANDMEISTER" | "TGIF" = hotspotNetRaw === "TGIF" ? "TGIF" : "BRANDMEISTER";
+  const hsModeRaw = asString(raw.hotspotMode ?? base.hotspotMode).toLowerCase();
+  const hotspotMode: "simplex" | "duplex" = hsModeRaw === "duplex" ? "duplex" : "simplex";
+  const hsPwrRaw = asString(raw.hotspotPower ?? base.hotspotPower).toLowerCase();
+  const hotspotPower: "Low" | "Mid" | "High" =
+    hsPwrRaw === "high" ? "High" : hsPwrRaw === "mid" || hsPwrRaw === "medium" ? "Mid" : "Low";
+  const hsRxNum = asNumber(raw.hotspotRxFreqMhz ?? raw.hotspotFreqMhz);
+  const hotspotRxFreqMhz =
+    hsRxNum !== null && hsRxNum >= 144 && hsRxNum <= 450 ? Number(hsRxNum.toFixed(5)) : 438.8;
+  const hsTxNum = asNumber(raw.hotspotTxFreqMhz ?? raw.hotspotRxFreqMhz ?? raw.hotspotFreqMhz);
+  const hotspotTxFreqMhz =
+    hotspotMode === "simplex"
+      ? hotspotRxFreqMhz
+      : hsTxNum !== null && hsTxNum >= 144 && hsTxNum <= 450
+        ? Number(hsTxNum.toFixed(5))
+        : hotspotRxFreqMhz;
+  const hotspotFreqMhz = hotspotRxFreqMhz;
+  const hsCcNum = asNumber(raw.hotspotColorCode);
+  const hotspotColorCode = hsCcNum !== null && hsCcNum >= 0 && hsCcNum <= 15 ? Math.round(hsCcNum) : 1;
+  const hotspotNetworkPrefixes: Record<string, string> = {};
+  if (raw.hotspotNetworkPrefixes && typeof raw.hotspotNetworkPrefixes === "object" && !Array.isArray(raw.hotspotNetworkPrefixes)) {
+    for (const [netKey, prefVal] of Object.entries(raw.hotspotNetworkPrefixes as Record<string, unknown>)) {
+      const cleanNet = asString(netKey).slice(0, 32);
+      const cleanPref = asString(prefVal).replace(/\D+/g, "").slice(0, 6);
+      if (cleanNet && cleanPref) {
+        hotspotNetworkPrefixes[cleanNet] = cleanPref;
+      }
+    }
+  }
   const defaultDstarUrcall =
     formatDstarUrcall(raw.defaultDstarUrcall !== undefined ? String(raw.defaultDstarUrcall ?? "") : base.defaultDstarUrcall) ||
     "CQCQCQ";
@@ -907,6 +1029,7 @@ export function normalizeUserPreferences(raw: Record<string, unknown>): UserPref
   const rawPresetsStr = typeof raw.defaultDstarPresets === "string" ? raw.defaultDstarPresets.replace(/[\r\n]+/g, " ") : "";
   const defaultDstarPresets = rawPresetsStr.trim() ? rawPresetsStr : base.defaultDstarPresets!;
   const defaultExportsDir = asString(raw.defaultExportsDir ?? "");
+  const cacheDir = asString(raw.cacheDir ?? raw.cache_dir ?? "");
 
   const operatorQth = asString(raw.operatorQth ?? base.operatorQth);
   const homeGrid = asString(raw.homeGrid ?? base.homeGrid).toUpperCase() || "EM22";
@@ -943,12 +1066,31 @@ export function normalizeUserPreferences(raw: Record<string, unknown>): UserPref
     defaultProximityRadiusMiles,
     lastProximityLocation,
     defaultDmrTalkgroups,
+    autoExpandDmr,
+    autoIncludeHotspot,
+    dmrOverridesFile,
+    dmrZoneStrategy,
+    dmrDefaultZoneName,
+    dmrZoneNameTemplate,
+    hotspotDmrId,
+    bmHotspotDmrId,
+    tgifHotspotDmrId,
+    hotspotNetwork,
+    hotspotFreqMhz,
+    hotspotRxFreqMhz,
+    hotspotTxFreqMhz,
+    hotspotMode,
+    hotspotPower,
+    hotspotColorCode,
+    hotspotNetworkPrefixes,
     defaultDstarUrcall,
     defaultDstarRpt2Mode,
     defaultDstarDigitalSquelch,
     defaultDstarDvCode,
     defaultDstarPresets,
     defaultExportsDir,
+    cacheDir,
+    channelTableColumns: sanitizeChannelTableColumns(raw.channelTableColumns ?? base.channelTableColumns),
     webPort,
   };
 }
@@ -960,8 +1102,14 @@ export function defaultApiTokens(): ApiTokens {
   return {
     repeaterBookApiKey: null,
     repeaterBookUserAgent: null,
+    repeaterBookStatus: "unverified",
     radioIdUsername: null,
     radioIdApiKey: null,
+    radioIdStatus: "unverified",
+    brandMeisterApiKey: null,
+    brandMeisterStatus: "unverified",
+    tgifApiKey: null,
+    tgifStatus: "unverified",
     qrzUsername: null,
     qrzPassword: null,
     qrzStatus: "unverified",
@@ -978,17 +1126,24 @@ export function normalizeApiTokens(raw: Record<string, unknown>): ApiTokens {
     const s = asString(v);
     return s ? s : null;
   };
-  const rawStatus = String(raw.qrzStatus || "").trim().toLowerCase();
-  const qrzStatus =
-    rawStatus === "verified" ? "verified" : rawStatus === "invalid" || rawStatus === "failed" ? "invalid" : "unverified";
+  const normStatus = (v: unknown): "verified" | "invalid" | "unverified" => {
+    const s = String(v || "").trim().toLowerCase();
+    return s === "verified" ? "verified" : s === "invalid" || s === "failed" ? "invalid" : "unverified";
+  };
   return {
     repeaterBookApiKey: norm(raw.repeaterBookApiKey),
     repeaterBookUserAgent: norm(raw.repeaterBookUserAgent),
+    repeaterBookStatus: normStatus(raw.repeaterBookStatus),
     radioIdUsername: norm(raw.radioIdUsername),
     radioIdApiKey: norm(raw.radioIdApiKey),
+    radioIdStatus: normStatus(raw.radioIdStatus),
+    brandMeisterApiKey: norm(raw.brandMeisterApiKey),
+    brandMeisterStatus: normStatus(raw.brandMeisterStatus),
+    tgifApiKey: norm(raw.tgifApiKey),
+    tgifStatus: normStatus(raw.tgifStatus),
     qrzUsername: norm(raw.qrzUsername),
     qrzPassword: norm(raw.qrzPassword),
-    qrzStatus,
+    qrzStatus: normStatus(raw.qrzStatus),
     qrzUpdatedAt: norm(raw.qrzUpdatedAt),
   };
 }

@@ -346,6 +346,8 @@ export function normalizeSupportedModes(modes: string[] | undefined, isAviationM
   for (const m of raw) {
     if (m === "ANALOG") {
       mapped.add("FM");
+    } else if (m === "DIGITAL") {
+      mapped.add("DMR");
     } else if (m === "D-STAR" || m === "DSTAR") {
       mapped.add("DV");
     } else {
@@ -504,7 +506,15 @@ export function reconcileBandsAndModes(opts: {
       }
     }
   } else if (ch && ch.kind === "mode") {
-    const mUp = String(ch.value || "").trim().toUpperCase();
+    const rawM = String(ch.value || "").trim().toUpperCase();
+    const mUp =
+      rawM === "ANALOG"
+        ? "FM"
+        : rawM === "DIGITAL"
+          ? "DMR"
+          : rawM === "D-STAR" || rawM === "DSTAR"
+            ? "DV"
+            : rawM;
     if (ch.checked) {
       addMode(mUp);
       if (mUp === "AM") {

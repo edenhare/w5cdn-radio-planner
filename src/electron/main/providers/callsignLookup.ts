@@ -30,6 +30,8 @@ import {
   readSharedOperatorCache,
   writeSharedOperatorCache,
 } from "w5cdn-suite-core";
+import { describeFetchError, fetchWithTransientRetry } from "./dmrNetworks";
+import { type ServiceFailureDiagnostic, diagnoseServiceFailure } from "./serviceDiagnostics";
 
 /**
  * Resolves user agent.
@@ -92,39 +94,115 @@ export class CallsignLookupService {
     this.sharedCacheDir = sharedCacheDir?.trim() || null;
   }
 
-  private async authenticateQrz(): Promise<{ key: string | null; error?: string }> {
+  private async authenticateQrz(): Promise<{
+    key: string | null;
+    error?: string;
+    status?: number;
+    url?: string;
+    errorCause?: string;
+    help?: string;
+    diagnostic?: ServiceFailureDiagnostic;
+  }> {
+    const endpointUrl = "https://xmldata.qrz.com/xml/current/";
     if (!this.qrzUsername || !this.qrzPassword) {
-      return { key: null, error: "QRZ credentials not configured." };
+      const diagnostic = await diagnoseServiceFailure({ serviceId: "qrz", url: endpointUrl, errorCode: "missing" });
+      return {
+        key: null,
+        url: endpointUrl,
+        error: "QRZ credentials not configured.",
+        help: diagnostic.helpSteps.join("\n"),
+        diagnostic,
+      };
     }
     try {
-      const url = new URL("https://xmldata.qrz.com/xml/current/");
+      const url = new URL(endpointUrl);
       url.searchParams.set("username", this.qrzUsername);
       url.searchParams.set("password", this.qrzPassword);
       url.searchParams.set("agent", USER_AGENT);
-      const res = await fetch(url.toString(), {
+      const res = await fetchWithTransientRetry(url.toString(), {
         headers: { "User-Agent": USER_AGENT },
         signal: AbortSignal.timeout(7000),
       });
-      if (!res.ok) return { key: null, error: `QRZ HTTP ${res.status}` };
+      if (!res.ok) {
+        const diagnostic = await diagnoseServiceFailure({ serviceId: "qrz", url: endpointUrl, httpStatus: res.status });
+        return {
+          key: null,
+          status: res.status,
+          url: endpointUrl,
+          error: `QRZ HTTP ${res.status}`,
+          help: diagnostic.helpSteps.join("\n"),
+          diagnostic,
+        };
+      }
       const xml = await res.text();
       const key = extractXmlTag(xml, "Key");
       const err = extractXmlTag(xml, "Error");
       if (key) {
         this.sessionKey = key;
-        return { key };
+        return { key, status: res.status, url: endpointUrl };
       }
-      return { key: null, error: err || "QRZ authentication failed." };
+      const diagnostic = await diagnoseServiceFailure({
+        serviceId: "qrz",
+        url: endpointUrl,
+        httpStatus: 401,
+        errorCode: "auth_failed",
+      });
+      return {
+        key: null,
+        status: res.status,
+        url: endpointUrl,
+        error: err || "QRZ authentication failed.",
+        help: diagnostic.helpSteps.join("\n"),
+        diagnostic,
+      };
     } catch (err) {
-      return { key: null, error: err instanceof Error ? err.message : "QRZ network error" };
+      const desc = describeFetchError(err, endpointUrl);
+      const diagnostic = await diagnoseServiceFailure({
+        serviceId: "qrz",
+        url: endpointUrl,
+        error: err,
+      });
+      return {
+        key: null,
+        url: endpointUrl,
+        errorCause: desc.detail,
+        help: diagnostic.helpSteps.join("\n"),
+        diagnostic,
+        error: `QRZ XML API unreachable: ${desc.summary}`,
+      };
     }
   }
 
-  async testQrzLogin(): Promise<{ ok: boolean; message: string }> {
+  async testQrzLogin(): Promise<{
+    ok: boolean;
+    message: string;
+    status?: number;
+    url?: string;
+    method?: string;
+    errorCause?: string;
+    help?: string;
+    diagnostic?: ServiceFailureDiagnostic;
+  }> {
     const auth = await this.authenticateQrz();
     if (auth.key) {
-      return { ok: true, message: "QRZ XML session authenticated successfully." };
+      return {
+        ok: true,
+        status: auth.status,
+        url: auth.url,
+        method: "GET",
+        message: "QRZ XML session authenticated successfully.",
+      };
     }
-    return { ok: false, message: auth.error || "QRZ authentication failed." };
+    return {
+      ok: false,
+      status: auth.status,
+      url: auth.url,
+      method: "GET",
+      errorCause: auth.errorCause,
+      help: auth.help,
+      diagnostic: auth.diagnostic,
+      message: auth.error || "QRZ authentication failed.",
+    };
   }
 
   /**

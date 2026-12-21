@@ -28,6 +28,7 @@ import { utcNowIso } from "../shared/sanitize";
 import { ApiError } from "../shared/types";
 import { parseYamlText } from "../shared/yamlDiagnostics";
 import {
+  getDmrOverridesFile,
   getPreferencesFile,
   getTokensFile,
   getUserRadiosDir,
@@ -59,6 +60,14 @@ export async function createConfigBackupZipBytes(
   const prefsFile = getPreferencesFile(workspace.baseDir);
   if (fs.existsSync(prefsFile)) {
     zip.file("preferences.yaml", fs.readFileSync(prefsFile));
+  }
+
+  const dmrOverridesFile = getDmrOverridesFile(
+    workspace.baseDir,
+    workspace.prefsMgr.preferences.dmrOverridesFile,
+  );
+  if (fs.existsSync(dmrOverridesFile)) {
+    zip.file("dmr_overrides.yaml", fs.readFileSync(dmrOverridesFile));
   }
 
   if (includeTokens) {
@@ -140,7 +149,7 @@ export async function restoreConfigBackupZipBytes(
     if (norm === "manifest.json") continue;
 
     const parts = norm.split("/");
-    const isRootYaml = norm === "preferences.yaml" || norm === "tokens";
+    const isRootYaml = norm === "preferences.yaml" || norm === "tokens" || norm === "dmr_overrides.yaml";
     const isSubdirYaml =
       parts.length === 2 &&
       allowedSubdirs.has(parts[0]) &&

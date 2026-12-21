@@ -25,7 +25,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { dstarBandModule, formatDstarCall8 } from "../../shared/sanitize";
 import { RadioChannel, createRadioChannel } from "../../shared/types";
-import { getCacheDir, resolveResourcesDir } from "../paths";
+import { getSourceCacheDir, resolveResourcesDir } from "../paths";
+import { describeFetchError, fetchWithTransientRetry } from "./dmrNetworks";
+import { type ServiceFailureDiagnostic, diagnoseServiceFailure } from "./serviceDiagnostics";
 
 /**
  * Data contract and TypeScript shape for state geo data.
@@ -268,7 +270,11 @@ function parseCoord(val: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-function normalizeRepeaterRecord(raw: RawRepeaterRecord, index: number, allowedUseSet: Set<string>): RadioChannel | null {
+export function normalizeRepeaterRecord(
+  raw: RawRepeaterRecord,
+  index: number,
+  allowedUseSet: Set<string> = new Set(["OPEN"]),
+): RadioChannel | null {
   const useVal = String(raw.Use || raw.use || "OPEN").trim().toUpperCase();
   if (allowedUseSet.size > 0 && !allowedUseSet.has(useVal)) {
     return null;
@@ -320,7 +326,7 @@ function normalizeRepeaterRecord(raw: RawRepeaterRecord, index: number, allowedU
   }
 
   const rawDmrFlag = String(raw.DMR ?? "").trim().toUpperCase();
-  const dmrCcRaw = raw["DMR Color Code"];
+  const dmrCcRaw = raw["DMR Color Code"] ?? raw["Color Code"] ?? raw.color_code ?? raw.colorCode ?? raw.CC ?? raw.cc;
   const dmrCcText = dmrCcRaw !== undefined && dmrCcRaw !== null ? String(dmrCcRaw).trim() : "";
   const hasDmrColorCode =
     rawDmrFlag !== "NO" &&
@@ -339,9 +345,32 @@ function normalizeRepeaterRecord(raw: RawRepeaterRecord, index: number, allowedU
     : isDstar
       ? "DV"
       : String(raw.mode ?? "FM").trim().toUpperCase() || "FM";
-  const colorCodeRaw = raw["DMR Color Code"] ?? raw.colorCode;
-  const colorCodeText = colorCodeRaw !== undefined && colorCodeRaw !== null ? String(colorCodeRaw).trim() : "";
-  const colorCode = isDmr && colorCodeText !== "" && Number.isFinite(Number(colorCodeText)) ? Number(colorCodeText) : null;
+
+  let colorCode: number | null = null;
+  if (isDmr) {
+    if (dmrCcText !== "" && Number.isFinite(Number(dmrCcText))) {
+      const n = Math.round(Number(dmrCcText));
+      if (n >= 0 && n <= 15) colorCode = n;
+    }
+    if (colorCode === null) {
+      const notesBlob = `${String(raw.Notes ?? "")} ${String(raw.Landmark ?? "")} ${String(raw.comment ?? "")}`;
+      const ccMatch = notesBlob.match(/\b(?:CC|COLOR\s*CODE)\s*[:=#]?\s*(\d{1,2})\b/i);
+      if (ccMatch) {
+        const n = parseInt(ccMatch[1], 10);
+        if (n >= 0 && n <= 15) colorCode = n;
+      }
+    }
+    // DMR repeaters use Color Code instead of analog CTCSS/DCS
+    toneMode = "None";
+    ctcss = "None";
+    rxCtcss = "None";
+    dcs = "None";
+    rxDcs = "None";
+  }
+  const dmrRptIdRaw = raw["DMR ID"] ?? raw.dmrRepeaterId ?? raw.repeaterId ?? raw.dmr_id;
+  const dmrRptIdDigits =
+    dmrRptIdRaw !== undefined && dmrRptIdRaw !== null ? String(dmrRptIdRaw).trim().replace(/\D+/g, "") : "";
+  const dmrRepeaterId = isDmr && dmrRptIdDigits.length >= 4 && dmrRptIdDigits.length <= 10 ? dmrRptIdDigits : null;
 
   let urcall: string | null = null;
   let rpt1Call: string | null = null;
@@ -409,6 +438,7 @@ function normalizeRepeaterRecord(raw: RawRepeaterRecord, index: number, allowedU
     specialType,
     colorCode: colorCode !== null && Number.isFinite(colorCode) ? colorCode : null,
     timeSlot: isDmr ? 1 : null,
+    dmrRepeaterId,
     urcall,
     rpt1Call,
     rpt2Call,
@@ -483,6 +513,11 @@ export interface RepeaterBookKeyTestResult {
   errorCode?: string;
   detail?: string;
   userAgent?: string;
+  url?: string;
+  method?: string;
+  errorCause?: string;
+  help?: string;
+  diagnostic?: ServiceFailureDiagnostic;
 }
 
 /**
@@ -503,12 +538,26 @@ export class RepeaterBookProvider {
     maxAgeDays?: number;
     offlineOnly?: boolean;
   }) {
-    this.cacheDir = opts?.cacheDir ?? getCacheDir();
+    this.cacheDir = opts?.cacheDir ?? getSourceCacheDir("repeaterbook", undefined, undefined, !opts?.offlineOnly);
     this.apiKey = opts?.apiKey ?? null;
     this.userAgent = opts?.userAgent ?? null;
     this.lastStatus = this.apiKey ? "CONFIGURED" : "NO_KEY";
-    this.maxAgeDays = opts?.maxAgeDays ?? 30;
+    this.maxAgeDays = opts?.maxAgeDays ?? 1;
     this.offlineOnly = opts?.offlineOnly ?? false;
+  }
+
+  /**
+   * Updates the RepeaterBook per-source cache directory (`cache/repeaterbook/`).
+   */
+  setCacheDir(dir: string): void {
+    this.cacheDir = dir;
+  }
+
+  /**
+   * Returns the active RepeaterBook cache directory.
+   */
+  getCacheDir(): string {
+    return this.cacheDir;
   }
 
   /**
@@ -532,7 +581,14 @@ export class RepeaterBookProvider {
   ): Promise<RepeaterBookKeyTestResult> {
     const keyToTest = (candidateKey !== undefined && candidateKey !== null ? candidateKey : this.apiKey || "").trim();
     if (!keyToTest) {
-      return { ok: false, message: "Enter a RepeaterBook API Key first (or save one in Preferences)." };
+      const diagnostic = await diagnoseServiceFailure({ serviceId: "repeaterbook", errorCode: "missing_key" });
+      return {
+        ok: false,
+        method: "GET",
+        message: "Enter a RepeaterBook API Key first (or save one in Preferences).",
+        help: diagnostic.helpSteps.join("\n"),
+        diagnostic,
+      };
     }
     const ua = this.effectiveUserAgent(candidateUserAgent);
     if (this.offlineOnly) {
@@ -549,10 +605,10 @@ export class RepeaterBookProvider {
       "X-RB-App-Token": keyToTest,
     };
 
+    const url = "https://www.repeaterbook.com/api/export.php?state_id=10";
     try {
       // Delaware (FIPS 10) is a small, fast state export query for verifying token auth
-      const url = "https://www.repeaterbook.com/api/export.php?state_id=10";
-      const res = await fetch(url, { headers, signal: AbortSignal.timeout(8000) });
+      const res = await fetchWithTransientRetry(url, { headers, signal: AbortSignal.timeout(8000) });
       const text = await res.text().catch(() => "");
 
       if (res.status === 401 || res.status === 403) {
@@ -571,12 +627,23 @@ export class RepeaterBookProvider {
             ? `Your User-Agent must exactly match the User-Agent registered for this token in RepeaterBook API Apps. Sent User-Agent: "${ua}".`
             : `Verify your RepeaterBook API token (sent via X-RB-App-Token) and ensure the User-Agent matches your registered RepeaterBook API application. Sent User-Agent: "${ua}".`;
         const cleanServerReason = serverReason.replace(/\.+$/, "");
+        const diagnostic = await diagnoseServiceFailure({
+          serviceId: "repeaterbook",
+          url,
+          httpStatus: res.status,
+          errorCode: parsedErr.errorCode === "ua_mismatch" ? "ua_mismatch" : undefined,
+          extra: { userAgent: ua },
+        });
         return {
           ok: false,
           httpStatus: res.status,
+          url,
+          method: "GET",
           errorCode: parsedErr.errorCode,
           detail: detailText,
           userAgent: ua,
+          help: hint,
+          diagnostic,
           message: `RepeaterBook rejected this request (${statusLabel}): ${cleanServerReason}.\n${hint}`,
         };
       }
@@ -589,12 +656,17 @@ export class RepeaterBookProvider {
               ? `[${parsedErr.errorCode}]`
               : parsedErr.detail;
         const statusLabel = res.statusText ? `HTTP ${res.status} ${res.statusText}` : `HTTP ${res.status}`;
+        const diagnostic = await diagnoseServiceFailure({ serviceId: "repeaterbook", url, httpStatus: res.status });
         return {
           ok: false,
           httpStatus: res.status,
+          url,
+          method: "GET",
           errorCode: parsedErr.errorCode,
           detail: parsedErr.detail,
           userAgent: ua,
+          help: diagnostic.helpSteps.join("\n"),
+          diagnostic,
           message: serverReason
             ? `RepeaterBook API returned ${statusLabel}: ${serverReason}.`
             : `RepeaterBook API returned ${statusLabel}.`,
@@ -604,21 +676,36 @@ export class RepeaterBookProvider {
       try {
         body = JSON.parse(text) as { results?: unknown[]; count?: number; error?: string; error_code?: string; message?: string };
       } catch {
+        const diagnostic = await diagnoseServiceFailure({ serviceId: "repeaterbook", url, httpStatus: 503 });
         return {
           ok: false,
           httpStatus: res.status,
+          url,
+          method: "GET",
           userAgent: ua,
+          help: diagnostic.helpSteps.join("\n"),
+          diagnostic,
           message: `RepeaterBook returned non-JSON response: ${text.slice(0, 120).trim()}`,
         };
       }
       if (body && (body.error || body.error_code || body.message) && !Array.isArray(body.results)) {
         const errCode = body.error_code ? `[${body.error_code}] ` : "";
+        const diagnostic = await diagnoseServiceFailure({
+          serviceId: "repeaterbook",
+          url,
+          httpStatus: 400,
+          extra: { userAgent: ua },
+        });
         return {
           ok: false,
           httpStatus: res.status,
+          url,
+          method: "GET",
           errorCode: body.error_code,
           detail: String(body.error || body.message || ""),
           userAgent: ua,
+          help: diagnostic.helpSteps.join("\n"),
+          diagnostic,
           message: `RepeaterBook API error: ${errCode}${String(body.error || body.message || "Unknown error")}`,
         };
       }
@@ -626,6 +713,8 @@ export class RepeaterBookProvider {
         return {
           ok: false,
           httpStatus: res.status,
+          url,
+          method: "GET",
           userAgent: ua,
           message: "RepeaterBook API response did not contain a valid repeater results array.",
         };
@@ -633,15 +722,29 @@ export class RepeaterBookProvider {
       return {
         ok: true,
         httpStatus: res.status,
+        url,
+        method: "GET",
         count: body.results.length,
         userAgent: ua,
         message: `RepeaterBook API key verified (${body.results.length} repeaters returned in test query).`,
       };
     } catch (err) {
+      const desc = describeFetchError(err, url);
+      const diagnostic = await diagnoseServiceFailure({
+        serviceId: "repeaterbook",
+        url,
+        error: err,
+        offlineOnly: this.offlineOnly,
+      });
       return {
         ok: false,
+        url,
+        method: "GET",
+        errorCause: desc.detail,
+        help: diagnostic.helpSteps.join("\n"),
+        diagnostic,
         userAgent: ua,
-        message: `Could not reach RepeaterBook API: ${err instanceof Error ? err.message : "Network error"}`,
+        message: `Could not reach RepeaterBook API: ${desc.summary}`,
       };
     }
   }

@@ -29,7 +29,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, session, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, screen, session, shell } from "electron";
 import {
   SUITE_DESKTOP_CSP,
   appendSuiteDiagnosticLog,
@@ -258,6 +258,34 @@ function registerIpcHandlers(apiRouter: ApiRouter): void {
     },
   );
 
+  ipcMain.handle(
+    "desktop:selectDirectory",
+    async (event, opts?: { title?: string; defaultPath?: string }) => {
+      assertTrustedSender(event);
+      const requested = typeof opts?.defaultPath === "string" ? opts.defaultPath.trim() : "";
+      const initialDir =
+        requested && fs.existsSync(requested)
+          ? requested
+          : (() => {
+              try {
+                return app.getPath("documents");
+              } catch {
+                return undefined;
+              }
+            })();
+      const result = await dialog.showOpenDialog(mainWindow ?? undefined!, {
+        title: typeof opts?.title === "string" && opts.title.trim() ? opts.title.trim() : "Select Folder",
+        defaultPath: initialDir,
+        buttonLabel: "Select Folder",
+        properties: ["openDirectory", "createDirectory"],
+      });
+      if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
+        return { selected: false, cancelled: true };
+      }
+      return { selected: true, path: result.filePaths[0] };
+    },
+  );
+
   ipcMain.handle("desktop:openDataFolder", async () => {
     const dir = apiRouter.workspace.baseDir;
     fs.mkdirSync(dir, { recursive: true });
@@ -317,14 +345,32 @@ function attachContextMenu(win: BrowserWindow): void {
 function createMainWindow(isSmokeTest: boolean): BrowserWindow {
   const staticDir = resolveStaticDir();
   const iconCandidate = path.join(staticDir, process.platform === "win32" ? "icon.ico" : "icon.png");
-  const savedState = loadSuiteWindowState(resolvedConfigDir, { width: 1460, height: 940 });
+  const savedState = loadSuiteWindowState(resolvedConfigDir, { width: 1360, height: 840 });
+  const targetDisplay =
+    savedState.x !== undefined && savedState.y !== undefined
+      ? screen.getDisplayNearestPoint({ x: savedState.x, y: savedState.y })
+      : screen.getPrimaryDisplay();
+  const workArea = targetDisplay.workArea;
+  const clampedWidth = Math.max(800, Math.min(savedState.width, workArea.width));
+  const clampedHeight = Math.max(540, Math.min(savedState.height, workArea.height));
+  const clampedMinWidth = Math.min(960, workArea.width);
+  const clampedMinHeight = Math.min(580, workArea.height);
+  const clampedX =
+    savedState.x !== undefined
+      ? Math.max(workArea.x, Math.min(savedState.x, workArea.x + workArea.width - clampedWidth))
+      : undefined;
+  const clampedY =
+    savedState.y !== undefined
+      ? Math.max(workArea.y, Math.min(savedState.y, workArea.y + workArea.height - clampedHeight))
+      : undefined;
 
   const win = new BrowserWindow({
-    width: savedState.width,
-    height: savedState.height,
-    ...(savedState.x !== undefined && savedState.y !== undefined ? { x: savedState.x, y: savedState.y } : {}),
-    minWidth: 1024,
-    minHeight: 700,
+    width: clampedWidth,
+    height: clampedHeight,
+    ...(clampedX !== undefined && clampedY !== undefined ? { x: clampedX, y: clampedY } : {}),
+    minWidth: clampedMinWidth,
+    minHeight: clampedMinHeight,
+    maxHeight: workArea.height,
     title: "W5CDN RadioPlanner",
     show: !isSmokeTest,
     autoHideMenuBar: true,

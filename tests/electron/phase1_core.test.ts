@@ -554,9 +554,51 @@ describe("Phase 1: NameCondenser, Engines, Providers & Exporters", () => {
       supportedBands: ["2m", "70cm", "GMRS", "Airband", "WX"],
       supportedModes: ["FM", "AM", "DMR"],
     };
-    expect(normalizeSupportedModes(["FM", "ANALOG", "D-STAR"])).toEqual(["FM", "DV"]);
+    expect(normalizeSupportedModes(["FM", "ANALOG", "DMR", "DIGITAL", "D-STAR"])).toEqual(["FM", "DV", "DMR"]);
     // Non-aviation default omits AM when Airband is unselected
     expect(defaultModesForRadio(fmAmAirSpec, ["2m", "70cm", "WX"], "ROUTE_CORRIDOR")).toEqual(["FM", "DMR"]);
+
+    // Deselecting FM when DIGITAL/DMR is selected keeps DMR active and removes WX/GMRS
+    const dm32StyleSpec: TargetRadioSpec = {
+      ...fmAmAirSpec,
+      supportedModes: ["FM", "AM", "DMR", "ANALOG", "DIGITAL"],
+    };
+    const fmOffDmrOnly = reconcileBandsAndModes({
+      spec: dm32StyleSpec,
+      bands: ["2m", "70cm", "WX"],
+      modes: ["DMR", "DIGITAL"],
+      changed: { kind: "mode", value: "FM", checked: false },
+    });
+    expect(fmOffDmrOnly.modes).toEqual(["DMR"]);
+    expect(fmOffDmrOnly.bands).toEqual(["2m", "70cm"]);
+
+    // Filtering out WX band or FM mode excludes CALL and WX channels cleanly
+    const dmrOnlyAssembled = SequenceOrganizer.assemble({
+      codeplugName: "DMR Only Filter Test",
+      sequenceKeys: ["TEMPLATE:calling_channels", "ROUTE_PLAN", "TEMPLATE:noaa_wx_channels"],
+      primaryChannels: [
+        createRadioChannel({ name: "Tyler DMR", rxFreq: 444.85, txFreq: 449.85, mode: "DMR", colorCode: 1 }),
+        createRadioChannel({ name: "Tyler FM", rxFreq: 147.2, txFreq: 147.8, mode: "FM" }),
+      ],
+      targetSpec: dm32StyleSpec,
+      allowedBands: ["2m", "70cm"],
+      allowedModes: ["DMR"],
+    });
+    expect(dmrOnlyAssembled.channels).toHaveLength(1);
+    expect(dmrOnlyAssembled.channels[0].mode).toBe("DMR");
+    expect(dmrOnlyAssembled.channels.some((c) => c.specialType === "CALLING" || c.specialType === "WX")).toBe(false);
+
+    // Filtering out WX band (keeping FM) hides WX channels while keeping FM channels
+    const noWxAssembled = SequenceOrganizer.assemble({
+      codeplugName: "No WX Filter Test",
+      sequenceKeys: ["TEMPLATE:calling_channels", "TEMPLATE:noaa_wx_channels"],
+      primaryChannels: [],
+      targetSpec: dm32StyleSpec,
+      allowedBands: ["2m", "70cm"],
+      allowedModes: ["FM"],
+    });
+    expect(noWxAssembled.channels.some((c) => c.specialType === "WX")).toBe(false);
+    expect(noWxAssembled.channels.some((c) => c.specialType === "CALLING")).toBe(true);
 
     // Selecting Airband auto-selects AM
     const airOn = reconcileBandsAndModes({
