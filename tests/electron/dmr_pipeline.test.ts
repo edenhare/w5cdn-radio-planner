@@ -3743,5 +3743,109 @@ overrides:
       const digitalLines = bundle.files.find((f) => f.role === "digital_address")!.csvContent.trim().split("\r\n");
       expect(digitalLines).toEqual(["No.,ID,Repeater,Name,City,Province,Country,Remark,Type,Alert Call"]);
     });
+
+    it("inherits built-in multi-file dmr.cpsFiles, csvLineEnding, and fixed DM-32UV mappings when loading legacy user overrides", () => {
+      const userRadiosDir = path.join(tmpDir, "radios");
+      fs.mkdirSync(userRadiosDir, { recursive: true });
+      // Simulate a pre-v0.7.2 user-edited baofeng_dm32uv.yaml (e.g. GMRS removed, no dmr block, legacy DMR ID mapping)
+      const legacyYaml = [
+        "id: baofeng_dm32uv",
+        "brand: Baofeng",
+        "model: DM-32UV",
+        "startChannel: 1",
+        "maxChannels: 4000",
+        "maxNameLength: 16",
+        "programmerType: VENDOR_CPS",
+        "supportedBands:",
+        "  - 2m",
+        "  - 70cm",
+        "  - Airband",
+        "  - WX",
+        "supportedModes:",
+        "  - FM",
+        "  - AM",
+        "  - DMR",
+        "columnMappings:",
+        "  - header: No.",
+        "    source: number",
+        "  - header: Channel Name",
+        "    source: name",
+        "  - header: RX Group List",
+        "    source: static",
+        "    defaultValue: None",
+        "  - header: DMR ID",
+        "    source: dmrId",
+        "    defaultValue: None",
+        "",
+      ].join("\n");
+      fs.writeFileSync(path.join(userRadiosDir, "baofeng_dm32uv.yaml"), legacyYaml, "utf-8");
+
+      const ws = new WebWorkspace({ baseDir: tmpDir, loadPersistedSession: false, offlineOnly: true });
+      const merged = ws.radioMgr.getRadio("baofeng_dm32uv")!;
+
+      // User's custom supportedBands (without GMRS) are preserved
+      expect(merged.supportedBands).toEqual(["2m", "70cm", "Airband", "WX"]);
+      // Built-in multi-file CPS schema, DMR limits, CRLF, and fixed DM-32UV columnMappings are inherited
+      expect(merged.csvLineEnding).toBe("CRLF");
+      expect(merged.dmr?.limits).toEqual({ max_zone_name_len: 16, max_channels_per_zone: 64 });
+      expect(Object.keys(merged.dmr?.cpsFiles || {})).toEqual([
+        "radio_id",
+        "talkgroups",
+        "rx_groups",
+        "channel",
+        "zones",
+        "scan_list",
+        "analog_address",
+        "digital_address",
+      ]);
+      expect(merged.columnMappings?.find((m) => m.header === "DMR ID")?.source).toBe("radioId");
+      expect(merged.columnMappings?.find((m) => m.header === "RX Group List")?.source).toBe("rxGroupList");
+
+      // Bundle export produces all 8 clean-named CRLF CSVs with resolved DMR ID and RX Group List
+      const ch = createRadioChannel({
+        number: 1,
+        name: "W5DMR TX",
+        callsign: "W5DMR",
+        rxFreq: 444.5,
+        txFreq: 449.5,
+        offset: 5.0,
+        offsetDir: "+",
+        mode: "DMR",
+        colorCode: 3,
+        timeSlot: 1,
+        dmrId: "3148",
+        contact: "Texas Statewide",
+        dmrCallType: "Group",
+        rxGroupList: "W5DMR TS1",
+        radioId: "3224901",
+        zoneName: "East TX DMR",
+      });
+      const bundle = exportDmrCpsBundle([ch], merged, {
+        format: "BTECH_CPS",
+        primaryDmrId: "3224901",
+        radioIdName: "W5CDN",
+      });
+      expect(bundle.files.map((f) => f.filename)).toEqual([
+        "radioid.csv",
+        "tg.csv",
+        "rxgroups.csv",
+        "channels.csv",
+        "zones.csv",
+        "scan.csv",
+        "analog-contacts.csv",
+        "digital-contacts.csv",
+      ]);
+      const chCsv = bundle.files.find((f) => f.role === "channels")!.csvContent;
+      expect(chCsv).toContain("W5DMR TS1");
+      expect(chCsv).toContain("W5CDN");
+
+      // If a user explicitly switches programmerType (e.g. CHIRP), VENDOR_CPS cpsFiles are NOT injected
+      const chirpOverride = legacyYaml.replace("programmerType: VENDOR_CPS", "programmerType: CHIRP");
+      fs.writeFileSync(path.join(userRadiosDir, "baofeng_dm32uv.yaml"), chirpOverride, "utf-8");
+      ws.radioMgr.reload();
+      const chirpSpec = ws.radioMgr.getRadio("baofeng_dm32uv")!;
+      expect(chirpSpec.programmerType).toBe("CHIRP");
+      expect(chirpSpec.dmr?.cpsFiles).toBeUndefined();
+    });
   });
 });

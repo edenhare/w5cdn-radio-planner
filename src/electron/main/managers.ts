@@ -65,6 +65,54 @@ import {
 } from "./paths";
 
 /**
+ * Merges newly introduced built-in radio schema defaults (multi-file DMR CPS bundle
+ * definitions, DMR zone limits, CSV line endings, and legacy DM-32UV column mapping fixes)
+ * into a pre-existing user override YAML of the same radio ID and programmerType, without
+ * discarding user customizations such as supportedBands, maxChannels, or custom mappings.
+ */
+function mergeBuiltinRadioDefaults(userSpec: TargetRadioSpec, builtin: TargetRadioSpec): TargetRadioSpec {
+  const userProg = (userSpec.programmerType || "").toUpperCase();
+  const builtinProg = (builtin.programmerType || "").toUpperCase();
+  if (userProg !== builtinProg) {
+    return userSpec;
+  }
+
+  const merged: TargetRadioSpec = { ...userSpec };
+
+  if (!merged.csvLineEnding && builtin.csvLineEnding) {
+    merged.csvLineEnding = builtin.csvLineEnding;
+  }
+
+  const userLimits = merged.dmr?.limits;
+  const userCpsFiles =
+    merged.dmr?.cpsFiles && Object.keys(merged.dmr.cpsFiles).length > 0 ? merged.dmr.cpsFiles : undefined;
+  const builtinLimits = builtin.dmr?.limits;
+  const builtinCpsFiles =
+    builtin.dmr?.cpsFiles && Object.keys(builtin.dmr.cpsFiles).length > 0 ? builtin.dmr.cpsFiles : undefined;
+
+  const finalLimits = userLimits ?? builtinLimits;
+  const finalCpsFiles = userCpsFiles ?? builtinCpsFiles;
+  if (finalLimits || finalCpsFiles) {
+    merged.dmr = {
+      ...(finalLimits ? { limits: finalLimits } : {}),
+      ...(finalCpsFiles ? { cpsFiles: finalCpsFiles } : {}),
+    };
+  }
+
+  // Migrate legacy pre-v0.7.2 Baofeng DM-32UV user overrides that still carry broken
+  // DMR ID (dmrId -> TG number instead of radioId) and static RX Group List mappings.
+  if (merged.id === "baofeng_dm32uv" && builtin.columnMappings?.length && merged.columnMappings?.length) {
+    const dmrIdMap = merged.columnMappings.find((m) => m.header === "DMR ID");
+    const rxGrpMap = merged.columnMappings.find((m) => m.header === "RX Group List");
+    if (dmrIdMap?.source === "dmrId" && rxGrpMap?.source === "static") {
+      merged.columnMappings = builtin.columnMappings;
+    }
+  }
+
+  return merged;
+}
+
+/**
  * Encapsulates radio manager state, persistence, and domain operations.
  */
 export class RadioManager {
@@ -143,8 +191,10 @@ export class RadioManager {
         if (!isUser && this.deletedIds.has(spec.id)) {
           continue;
         }
-        this.radios.set(spec.id, spec);
-        if (isUser) this.userIds.add(spec.id);
+        const existingBuiltin = isUser ? this.radios.get(spec.id) : undefined;
+        const effectiveSpec = existingBuiltin ? mergeBuiltinRadioDefaults(spec, existingBuiltin) : spec;
+        this.radios.set(effectiveSpec.id, effectiveSpec);
+        if (isUser) this.userIds.add(effectiveSpec.id);
       } catch {
         // Ignore invalid radio file on startup so one bad file doesn't break the app
       }
