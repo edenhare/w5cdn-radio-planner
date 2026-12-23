@@ -278,6 +278,7 @@ describe("Phase 3: Online Providers (Mocked Fetch), Session Persistence & Router
       expect(uaMismatchTest.errorCode).toBe("ua_mismatch");
       expect(uaMismatchTest.message).toContain("401");
       expect(uaMismatchTest.message).toContain("ua_mismatch");
+      expect(uaMismatchTest.userAgent).toBe("RepeaterBook Python Client/0.6.0 (+micael@jarniac.dev)");
       expect(uaMismatchTest.message).toContain("User-Agent does not match registered app.");
       expect(uaMismatchTest.message).toContain("Sent User-Agent:");
 

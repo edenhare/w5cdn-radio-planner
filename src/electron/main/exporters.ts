@@ -485,7 +485,11 @@ export function exportGenericCsv(
  * @param ch — ch input parameter.
  * @param mapping — mapping input parameter.
  */
-function resolveCirFieldValue(ch: RadioChannel, mapping: CustomColumnMapping): string {
+function resolveCirFieldValue(
+  ch: RadioChannel,
+  mapping: CustomColumnMapping,
+  opts?: { radioIdName?: string; radioIdNameByNumericId?: Map<string, string> },
+): string {
   const dec =
     typeof mapping.decimals === "number" && Number.isInteger(mapping.decimals) && mapping.decimals >= 0 && mapping.decimals <= 8
       ? mapping.decimals
@@ -603,9 +607,15 @@ function resolveCirFieldValue(ch: RadioChannel, mapping: CustomColumnMapping): s
     case "zoneName":
       raw = parseChannelZones(ch.zoneName)[0] || "";
       break;
-    case "radioId":
-      raw = ch.radioId || "";
+    case "radioId": {
+      const rawDigits = String(ch.radioId || "").replace(/\D+/g, "");
+      raw =
+        (rawDigits && opts?.radioIdNameByNumericId?.get(rawDigits)) ||
+        opts?.radioIdName ||
+        ch.radioId ||
+        "";
       break;
+    }
     case "dmrRepeaterId":
       raw = ch.dmrRepeaterId || "";
       break;
@@ -1223,7 +1233,7 @@ export function exportBtechDmr6x2ChannelsCsv(
 export function exportCustomCpsCsv(
   channels: RadioChannel[],
   spec: TargetRadioSpec,
-  opts?: { radioIdName?: string; lineEnding?: CsvLineEnding | null },
+  opts?: { radioIdName?: string; radioIdNameByNumericId?: Map<string, string>; lineEnding?: CsvLineEnding | null },
 ): string {
   const mappings = spec.columnMappings && spec.columnMappings.length > 0 ? spec.columnMappings : null;
   if (!mappings) {
@@ -1235,7 +1245,7 @@ export function exportCustomCpsCsv(
   const prepared = prepareChannelsForExport(channels, spec);
   const lines: string[] = [toCsvLine(mappings.map((m) => m.header))];
   for (const ch of prepared) {
-    lines.push(toCsvLine(mappings.map((m) => resolveCirFieldValue(ch, m))));
+    lines.push(toCsvLine(mappings.map((m) => resolveCirFieldValue(ch, m, opts))));
   }
   return joinCsvLines(lines, resolveCsvLineEnding({ lineEnding: opts?.lineEnding, spec, formatType: "VENDOR_CPS" }));
 }
@@ -1476,10 +1486,6 @@ export function exportDmrCpsBundle(
   const format: DmrCpsBundleFormat =
     fmtRaw === "OPENGD77" ? "OPENGD77" : fmtRaw === "RT_SYSTEMS" ? "RT_SYSTEMS" : "BTECH_CPS";
   const eol = resolveCsvLineEnding({ lineEnding: opts?.lineEnding, spec, formatType: format });
-  const stem = sanitizeFilename(
-    (opts?.baseFilename || "dmr_codeplug").replace(/(?:_(?:btech_cps|rt_systems|opengd77))?\.(csv|zip)$/i, ""),
-    "dmr_codeplug",
-  );
 
   const prepared = prepareChannelsForExport(channels, spec);
   const artifacts = buildDmrArtifactsFromChannels(prepared, opts?.resolutions ?? [], spec);
@@ -1588,7 +1594,7 @@ export function exportDmrCpsBundle(
     files.push({
       role: "radio_id",
       label: "Radio ID (RT Systems)",
-      filename: `${stem}_radio_id.csv`,
+      filename: "radio_id.csv",
       rowCount: radioIdTable.rows.length,
       csvContent: joinCsvLines(radioIdLines, eol),
     });
@@ -1613,7 +1619,7 @@ export function exportDmrCpsBundle(
     files.push({
       role: "talkgroups",
       label: "Talk Groups (RT Systems)",
-      filename: `${stem}_talkgroups.csv`,
+      filename: "talkgroups.csv",
       rowCount: artifacts.contacts.length,
       csvContent: joinCsvLines(tgLines, eol),
     });
@@ -1633,7 +1639,7 @@ export function exportDmrCpsBundle(
     files.push({
       role: "rx_groups",
       label: "Group Lists (RT Systems)",
-      filename: `${stem}_group_lists.csv`,
+      filename: "group_lists.csv",
       rowCount: artifacts.rxGroupLists.length,
       csvContent: joinCsvLines(groupListLines, eol),
     });
@@ -1647,7 +1653,7 @@ export function exportDmrCpsBundle(
     files.push({
       role: "channels",
       label: "Memories / Channels (RT Systems)",
-      filename: `${stem}_memories.csv`,
+      filename: "memories.csv",
       rowCount: linkedChannels.length,
       csvContent: memoriesCsv,
     });
@@ -1671,98 +1677,122 @@ export function exportDmrCpsBundle(
     files.push({
       role: "zones",
       label: "Zones (RT Systems)",
-      filename: `${stem}_zones.csv`,
+      filename: "zones.csv",
       rowCount: artifacts.zones.length,
       csvContent: joinCsvLines(zoneLines, eol),
     });
   } else {
-    // BTECH DMR-6X2 Factory CPS linked CSVs (driven by spec.dmr.cpsFiles when present on a Vendor CPS spec, else all 8 exact defaults)
-    const cpsFiles = isBtechAnytoneCpsSpec(spec) ? spec.dmr?.cpsFiles : undefined;
+    // Vendor / Factory CPS linked CSVs (driven by spec.dmr.cpsFiles for BTECH DMR-6X2, Baofeng DM-32UV, or custom Vendor CPS specs)
+    const isBtechCps = isBtechAnytoneCpsSpec(spec);
+    const cpsFiles =
+      isBtechCps || (spec.programmerType || "").toUpperCase() === "VENDOR_CPS" ? spec.dmr?.cpsFiles : undefined;
     const hasConfiguredFiles = Boolean(cpsFiles && Object.keys(cpsFiles).length > 0);
     const shouldInclude = (key: keyof NonNullable<NonNullable<TargetRadioSpec["dmr"]>["cpsFiles"]>) =>
       !hasConfiguredFiles || Boolean(cpsFiles?.[key]);
+    const useQuotedCells = isBtechCps || !hasConfiguredFiles;
+    const fmtRow = (vals: Array<string | number>) => (useQuotedCells ? toQuotedCsvLine(vals) : toCsvLine(vals));
+    const cpsLabelTag = isBtechCps ? "BTECH CPS" : `${spec.brand || "Vendor"} CPS`.trim();
+    const cpsFileSuffix = (
+      key: keyof NonNullable<NonNullable<TargetRadioSpec["dmr"]>["cpsFiles"]>,
+      fallback: string,
+    ): string => {
+      const configured = cpsFiles?.[key]?.filename;
+      if (!configured) return fallback;
+      const clean = configured.replace(/\.csv$/i, "").trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_");
+      return clean || fallback;
+    };
     const radioIdTable = buildDmrRadioIdTable(linkedChannels, opts);
 
-    // 1. radioid.CSV (`"No.","Radio ID","Name"`)
+    // 1. Radio ID List (BTECH: `"No.","Radio ID","Name"` | DM-32UV: `No.,Radio ID,Radio Name`)
     if (shouldInclude("radio_id")) {
       const radioIdCols = cpsFiles?.radio_id?.columns?.length ? cpsFiles.radio_id.columns : [...BTECH_RADIO_ID_COLUMNS];
-      const radioIdLines: string[] = [toQuotedCsvLine(radioIdCols)];
+      const radioIdLines: string[] = [fmtRow(radioIdCols)];
       radioIdTable.rows.forEach((row, idx) => {
+        const safeRadioName = csvSafeCell(row.name);
         const rMap: Record<string, string | number> = {
           "No.": idx + 1,
           "Radio ID": row.radioId,
-          Name: csvSafeCell(row.name),
+          Name: safeRadioName,
+          "Radio Name": safeRadioName,
         };
-        radioIdLines.push(toQuotedCsvLine(radioIdCols.map((c) => rMap[c] ?? "")));
+        radioIdLines.push(fmtRow(radioIdCols.map((c) => rMap[c] ?? "")));
       });
       files.push({
         role: "radio_id",
-        label: "Radio ID List (BTECH CPS)",
-        filename: `${stem}_radioid.csv`,
+        label: `Radio ID List (${cpsLabelTag})`,
+        filename: `${cpsFileSuffix("radio_id", "radioid")}.csv`,
         rowCount: radioIdTable.rows.length,
         csvContent: joinCsvLines(radioIdLines, eol),
       });
     }
 
-    // 2. talkgroups.CSV (`"No.","Radio ID","Name","Call Type","Call Alert"`)
+    // 2. Talk Groups (BTECH: `"No.","Radio ID","Name","Call Type","Call Alert"` | DM-32UV: `No.,Name,ID,Type`)
     if (shouldInclude("talkgroups")) {
       const tgCols = cpsFiles?.talkgroups?.columns?.length ? cpsFiles.talkgroups.columns : [...BTECH_TALKGROUP_COLUMNS];
-      const tgLines: string[] = [toQuotedCsvLine(tgCols)];
+      const tgLines: string[] = [fmtRow(tgCols)];
       artifacts.contacts.forEach((c, idx) => {
+        const callTypeLabel = c.callType === "Private" ? "Private Call" : "Group Call";
         const rMap: Record<string, string | number> = {
           "No.": idx + 1,
           "Radio ID": c.id,
+          ID: c.id,
           Name: csvSafeCell(c.name),
-          "Call Type": c.callType === "Private" ? "Private Call" : "Group Call",
+          "Call Type": callTypeLabel,
+          Type: callTypeLabel,
           "Call Alert": "None",
         };
-        tgLines.push(toQuotedCsvLine(tgCols.map((col) => rMap[col] ?? "")));
+        tgLines.push(fmtRow(tgCols.map((col) => rMap[col] ?? "")));
       });
       files.push({
         role: "talkgroups",
-        label: "Talk Groups (BTECH CPS)",
-        filename: `${stem}_talkgroups.csv`,
+        label: `Talk Groups (${cpsLabelTag})`,
+        filename: `${cpsFileSuffix("talkgroups", "talkgroups")}.csv`,
         rowCount: artifacts.contacts.length,
         csvContent: joinCsvLines(tgLines, eol),
       });
     }
 
-    // 3. rxgroups.CSV (`"No.","Group Name","Contact"`)
+    // 3. Receive Group Call List (BTECH: `"No.","Group Name","Contact"` | DM-32UV: `No.,RX Group Name,Contact Members`)
     if (shouldInclude("rx_groups")) {
       const rxCols = cpsFiles?.rx_groups?.columns?.length ? cpsFiles.rx_groups.columns : [...BTECH_RX_GROUP_COLUMNS];
       const contactIdByName = new Map<string, number>();
       for (const c of artifacts.contacts) {
         contactIdByName.set(c.name.toLowerCase(), c.id);
       }
-      const rxLines: string[] = [toQuotedCsvLine(rxCols)];
+      const rxLines: string[] = [fmtRow(rxCols)];
       artifacts.rxGroupLists.forEach((grp, idx) => {
         const ids =
           grp.contactIds && grp.contactIds.length === grp.contacts.length
             ? grp.contactIds.map((id) => String(id))
             : grp.contacts.map((name) => String(contactIdByName.get(name.toLowerCase()) ?? ""));
+        const safeGrpName = csvSafeCell(grp.name);
+        const safeMembers = csvSafeCell(grp.contacts.join("|"));
         const rMap: Record<string, string | number> = {
           "No.": idx + 1,
-          "Group Name": csvSafeCell(grp.name),
-          Contact: csvSafeCell(grp.contacts.join("|")),
+          "Group Name": safeGrpName,
+          "RX Group Name": safeGrpName,
+          Contact: safeMembers,
+          "Contact Members": safeMembers,
           "Contact TG/DMR ID": ids.join("|"),
         };
-        rxLines.push(toQuotedCsvLine(rxCols.map((col) => rMap[col] ?? "")));
+        rxLines.push(fmtRow(rxCols.map((col) => rMap[col] ?? "")));
       });
       files.push({
         role: "rx_groups",
-        label: "Receive Group Call List (BTECH CPS)",
-        filename: `${stem}_rxgroups.csv`,
+        label: `Receive Group Call List (${cpsLabelTag})`,
+        filename: `${cpsFileSuffix("rx_groups", "rxgroups")}.csv`,
         rowCount: artifacts.rxGroupLists.length,
         csvContent: joinCsvLines(rxLines, eol),
       });
     }
 
-    // 4. channel.CSV (53-column BTECH DMR-6X2 Factory CPS Channel schema)
+    // 4. Channels (BTECH 53-column Factory CPS or custom columnMappings such as Baofeng DM-32UV 40-column CPS)
     if (shouldInclude("channel")) {
       const channelsCsv =
         spec.programmerType === "VENDOR_CPS" && spec.columnMappings && spec.columnMappings.length > 0
           ? exportCustomCpsCsv(linkedChannels, spec, {
               radioIdName: radioIdTable.primaryRadioIdName,
+              radioIdNameByNumericId: radioIdTable.radioIdNameByNumericId,
               lineEnding: opts?.lineEnding,
             })
           : exportBtechDmr6x2ChannelsCsv(linkedChannels, spec, {
@@ -1772,17 +1802,17 @@ export function exportDmrCpsBundle(
             });
       files.push({
         role: "channels",
-        label: "Channels (BTECH CPS)",
-        filename: `${stem}_channel.csv`,
+        label: `Channels (${cpsLabelTag})`,
+        filename: `${cpsFileSuffix("channel", "channel")}.csv`,
         rowCount: linkedChannels.length,
         csvContent: channelsCsv,
       });
     }
 
-    // 5. zones.CSV (`"No.","Zone Name","Zone Channel Member","A Channel","B Channel"`)
+    // 5. Zones (BTECH: `"No.","Zone Name","Zone Channel Member","A Channel","B Channel"` | DM-32UV: `No.,Zone Name,Channel Members`)
     if (shouldInclude("zones")) {
       const zoneCols = cpsFiles?.zones?.columns?.length ? cpsFiles.zones.columns : [...BTECH_ZONE_COLUMNS];
-      const zoneLines: string[] = [toQuotedCsvLine(zoneCols)];
+      const zoneLines: string[] = [fmtRow(zoneCols)];
       artifacts.zones.forEach((zone, idx) => {
         const rxFreqs = zone.channels.map((name) => {
           const ch = channelByName.get(name);
@@ -1796,10 +1826,12 @@ export function exportDmrCpsBundle(
         const bName = zone.channels[1] || aName;
         const aCh = channelByName.get(aName);
         const bCh = channelByName.get(bName);
+        const safeMembers = csvSafeCell(zone.channels.join("|"));
         const rMap: Record<string, string | number> = {
           "No.": idx + 1,
           "Zone Name": csvSafeCell(zone.name),
-          "Zone Channel Member": csvSafeCell(zone.channels.join("|")),
+          "Zone Channel Member": safeMembers,
+          "Channel Members": safeMembers,
           "Zone Channel Member RX Frequency": rxFreqs.join("|"),
           "Zone Channel Member TX Frequency": txFreqs.join("|"),
           "A Channel": csvSafeCell(aName),
@@ -1809,73 +1841,83 @@ export function exportDmrCpsBundle(
           "B Channel RX Frequency": bCh ? bCh.rxFreq.toFixed(5) : "",
           "B Channel TX Frequency": bCh ? bCh.txFreq.toFixed(5) : "",
         };
-        zoneLines.push(toQuotedCsvLine(zoneCols.map((col) => rMap[col] ?? "")));
+        zoneLines.push(fmtRow(zoneCols.map((col) => rMap[col] ?? "")));
       });
       files.push({
         role: "zones",
-        label: "Zones (BTECH CPS)",
-        filename: `${stem}_zones.csv`,
+        label: `Zones (${cpsLabelTag})`,
+        filename: `${cpsFileSuffix("zones", "zones")}.csv`,
         rowCount: artifacts.zones.length,
         csvContent: joinCsvLines(zoneLines, eol),
       });
     }
 
-    // 6. scanlist.CSV (12-column BTECH DMR-6X2 Scan List schema — one scan list per Zone, max 50 channels each)
+    // 6. Scan Lists (BTECH 12-col or DM-32UV 11-col — one scan list per Zone, max 50 channels each)
     if (shouldInclude("scan_list")) {
       const scanCols = cpsFiles?.scan_list?.columns?.length ? cpsFiles.scan_list.columns : [...BTECH_SCAN_LIST_COLUMNS];
-      const scanLines: string[] = [toQuotedCsvLine(scanCols)];
+      const scanLines: string[] = [fmtRow(scanCols)];
       artifacts.zones.forEach((zone, idx) => {
         const members = zone.channels.slice(0, 50);
+        const safeScanName = csvSafeCell(zone.name.slice(0, 16));
+        const priNone = useQuotedCells ? "Off" : "None";
         const rMap: Record<string, string | number> = {
           "No.": idx + 1,
-          "Scan List Name": csvSafeCell(zone.name.slice(0, 16)),
+          "Scan List Name": safeScanName,
+          "Scan Name": safeScanName,
           "Scan Channel Member": csvSafeCell(members.join("|")),
+          "Channel Members": csvSafeCell(members.length > 0 ? `${members.join("|")}|` : ""),
           "Scan Mode": "Off",
+          "CTC Scan Mode": "Detection CTC",
+          "Scan Tx Mode": "Current Channel",
+          "Hang Time": "3.0",
           "Priority Channel Select": "Off",
-          "Priority Channel 1": "Off",
-          "Priority Channel 2": "Off",
+          "Priority Channel 1": priNone,
+          "Priority Channel 2": priNone,
+          "Designed Channel": csvSafeCell(members[0] || "None"),
+          "Priority Sweep Time": "500",
+          Talkback: "0",
           "Revert Channel": "Selected",
           "Look Back Time A[s]": "2.0",
           "Look Back Time B[s]": "2.0",
           "Dropout Delay Time[s]": "3.1",
           "Dwell Time[s]": "3.1",
         };
-        scanLines.push(toQuotedCsvLine(scanCols.map((col) => rMap[col] ?? "")));
+        scanLines.push(fmtRow(scanCols.map((col) => rMap[col] ?? "")));
       });
       files.push({
         role: "scan_list",
-        label: "Scan Lists (BTECH CPS)",
-        filename: `${stem}_scanlist.csv`,
+        label: `Scan Lists (${cpsLabelTag})`,
+        filename: `${cpsFileSuffix("scan_list", "scanlist")}.csv`,
         rowCount: artifacts.zones.length,
         csvContent: joinCsvLines(scanLines, eol),
       });
     }
 
-    // 7. analog_address.CSV (`"No.","Number","Name"` — clean header template)
+    // 7. Analog Address Book / Analog Contacts (header template)
     if (shouldInclude("analog_address")) {
       const analogAddrCols = cpsFiles?.analog_address?.columns?.length
         ? cpsFiles.analog_address.columns
         : [...BTECH_ANALOG_ADDRESS_COLUMNS];
       files.push({
         role: "analog_address",
-        label: "Analog Address Book (BTECH CPS)",
-        filename: `${stem}_analog_address.csv`,
+        label: `Analog Address Book (${cpsLabelTag})`,
+        filename: `${cpsFileSuffix("analog_address", "analog_address")}.csv`,
         rowCount: 0,
-        csvContent: joinCsvLines([toQuotedCsvLine(analogAddrCols)], eol),
+        csvContent: joinCsvLines([fmtRow(analogAddrCols)], eol),
       });
     }
 
-    // 8. digital_address.CSV (10-column Digital Contact List header template — excludes RadioID user.csv contacts)
+    // 8. Digital Contact List Template (header template — excludes RadioID user.csv contacts)
     if (shouldInclude("digital_address")) {
       const digitalAddrCols = cpsFiles?.digital_address?.columns?.length
         ? cpsFiles.digital_address.columns
         : [...BTECH_DIGITAL_ADDRESS_COLUMNS];
       files.push({
         role: "digital_address",
-        label: "Digital Contact List Template (BTECH CPS)",
-        filename: `${stem}_digital_address.csv`,
+        label: `Digital Contact List Template (${cpsLabelTag})`,
+        filename: `${cpsFileSuffix("digital_address", "digital_address")}.csv`,
         rowCount: 0,
-        csvContent: joinCsvLines([toQuotedCsvLine(digitalAddrCols)], eol),
+        csvContent: joinCsvLines([fmtRow(digitalAddrCols)], eol),
       });
     }
   }
@@ -1897,25 +1939,31 @@ export async function createDmrCpsBundleZipBytes(bundle: DmrCpsExportBundle): Pr
     zip.file(file.filename, file.csvContent);
   }
   if (bundle.summaryTableText) {
+    const fileByRole = (role: DmrCpsExportFile["role"], fallback: string): string =>
+      bundle.files.find((f) => f.role === role)?.filename || fallback;
     let summaryText = `${bundle.summaryTableText}\n`;
     if (bundle.format === "RT_SYSTEMS") {
       summaryText +=
         "\nRT Systems DMR-6X2 Import Workflow:\n" +
-        "  1. Radio ID tab    -> enter manually using *_radio_id.csv as reference (no CSV import in RT Systems)\n" +
-        "  2. Talk Groups tab -> File -> Import <- *_talkgroups.csv\n" +
-        "  3. Group Lists tab -> create manually via Edit button using *_group_lists.csv as reference (no CSV import in RT Systems)\n" +
-        "  4. Memories tab    -> File -> Import <- *_memories.csv\n" +
-        "  5. Zones tab       -> create manually via Edit button using *_zones.csv as reference (no CSV import in RT Systems)\n";
+        `  1. Radio ID tab    -> enter manually using ${fileByRole("radio_id", "radio_id.csv")} as reference (no CSV import in RT Systems)\n` +
+        `  2. Talk Groups tab -> File -> Import <- ${fileByRole("talkgroups", "talkgroups.csv")}\n` +
+        `  3. Group Lists tab -> create manually via Edit button using ${fileByRole("rx_groups", "group_lists.csv")} as reference (no CSV import in RT Systems)\n` +
+        `  4. Memories tab    -> File -> Import <- ${fileByRole("channels", "memories.csv")}\n` +
+        `  5. Zones tab       -> create manually via Edit button using ${fileByRole("zones", "zones.csv")} as reference (no CSV import in RT Systems)\n`;
     } else if (bundle.format === "BTECH_CPS") {
+      const extraTemplates = [
+        bundle.files.find((f) => f.role === "analog_address")?.filename,
+        bundle.files.find((f) => f.role === "digital_address")?.filename,
+      ].filter(Boolean);
       summaryText +=
-        "\nBTECH DMR-6X2 Factory CPS Import Order (Tool -> Import):\n" +
-        "  1. Radio ID List            <- *_radioid.csv\n" +
-        "  2. Talk Groups              <- *_talkgroups.csv\n" +
-        "  3. Receive Group Call List  <- *_rxgroups.csv\n" +
-        "  4. Channel                  <- *_channel.csv\n" +
-        "  5. Zone                     <- *_zones.csv\n" +
-        "  6. Scan List (optional)     <- *_scanlist.csv\n" +
-        "  (Also included: *_analog_address.csv and *_digital_address.csv header templates)\n";
+        "\nFactory CPS Import Order (Tool -> Import):\n" +
+        `  1. Radio ID List            <- ${fileByRole("radio_id", "radioid.csv")}\n` +
+        `  2. Talk Groups              <- ${fileByRole("talkgroups", "talkgroups.csv")}\n` +
+        `  3. Receive Group Call List  <- ${fileByRole("rx_groups", "rxgroups.csv")}\n` +
+        `  4. Channel                  <- ${fileByRole("channels", "channel.csv")}\n` +
+        `  5. Zone                     <- ${fileByRole("zones", "zones.csv")}\n` +
+        `  6. Scan List (optional)     <- ${fileByRole("scan_list", "scanlist.csv")}\n` +
+        (extraTemplates.length > 0 ? `  (Also included: ${extraTemplates.join(" and ")} header templates)\n` : "");
     }
     zip.file("dmr_resolution_summary.txt", summaryText);
   }

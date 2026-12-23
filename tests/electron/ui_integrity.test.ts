@@ -312,7 +312,7 @@ describe("UI Integrity & Offline Assets", () => {
     expect(appJs).toContain("/api/codeplug/assign-zones");
   });
 
-  it("includes UX simplifications: contextual bulk bar, DMR bundle in export bar, collapsed Target summary, and collapsible DMR advanced prefs", () => {
+  it("includes UX simplifications: contextual bulk bar, profile-driven export row inside Target Radio section, collapsed Target summary, and collapsible DMR advanced prefs", () => {
     const html = fs.readFileSync(path.join(staticDir, "index.html"), "utf-8");
     const css = fs.readFileSync(path.join(staticDir, "styles.css"), "utf-8");
     const appJs = fs.readFileSync(path.join(staticDir, "app.js"), "utf-8");
@@ -326,13 +326,22 @@ describe("UI Integrity & Offline Assets", () => {
     ]) {
       expect(html).toContain(`id="${id}"`);
     }
-    expect(html).toContain('value="DMR_BUNDLE_BTECH"');
-    expect(html).toContain('value="DMR_BUNDLE_OPENGD77"');
+    // Export controls live inside #targetBarBody below #targetModesRow without redundant DMR_BUNDLE_* options
+    const targetModesIdx = html.indexOf('id="targetModesRow"');
+    const exportSelectIdx = html.indexOf('id="exportProgrammerSelect"');
+    const logToolbarIdx = html.indexOf('id="logToolbar"');
+    expect(targetModesIdx).toBeGreaterThan(-1);
+    expect(exportSelectIdx).toBeGreaterThan(targetModesIdx);
+    expect(exportSelectIdx).toBeLessThan(logToolbarIdx);
+    expect(html).not.toContain('value="DMR_BUNDLE_BTECH"');
+    expect(html).not.toContain('value="DMR_BUNDLE_RT_SYSTEMS"');
+    expect(html).not.toContain('value="DMR_BUNDLE_OPENGD77"');
     expect(css).toContain(".bulk-selection-bar");
     expect(css).toContain(".target-collapsed-summary");
+    expect(css).toContain(".target-export-row");
     expect(css).toContain(".pref-details-card");
     expect(appJs).toContain("function updateTargetBarCollapsedSummary");
-    expect(appJs).toContain('programmer === "DMR_BUNDLE_BTECH"');
+    expect(appJs).toContain("const isVendorMultiFile =");
     expect(appJs).toContain('expandDmrBtn.classList.toggle("hidden", !hasDmrChannels)');
   });
 

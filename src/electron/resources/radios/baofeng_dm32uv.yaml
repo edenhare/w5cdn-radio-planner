@@ -9,6 +9,7 @@ allowDots: true
 allowSpaces: true
 allowedSpecialChars: " -_./+#*()[]&"
 programmerType: "VENDOR_CPS"
+csvLineEnding: "CRLF"
 supportedBands:
   - "2m"
   - "70cm"
@@ -25,6 +26,108 @@ dmr:
   limits:
     max_zone_name_len: 16
     max_channels_per_zone: 64
+  cpsFiles:
+    radio_id:
+      filename: "radioid.csv"
+      columns:
+        - "No."
+        - "Radio ID"
+        - "Radio Name"
+    talkgroups:
+      filename: "tg.csv"
+      columns:
+        - "No."
+        - "Name"
+        - "ID"
+        - "Type"
+    rx_groups:
+      filename: "rxgroups.csv"
+      columns:
+        - "No."
+        - "RX Group Name"
+        - "Contact Members"
+    channel:
+      filename: "channels.csv"
+      columns:
+        - "No."
+        - "Channel Name"
+        - "Channel Type"
+        - "RX Frequency[MHz]"
+        - "TX Frequency[MHz]"
+        - "Power"
+        - "Band Width"
+        - "Scan List"
+        - "TX Admit"
+        - "Emergency System"
+        - "Squelch Level"
+        - "APRS Report Type"
+        - "Forbid TX"
+        - "APRS Receive"
+        - "Forbid Talkaround"
+        - "Auto Scan"
+        - "Lone Work"
+        - "Emergency Indicator"
+        - "Emergency ACK"
+        - "Analog APRS PTT Mode"
+        - "Digital APRS PTT Mode"
+        - "TX Contact"
+        - "RX Group List"
+        - "Color Code"
+        - "Time Slot"
+        - "Encryption"
+        - "Encryption ID"
+        - "APRS Report Channel"
+        - "Direct Dual Mode"
+        - "Private Confirm"
+        - "Short Data Confirm"
+        - "DMR ID"
+        - "CTC/DCS Decode"
+        - "CTC/DCS Encode"
+        - "Scramble"
+        - "RX Squelch Mode"
+        - "Signaling Type"
+        - "PTT ID"
+        - "VOX Function"
+        - "PTT ID Display"
+    zones:
+      filename: "zones.csv"
+      columns:
+        - "No."
+        - "Zone Name"
+        - "Channel Members"
+    scan_list:
+      filename: "scan.csv"
+      columns:
+        - "No."
+        - "Scan Name"
+        - "CTC Scan Mode"
+        - "Scan Tx Mode"
+        - "Hang Time"
+        - "Priority Channel 1"
+        - "Priority Channel 2"
+        - "Designed Channel"
+        - "Priority Sweep Time"
+        - "Talkback"
+        - "Channel Members"
+    analog_address:
+      filename: "analog-contacts.csv"
+      columns:
+        - "No."
+        - "Analog Contacts"
+        - "ID"
+    digital_address:
+      filename: "digital-contacts.csv"
+      columns:
+        - "No."
+        - "ID"
+        - "Repeater"
+        - "Name"
+        - "City"
+        - "Province"
+        - "Country"
+        - "Remark"
+        - "Type"
+        - "Alert Call"
 columns:
   - "No."
   - "Channel Name"
@@ -160,7 +263,7 @@ columnMappings:
       Tight: "9"
       "9": "9"
   - header: "APRS Report Type"
-    source: "channelType"
+    source: "static"
     defaultValue: "Off"
     valueMap:
       Digital: "Digital"
@@ -182,7 +285,7 @@ columnMappings:
       "0": "0"
       "1": "1"
   - header: "APRS Receive"
-    source: "channelType"
+    source: "static"
     defaultValue: "0"
     valueMap:
       Digital: "1"
@@ -261,7 +364,7 @@ columnMappings:
       "Local 9": "Local 9"
       TG9: "Local 9"
   - header: "RX Group List"
-    source: "static"
+    source: "rxGroupList"
     defaultValue: "None"
     valueMap:
       None: "None"
@@ -269,7 +372,7 @@ columnMappings:
       "1": "Group List 1"
   - header: "Color Code"
     source: "colorCode"
-    defaultValue: "1"
+    defaultValue: "0"
     valueMap:
       None: "0"
       "0": "0"
@@ -350,12 +453,12 @@ columnMappings:
       "0": "0"
       "1": "1"
   - header: "DMR ID"
-    source: "dmrId"
-    defaultValue: "None"
+    source: "radioId"
+    defaultValue: "My Radio"
     valueMap:
-      None: "None"
-      Off: "None"
-      "0": "None"
+      None: "My Radio"
+      Off: "My Radio"
+      "0": "My Radio"
   - header: "CTC/DCS Decode"
     source: "rxTone"
     defaultValue: "None"

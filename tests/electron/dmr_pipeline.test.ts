@@ -1085,17 +1085,17 @@ overrides:
       expect(ogdBundle.files.map((f) => f.filename)).toEqual(["Channels.csv", "Contacts.csv", "TG_Lists.csv", "Zones.csv"]);
       expect(ogdBundle.files.find((f) => f.filename === "Contacts.csv")!.csvContent).toContain("Parrot,9990,Private,Disabled");
 
-      // ZIP archive creation
+      // ZIP archive creation (clean native CSV filenames without long plan/path prefixes)
       const zipBytes = await createDmrCpsBundleZipBytes(btechBundle);
       const zip = await JSZip.loadAsync(zipBytes);
-      expect(Object.keys(zip.files)).toContain("east_tx_dmr_radioid.csv");
-      expect(Object.keys(zip.files)).toContain("east_tx_dmr_talkgroups.csv");
-      expect(Object.keys(zip.files)).toContain("east_tx_dmr_rxgroups.csv");
-      expect(Object.keys(zip.files)).toContain("east_tx_dmr_channel.csv");
-      expect(Object.keys(zip.files)).toContain("east_tx_dmr_zones.csv");
-      expect(Object.keys(zip.files)).toContain("east_tx_dmr_scanlist.csv");
-      expect(Object.keys(zip.files)).toContain("east_tx_dmr_analog_address.csv");
-      expect(Object.keys(zip.files)).toContain("east_tx_dmr_digital_address.csv");
+      expect(Object.keys(zip.files)).toContain("radioid.csv");
+      expect(Object.keys(zip.files)).toContain("talkgroups.csv");
+      expect(Object.keys(zip.files)).toContain("rxgroups.csv");
+      expect(Object.keys(zip.files)).toContain("channel.csv");
+      expect(Object.keys(zip.files)).toContain("zones.csv");
+      expect(Object.keys(zip.files)).toContain("scanlist.csv");
+      expect(Object.keys(zip.files)).toContain("analog_address.csv");
+      expect(Object.keys(zip.files)).toContain("digital_address.csv");
       expect(Object.keys(zip.files)).toContain("dmr_resolution_summary.txt");
     });
   });
@@ -2967,7 +2967,7 @@ overrides:
       expect(cpsSpec.dmr?.cpsFiles?.analog_address?.columns).toEqual([...BTECH_ANALOG_ADDRESS_COLUMNS]);
       expect(cpsSpec.dmr?.cpsFiles?.digital_address?.columns).toEqual([...BTECH_DIGITAL_ADDRESS_COLUMNS]);
 
-      // Linked BTECH_CPS bundle exports all 8 exact BTECH DMR-6X2 CPS CSVs (and strips redundant _btech_cps.zip suffix cleanly)
+      // Linked BTECH_CPS bundle exports all 8 exact BTECH DMR-6X2 CPS CSVs with clean native filenames
       const fullBtechBundle = exportDmrCpsBundle(btechChannels, cpsSpec, {
         format: "BTECH_CPS",
         baseFilename: "6x2_test_btech_cps.zip",
@@ -2985,14 +2985,14 @@ overrides:
         "digital_address",
       ]);
       expect(fullBtechBundle.files.map((f) => f.filename)).toEqual([
-        "6x2_test_radioid.csv",
-        "6x2_test_talkgroups.csv",
-        "6x2_test_rxgroups.csv",
-        "6x2_test_channel.csv",
-        "6x2_test_zones.csv",
-        "6x2_test_scanlist.csv",
-        "6x2_test_analog_address.csv",
-        "6x2_test_digital_address.csv",
+        "radioid.csv",
+        "talkgroups.csv",
+        "rxgroups.csv",
+        "channel.csv",
+        "zones.csv",
+        "scanlist.csv",
+        "analog_address.csv",
+        "digital_address.csv",
       ]);
 
       // Every BTECH CPS CSV must use Windows CRLF (\r\n) line endings with zero bare LF (\n)
@@ -3304,11 +3304,11 @@ overrides:
       const loadedZip = await JSZipMod.loadAsync(zipBuf);
       expect(Object.keys(loadedZip.files)).toEqual(
         expect.arrayContaining([
-          "tx_dmr_rt_radio_id.csv",
-          "tx_dmr_rt_talkgroups.csv",
-          "tx_dmr_rt_group_lists.csv",
-          "tx_dmr_rt_memories.csv",
-          "tx_dmr_rt_zones.csv",
+          "radio_id.csv",
+          "talkgroups.csv",
+          "group_lists.csv",
+          "memories.csv",
+          "zones.csv",
           "dmr_resolution_summary.txt",
         ]),
       );
@@ -3596,6 +3596,152 @@ overrides:
       });
       expect(resetRadRes.status).toBe(200);
       expect(ws.radioMgr.getRadio("custom_crlf_radio")?.csvLineEnding).toBeUndefined();
+    });
+
+    it("exports native 8-CSV Baofeng DM-32UV Factory CPS bundle (unquoted CRLF matching CPS exports)", () => {
+      const ws = new WebWorkspace({ baseDir: tmpDir, loadPersistedSession: false, offlineOnly: true });
+      const dm32Spec = ws.radioMgr.getRadio("baofeng_dm32uv")!;
+      expect(dm32Spec.programmerType).toBe("VENDOR_CPS");
+      expect(dm32Spec.csvLineEnding).toBe("CRLF");
+      expect(Object.keys(dm32Spec.dmr?.cpsFiles || {})).toEqual([
+        "radio_id",
+        "talkgroups",
+        "rx_groups",
+        "channel",
+        "zones",
+        "scan_list",
+        "analog_address",
+        "digital_address",
+      ]);
+
+      const dm32Channels = [
+        createRadioChannel({
+          number: 1,
+          name: "Tyler FM",
+          rxFreq: 147.2,
+          txFreq: 147.8,
+          offset: 0.6,
+          offsetDir: "+",
+          mode: "FM",
+          toneMode: "Tone",
+          ctcss: "136.5",
+          power: "High",
+          zoneName: "2m FM",
+        }),
+        createRadioChannel({
+          number: 2,
+          name: "W5DMR TX",
+          callsign: "W5DMR",
+          rxFreq: 444.5,
+          txFreq: 449.5,
+          offset: 5.0,
+          offsetDir: "+",
+          mode: "DMR",
+          colorCode: 3,
+          timeSlot: 1,
+          dmrId: "3148",
+          contact: "Texas Statewide",
+          dmrCallType: "Group",
+          rxGroupList: "W5DMR TS1",
+          radioId: "3224901",
+          zoneName: "East TX DMR",
+        }),
+        createRadioChannel({
+          number: 3,
+          name: "W5DMR Parrot",
+          callsign: "W5DMR",
+          rxFreq: 444.5,
+          txFreq: 449.5,
+          offset: 5.0,
+          offsetDir: "+",
+          mode: "DMR",
+          colorCode: 3,
+          timeSlot: 2,
+          dmrId: "9990",
+          contact: "Parrot",
+          dmrCallType: "Private",
+          rxGroupList: "W5DMR TS2",
+          radioId: "3224901",
+          zoneName: "East TX DMR",
+        }),
+      ];
+
+      const bundle = exportDmrCpsBundle(dm32Channels, dm32Spec, {
+        format: "BTECH_CPS",
+        baseFilename: "tyler_dm32",
+        primaryDmrId: "3224901",
+        radioIdName: "W5CDN",
+      });
+      expect(bundle.files.map((f) => f.filename)).toEqual([
+        "radioid.csv",
+        "tg.csv",
+        "rxgroups.csv",
+        "channels.csv",
+        "zones.csv",
+        "scan.csv",
+        "analog-contacts.csv",
+        "digital-contacts.csv",
+      ]);
+
+      // Every DM-32UV CSV uses Windows CRLF (\r\n), zero bare LF, and unquoted standard CSV headers
+      for (const file of bundle.files) {
+        expect(file.csvContent.endsWith("\r\n")).toBe(true);
+        expect(file.csvContent.replace(/\r\n/g, "")).not.toContain("\n");
+        expect(file.csvContent.startsWith("No.,")).toBe(true);
+      }
+
+      const ridLines = bundle.files.find((f) => f.role === "radio_id")!.csvContent.trim().split("\r\n");
+      expect(ridLines[0]).toBe("No.,Radio ID,Radio Name");
+      expect(ridLines[1]).toBe("1,3224901,W5CDN");
+
+      const tgLines = bundle.files.find((f) => f.role === "talkgroups")!.csvContent.trim().split("\r\n");
+      expect(tgLines[0]).toBe("No.,Name,ID,Type");
+      expect(tgLines).toContain("1,Texas Statewide,3148,Group Call");
+      expect(tgLines).toContain("2,Parrot,9990,Private Call");
+
+      const rxLines = bundle.files.find((f) => f.role === "rx_groups")!.csvContent.trim().split("\r\n");
+      expect(rxLines[0]).toBe("No.,RX Group Name,Contact Members");
+      expect(rxLines).toContain("1,W5DMR TS1,Texas Statewide");
+      expect(rxLines).toContain("2,W5DMR TS2,Parrot");
+
+      const chLines = bundle.files.find((f) => f.role === "channels")!.csvContent.trim().split("\r\n");
+      const chCols = chLines[0].split(",");
+      expect(chCols).toHaveLength(40);
+      const fmRow = Object.fromEntries(chCols.map((k, i) => [k, chLines[1].split(",")[i]]));
+      expect(fmRow["Channel Type"]).toBe("Analog");
+      expect(fmRow["Color Code"]).toBe("0");
+      expect(fmRow["APRS Report Type"]).toBe("Off");
+      expect(fmRow["APRS Receive"]).toBe("0");
+      expect(fmRow["DMR ID"]).toBe("W5CDN");
+
+      const dmrRow = Object.fromEntries(chCols.map((k, i) => [k, chLines[2].split(",")[i]]));
+      expect(dmrRow["Channel Type"]).toBe("Digital");
+      expect(dmrRow["TX Contact"]).toBe("Texas Statewide");
+      expect(dmrRow["RX Group List"]).toBe("W5DMR TS1");
+      expect(dmrRow["Color Code"]).toBe("3");
+      expect(dmrRow["Time Slot"]).toBe("Slot 1");
+      expect(dmrRow["DMR ID"]).toBe("W5CDN");
+      expect(dmrRow["APRS Report Type"]).toBe("Off");
+      expect(dmrRow["APRS Receive"]).toBe("0");
+
+      const zoneLines = bundle.files.find((f) => f.role === "zones")!.csvContent.trim().split("\r\n");
+      expect(zoneLines[0]).toBe("No.,Zone Name,Channel Members");
+      expect(zoneLines).toContain("1,2m FM,Tyler FM");
+      expect(zoneLines).toContain("2,East TX DMR,W5DMR TX|W5DMR Parrot");
+
+      const scanLines = bundle.files.find((f) => f.role === "scan_list")!.csvContent.trim().split("\r\n");
+      expect(scanLines[0]).toBe(
+        "No.,Scan Name,CTC Scan Mode,Scan Tx Mode,Hang Time,Priority Channel 1,Priority Channel 2,Designed Channel,Priority Sweep Time,Talkback,Channel Members",
+      );
+      expect(scanLines).toContain(
+        "2,East TX DMR,Detection CTC,Current Channel,3.0,None,None,W5DMR TX,500,0,W5DMR TX|W5DMR Parrot|",
+      );
+
+      const analogLines = bundle.files.find((f) => f.role === "analog_address")!.csvContent.trim().split("\r\n");
+      expect(analogLines).toEqual(["No.,Analog Contacts,ID"]);
+
+      const digitalLines = bundle.files.find((f) => f.role === "digital_address")!.csvContent.trim().split("\r\n");
+      expect(digitalLines).toEqual(["No.,ID,Repeater,Name,City,Province,Country,Remark,Type,Alert Call"]);
     });
   });
 });

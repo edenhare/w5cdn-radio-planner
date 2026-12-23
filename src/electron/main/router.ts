@@ -3391,25 +3391,32 @@ export class ApiRouter {
       lineEnding: effectiveLineEnding,
     });
 
-    // Best-effort archive of individual CSVs into configured exports directory
+    const rawLeafName = baseFilename.split(/[\\/]/).pop() || baseFilename;
+    const cleanStem = sanitizeFilename(
+      rawLeafName.replace(/(?:_(?:btech_cps|rt_systems|opengd77|cps))?\.(csv|zip)$/i, ""),
+      "dmr_codeplug",
+    );
+
+    // Best-effort archive of individual CSVs into a per-export subfolder of the configured exports directory
     let savedDir = "";
     try {
       const configuredOut = (this.workspace.prefsMgr.preferences.defaultExportsDir || "").trim();
       const outDir = configuredOut ? path.resolve(configuredOut) : getExportsDir();
-      fs.mkdirSync(outDir, { recursive: true });
+      const bundleDir = safeChildPath(outDir, cleanStem);
+      fs.mkdirSync(bundleDir, { recursive: true });
       for (const file of bundle.files) {
-        const dest = safeChildPath(outDir, file.filename);
+        const dest = safeChildPath(bundleDir, file.filename);
         fs.writeFileSync(dest, file.csvContent, "utf-8");
       }
-      savedDir = outDir;
+      savedDir = bundleDir;
     } catch {
       // Best-effort only
     }
 
     if (downloadZip) {
       const zipBuf = await createDmrCpsBundleZipBytes(bundle);
-      const cleanStem = baseFilename.replace(/(?:_(?:btech_cps|rt_systems|opengd77))?\.(csv|zip)$/i, "");
-      const zipName = sanitizeFilename(`${cleanStem}_${bundle.format.toLowerCase()}.zip`, "dmr_bundle.zip");
+      const zipSuffix = bundle.format === "RT_SYSTEMS" ? "rt_systems" : bundle.format === "OPENGD77" ? "opengd77" : "cps";
+      const zipName = sanitizeFilename(`${cleanStem}_${zipSuffix}.zip`, "dmr_bundle.zip");
       return {
         status: 200,
         headers: {
