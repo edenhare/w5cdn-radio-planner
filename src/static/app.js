@@ -6434,9 +6434,9 @@
             { header: "TX Admit", source: "channelType", defaultValue: "Allow TX", valueMap: { Digital: "Always", Analog: "Allow TX", Always: "Always", "Allow TX": "Allow TX", "Channel Free": "Channel Free", "Color Code": "Color Code" } },
             { header: "Emergency System", source: "static", defaultValue: "None", valueMap: { None: "None", Off: "None", "1": "Emergency System 1" } },
             { header: "Squelch Level", source: "static", defaultValue: "3", valueMap: { Off: "0", "0": "0", "1": "1", "2": "2", Normal: "3", "3": "3", "4": "4", "5": "5", Tight: "9", "9": "9" } },
-            { header: "APRS Report Type", source: "channelType", defaultValue: "Off", valueMap: { Digital: "Digital", Analog: "Off", Off: "Off", None: "Off" } },
+            { header: "APRS Report Type", source: "static", defaultValue: "Off", valueMap: { Digital: "Digital", Analog: "Off", Off: "Off", None: "Off" } },
             { header: "Forbid TX", source: "mode", defaultValue: "0", valueMap: { FM: "0", NFM: "0", DMR: "0", ANALOG: "0", DIGITAL: "0", AM: "1", Off: "0", On: "1", "0": "0", "1": "1" } },
-            { header: "APRS Receive", source: "channelType", defaultValue: "0", valueMap: { Digital: "1", Analog: "0", Off: "0", On: "1", "0": "0", "1": "1" } },
+            { header: "APRS Receive", source: "static", defaultValue: "0", valueMap: { Digital: "1", Analog: "0", Off: "0", On: "1", "0": "0", "1": "1" } },
             { header: "Forbid Talkaround", source: "offsetDir", defaultValue: "0", valueMap: { off: "0", "+": "0", "-": "0", Off: "0", On: "1", "0": "0", "1": "1" } },
             { header: "Auto Scan", source: "static", defaultValue: "0", valueMap: { Off: "0", On: "1", "0": "0", "1": "1" } },
             { header: "Lone Work", source: "static", defaultValue: "0", valueMap: { Off: "0", On: "1", "0": "0", "1": "1" } },
@@ -6445,8 +6445,8 @@
             { header: "Analog APRS PTT Mode", source: "static", defaultValue: "0", valueMap: { Off: "0", "Start of TX": "1", "End of TX": "2", "0": "0", "1": "1", "2": "2" } },
             { header: "Digital APRS PTT Mode", source: "static", defaultValue: "0", valueMap: { Off: "0", On: "1", "0": "0", "1": "1" } },
             { header: "TX Contact", source: "contact", defaultValue: "None", valueMap: { None: "None", Off: "None", "Local 9": "Local 9", TG9: "Local 9" } },
-            { header: "RX Group List", source: "static", defaultValue: "None", valueMap: { None: "None", Off: "None", "1": "Group List 1" } },
-            { header: "Color Code", source: "colorCode", defaultValue: "1", valueMap: { None: "0", "0": "0", "1": "1", "2": "2", "3": "3", "4": "4", "5": "5", "6": "6", "7": "7", "8": "8", "9": "9", "10": "10", "11": "11", "12": "12", "13": "13", "14": "14", "15": "15" } },
+            { header: "RX Group List", source: "rxGroupList", defaultValue: "None", valueMap: { None: "None", Off: "None", "1": "Group List 1" } },
+            { header: "Color Code", source: "colorCode", defaultValue: "0", valueMap: { None: "0", "0": "0", "1": "1", "2": "2", "3": "3", "4": "4", "5": "5", "6": "6", "7": "7", "8": "8", "9": "9", "10": "10", "11": "11", "12": "12", "13": "13", "14": "14", "15": "15" } },
             { header: "Time Slot", source: "timeSlot", defaultValue: "Slot 1", valueMap: { "1": "Slot 1", "2": "Slot 2", "Slot 1": "Slot 1", "Slot 2": "Slot 2", TS1: "Slot 1", TS2: "Slot 2" } },
             { header: "Encryption", source: "static", defaultValue: "0", valueMap: { Off: "0", On: "1", "0": "0", "1": "1" } },
             { header: "Encryption ID", source: "static", defaultValue: "None", valueMap: { None: "None", Off: "None", "1": "1" } },
@@ -6454,7 +6454,7 @@
             { header: "Direct Dual Mode", source: "static", defaultValue: "0", valueMap: { Off: "0", On: "1", "0": "0", "1": "1" } },
             { header: "Private Confirm", source: "static", defaultValue: "0", valueMap: { Off: "0", On: "1", "0": "0", "1": "1" } },
             { header: "Short Data Confirm", source: "static", defaultValue: "0", valueMap: { Off: "0", On: "1", "0": "0", "1": "1" } },
-            { header: "DMR ID", source: "dmrId", defaultValue: "None", valueMap: { None: "None", Off: "None", "0": "None" } },
+            { header: "DMR ID", source: "radioId", defaultValue: "My Radio", valueMap: { None: "My Radio", Off: "My Radio", "0": "My Radio" } },
             { header: "CTC/DCS Decode", source: "rxTone", defaultValue: "None", valueMap: { None: "None", Off: "None", CSQ: "None" } },
             { header: "CTC/DCS Encode", source: "txTone", defaultValue: "None", valueMap: { None: "None", Off: "None", CSQ: "None" } },
             { header: "Scramble", source: "static", defaultValue: "None", valueMap: { None: "None", Off: "None", "0": "None" } },
@@ -6466,6 +6466,15 @@
           ];
       $("radColMapTbody").innerHTML = dm32Preset.map((m) => createRadColMapRowHtml(m)).join("");
       $("radProg").value = "VENDOR_CPS";
+      if ($("radCsvLineEnding") && dm32Spec?.csvLineEnding) {
+        $("radCsvLineEnding").value = dm32Spec.csvLineEnding;
+      }
+      const cpsTbody = $("radCpsFilesTbody");
+      if (cpsTbody && dm32Spec?.dmr?.cpsFiles && Object.keys(dm32Spec.dmr.cpsFiles).length > 0) {
+        cpsTbody.innerHTML = Object.entries(dm32Spec.dmr.cpsFiles)
+          .map(([role, cfg]) => createRadCpsFileRowHtml(role, cfg))
+          .join("");
+      }
       updateRadColMapPreview();
     });
     $("btnRadMapImportCsv")?.addEventListener("click", () => $("radMapCsvFile")?.click());
