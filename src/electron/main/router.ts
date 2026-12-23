@@ -2308,6 +2308,14 @@ export class ApiRouter {
     } else if (mode === "PROXIMITY_SEARCH") {
       const centerLoc = cleanSingleLine(body.center_location ?? "Dallas, TX", 120) || "Dallas, TX";
       const radiusMiles = Math.max(1, Math.min(300, Number(body.radius_miles ?? 50) || 50));
+      const rawZoneGrouping = cleanSingleLine(
+        body.proximity_zone_grouping ?? body.zone_grouping ?? "",
+        32,
+      ).toUpperCase();
+      const proximityZoneGrouping =
+        rawZoneGrouping === "BY_CITY" || rawZoneGrouping === "BY_LOCATION" || rawZoneGrouping === "CITY"
+          ? "BY_CITY"
+          : "BY_RING";
       if (sequenceOrder.length === 0) {
         sequenceOrder = ["TEMPLATE:calling_channels", "PROXIMITY_PLAN", "TEMPLATE:noaa_wx_channels"];
       }
@@ -2387,7 +2395,7 @@ export class ApiRouter {
         name: planName,
         description: planDescription,
         corridor: null,
-        proximity: { center_location: centerLoc, radius_miles: radiusMiles },
+        proximity: { center_location: centerLoc, radius_miles: radiusMiles, zone_grouping: proximityZoneGrouping },
         aviation: null,
         radio_target: {
           radio_id: radioId,
@@ -2570,7 +2578,7 @@ export class ApiRouter {
       dstarDefaults,
     });
 
-    // In Proximity mode, automatically create a Zone or Bank per concentric distance ring on supporting radios
+    // In Proximity mode, automatically create a Zone or Bank per ring or per city on supporting radios
     let finalRawChannels = [...rawAssembled.channels];
     if (
       mode === "PROXIMITY_SEARCH" &&
@@ -2579,6 +2587,7 @@ export class ApiRouter {
       mapData.center.length === 2 &&
       recipe.proximity
     ) {
+      const proxRule: ZoneBankRule = recipe.proximity.zone_grouping === "BY_CITY" ? "BY_LOCATION" : "BY_RING";
       const proxCtx: ProximityRingContext = {
         centerLat: Number(mapData.center[0]),
         centerLon: Number(mapData.center[1]),
@@ -2587,9 +2596,9 @@ export class ApiRouter {
       };
       codeplug = {
         name: codeplug.name,
-        channels: applyZoneBankRule(codeplug.channels, "BY_RING", { radioSpec, proximity: proxCtx }).channels,
+        channels: applyZoneBankRule(codeplug.channels, proxRule, { radioSpec, proximity: proxCtx }).channels,
       };
-      finalRawChannels = applyZoneBankRule(finalRawChannels, "BY_RING", { radioSpec, proximity: proxCtx }).channels;
+      finalRawChannels = applyZoneBankRule(finalRawChannels, proxRule, { radioSpec, proximity: proxCtx }).channels;
     }
 
     if (codeplug.channels.length > radioSpec.maxChannels) {
@@ -2847,6 +2856,7 @@ export class ApiRouter {
       centerArr.length === 2 &&
       updatedRecipe.proximity
     ) {
+      const proxRule: ZoneBankRule = updatedRecipe.proximity.zone_grouping === "BY_CITY" ? "BY_LOCATION" : "BY_RING";
       const proxCtx: ProximityRingContext = {
         centerLat: Number(centerArr[0]),
         centerLon: Number(centerArr[1]),
@@ -2855,9 +2865,9 @@ export class ApiRouter {
       };
       assembled = {
         name: assembled.name,
-        channels: applyZoneBankRule(assembled.channels, "BY_RING", { radioSpec: spec, proximity: proxCtx }).channels,
+        channels: applyZoneBankRule(assembled.channels, proxRule, { radioSpec: spec, proximity: proxCtx }).channels,
       };
-      finalRawChannels = applyZoneBankRule(finalRawChannels, "BY_RING", { radioSpec: spec, proximity: proxCtx }).channels;
+      finalRawChannels = applyZoneBankRule(finalRawChannels, proxRule, { radioSpec: spec, proximity: proxCtx }).channels;
     }
 
     const notices: Array<{ level: string; message: string }> = [];

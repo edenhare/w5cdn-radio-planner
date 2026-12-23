@@ -327,11 +327,17 @@ export interface CorridorConfig {
 }
 
 /**
+ * Zone / Bank grouping strategy for Radial Proximity plans on supporting radios.
+ */
+export type ProximityZoneGrouping = "BY_RING" | "BY_CITY";
+
+/**
  * Data contract and TypeScript shape for proximity config.
  */
 export interface ProximityConfig {
   center_location: string;
   radius_miles: number;
+  zone_grouping?: ProximityZoneGrouping;
 }
 
 /**

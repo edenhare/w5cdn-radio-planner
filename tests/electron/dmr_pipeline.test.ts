@@ -3963,5 +3963,77 @@ overrides:
       const zbPlan = JSON.parse(String(zbRes.body));
       expect(zbPlan.zone_bank_groups.some((g: { name: string }) => /^Ring 1 0-13mi/.test(g.name))).toBe(true);
     });
+
+    it("supports Proximity By City zone grouping combining analog and digital channels per city and preserving across DMR expansion & recipes", async () => {
+      const ws = new WebWorkspace({ baseDir: tmpDir, loadPersistedSession: false, offlineOnly: true });
+      const router = new ApiRouter(ws, "0.7.3");
+      const callApi = async (method: string, pathname: string, body?: unknown) =>
+        router.handle({
+          method,
+          pathname,
+          query: new URLSearchParams(),
+          bodyText: body ? JSON.stringify(body) : "",
+        });
+
+      const res = await callApi("POST", "/api/plan/generate", {
+        mode: "PROXIMITY_SEARCH",
+        center_location: "Tyler, TX",
+        radius_miles: 50,
+        radio_id: "baofeng_dm32uv",
+        proximity_zone_grouping: "BY_CITY",
+      });
+      expect(res.status).toBe(200);
+      const plan = JSON.parse(String(res.body));
+      expect(plan.recipe.proximity.zone_grouping).toBe("BY_CITY");
+
+      // Both analog FM and digital DMR repeaters in Tyler belong to the same "Tyler TX" zone
+      const tylerChs = plan.codeplug.channels.filter(
+        (c: { zoneName?: string | null }) => c.zoneName === "Tyler TX",
+      );
+      expect(tylerChs.length).toBeGreaterThan(0);
+      expect(tylerChs.some((c: { mode?: string }) => String(c.mode || "").toUpperCase() === "FM")).toBe(true);
+      expect(tylerChs.some((c: { mode?: string }) => String(c.mode || "").toUpperCase() === "DMR")).toBe(true);
+
+      // Expand DMR and verify expanded DMR channels stay in their city zone ("Tyler TX") rather than per-repeater zones
+      const expRes = await callApi("POST", "/api/codeplug/expand-dmr", {});
+      expect(expRes.status).toBe(200);
+      const expPlan = JSON.parse(String(expRes.body));
+      const tylerDmrAfter = expPlan.codeplug.channels.filter(
+        (c: { mode?: string; city?: string | null; zoneName?: string | null }) =>
+          String(c.mode || "").toUpperCase() === "DMR" && String(c.city || "").toLowerCase() === "tyler",
+      );
+      expect(tylerDmrAfter.length).toBeGreaterThan(1);
+      for (const ch of tylerDmrAfter) {
+        expect(ch.zoneName).toBe("Tyler TX");
+      }
+
+      // Exported DM-32UV zones.csv groups both analog and digital channels under Tyler TX
+      const zipRes = await callApi("POST", "/api/codeplug/export-dmr-bundle", {
+        format: "BTECH_CPS",
+        filename: "tyler_city_prox",
+        download_zip: true,
+      });
+      expect(zipRes.status).toBe(200);
+      const zip = await JSZip.loadAsync(zipRes.body as Buffer);
+      const zonesCsv = await zip.file("zones.csv")!.async("string");
+      expect(zonesCsv).toContain("Tyler TX,");
+
+      // Switching Target Radio preserves BY_CITY grouping
+      const swRes = await callApi("POST", "/api/codeplug/update", {
+        radio_id: "btech_dmr6x2",
+        radio_changed: true,
+      });
+      expect(swRes.status).toBe(200);
+      const swPlan = JSON.parse(String(swRes.body));
+      expect(swPlan.recipe.proximity.zone_grouping).toBe("BY_CITY");
+      expect(swPlan.zone_bank_groups.some((g: { name: string }) => g.name === "Tyler TX")).toBe(true);
+
+      // Saving and reloading recipe YAML preserves proximity.zone_grouping = BY_CITY
+      const saveRes = await callApi("POST", "/api/recipes/save", { name: "tyler_by_city" });
+      expect(saveRes.status).toBe(200);
+      const saveBody = JSON.parse(String(saveRes.body));
+      const reloaded = ws.recipeMgr.getRecipe(saveBody.filename);
+      expect(reloaded.recipe.proximity?.zone_grouping).toBe("BY_CITY");
+    });
   });
 });
