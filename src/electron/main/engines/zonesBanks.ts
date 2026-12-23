@@ -20,6 +20,7 @@
 
 import { channelBand, cleanSingleLine } from "../../shared/sanitize";
 import { RadioChannel, TargetRadioSpec } from "../../shared/types";
+import { haversineMiles } from "../providers/geocoding";
 
 export type ZoneBankKind = "zone" | "bank";
 
@@ -32,8 +33,24 @@ export type ZoneBankRule =
   | "BY_LOCATION"
   | "BY_REPEATER"
   | "BY_NETWORK"
+  | "BY_RING"
   | "SINGLE"
   | "CLEAR";
+
+export interface ProximityRingSpec {
+  index: number;
+  start_mi: number;
+  end_mi: number;
+  startMiExact?: number;
+  endMiExact?: number;
+}
+
+export interface ProximityRingContext {
+  centerLat: number;
+  centerLon: number;
+  radiusMiles: number;
+  rings?: ProximityRingSpec[];
+}
 
 export interface RadioZoneBankProfile {
   kind: ZoneBankKind;
@@ -42,6 +59,7 @@ export interface RadioZoneBankProfile {
   maxNameLength: number;
   maxChannelsPerGroup: number;
   supportsSplitBandBanks: boolean;
+  supportsZonesOrBanks: boolean;
 }
 
 export interface ZoneBankGroupSummary {
@@ -64,21 +82,29 @@ export const VALID_ZONE_BANK_RULES: ReadonlySet<ZoneBankRule> = new Set<ZoneBank
   "BY_LOCATION",
   "BY_REPEATER",
   "BY_NETWORK",
+  "BY_RING",
   "SINGLE",
   "CLEAR",
 ]);
 
 /**
  * Determines whether the target radio organizes channels into Zones (DMR / VENDOR_CPS)
- * or Banks (analog multi-bank / CHIRP / RT Systems) along with name length & capacity caps.
+ * or Banks (analog multi-bank / RT Systems) along with name length & capacity caps.
  */
 export function getRadioZoneBankProfile(spec?: TargetRadioSpec | null): RadioZoneBankProfile {
+  const prog = String(spec?.programmerType || "").trim().toUpperCase();
   const hasDmrLimits = Boolean(spec?.dmr?.limits);
+  const hasCpsZones = Boolean(spec?.dmr?.cpsFiles?.zones);
   const supportsDmr = (spec?.supportedModes || []).some((m) =>
     ["DMR", "DIGITAL"].includes(String(m || "").trim().toUpperCase()),
   );
   const hasBandBanks = Boolean(spec?.bandMemoryBanks && Object.keys(spec.bandMemoryBanks).length > 0);
-  const isZoneRadio = hasDmrLimits || supportsDmr || (spec?.programmerType === "VENDOR_CPS" && !hasBandBanks);
+  const hasExplicitZoneCol = (spec?.columns || []).some((c) => /^(zone|zone name)$/i.test(String(c || "").trim()));
+  const hasExplicitBankCol = (spec?.columns || []).some((c) => /^(bank|bank name)$/i.test(String(c || "").trim()));
+  const isZoneRadio =
+    hasDmrLimits || hasCpsZones || supportsDmr || hasExplicitZoneCol || (prog === "VENDOR_CPS" && !hasBandBanks);
+  const isBankRadio = !isZoneRadio && (hasBandBanks || hasExplicitBankCol || prog === "RT_SYSTEMS" || prog === "");
+  const supportsZonesOrBanks = isZoneRadio || isBankRadio;
 
   const maxNameLength = Math.max(
     4,
@@ -107,7 +133,89 @@ export function getRadioZoneBankProfile(spec?: TargetRadioSpec | null): RadioZon
     maxNameLength,
     maxChannelsPerGroup,
     supportsSplitBandBanks: hasBandBanks,
+    supportsZonesOrBanks,
   };
+}
+
+/**
+ * Builds concentric proximity ring bounds matching the Proximity map & summary rings.
+ */
+export function computeProximityRingBounds(radiusMiles: number): ProximityRingSpec[] {
+  const safeRadius = Math.max(1, Math.min(300, Number(radiusMiles) || 50));
+  const ringCount = safeRadius <= 20 ? 2 : safeRadius <= 45 ? 3 : 4;
+  const ringStep = safeRadius / ringCount;
+  const rings: ProximityRingSpec[] = [];
+  for (let r = 1; r <= ringCount; r += 1) {
+    const startMiExact = (r - 1) * ringStep;
+    const endMiExact = r * ringStep;
+    rings.push({
+      index: r,
+      start_mi: Math.round(startMiExact),
+      end_mi: Math.round(endMiExact),
+      startMiExact,
+      endMiExact,
+    });
+  }
+  return rings;
+}
+
+/**
+ * Formats a concise, CPS-safe Zone / Bank name for a concentric Proximity ring
+ * (e.g. `Ring 1 0-13mi`, fitting comfortably inside 16-char hardware zone limits).
+ */
+export function formatProximityRingName(
+  ring: Pick<ProximityRingSpec, "index" | "start_mi" | "end_mi">,
+  maxLen = 16,
+): string {
+  const limit = Math.max(4, Math.round(maxLen || 16));
+  const full = `Ring ${ring.index} ${ring.start_mi}-${ring.end_mi}mi`;
+  if (full.length <= limit) return full;
+  const compact = `Ring ${ring.index} ${ring.end_mi}mi`;
+  if (compact.length <= limit) return compact;
+  return truncateGroupName(`Ring ${ring.index}`, limit);
+}
+
+/**
+ * Resolves the Proximity Ring Zone / Bank name for a channel given the Proximity center & rings.
+ * Preserves `My Hotspot`, groups non-ring template channels cleanly (`Calling`, `Weather`, `GMRS`),
+ * and maps every geographic repeater to its concentric distance ring.
+ */
+export function resolveProximityRingGroupName(
+  ch: RadioChannel,
+  ctx: ProximityRingContext,
+  maxLen = 16,
+): string {
+  const existing = parseChannelZones(ch.zoneName, maxLen);
+  if (existing.some((z) => z.toLowerCase() === "my hotspot")) {
+    return "My Hotspot";
+  }
+
+  const band = channelBand(ch.rxFreq);
+  const special = String(ch.specialType || "").trim().toUpperCase();
+  if (special === "CALLING") return "Calling";
+  if (special === "WX" || band === "WX") return "Weather";
+  if (band === "GMRS" && (ch.lat === null || ch.lon === null)) return "GMRS";
+
+  if (ch.lat !== null && ch.lon !== null) {
+    const rings =
+      Array.isArray(ctx.rings) && ctx.rings.length > 0 ? ctx.rings : computeProximityRingBounds(ctx.radiusMiles);
+    const dist = haversineMiles(ctx.centerLat, ctx.centerLon, ch.lat, ch.lon);
+    let matched = rings[rings.length - 1];
+    for (let i = 0; i < rings.length; i += 1) {
+      const rg = rings[i];
+      const start = rg.startMiExact ?? rg.start_mi;
+      const end = rg.endMiExact ?? rg.end_mi;
+      if (i === 0 ? dist <= end : dist > start && dist <= end) {
+        matched = rg;
+        break;
+      }
+    }
+    return formatProximityRingName(matched, maxLen);
+  }
+
+  if (special === "SIMPLEX") return "Simplex";
+  if (special === "AVIATION" || band === "Airband") return "Aviation";
+  return "General";
 }
 
 /**
@@ -273,6 +381,7 @@ export function applyZoneBankRule(
     customName?: string | null;
     targetSlots?: number[] | null;
     mode?: "replace" | "append";
+    proximity?: ProximityRingContext | null;
   } = {},
 ): ZoneBankApplyResult {
   const profile = getRadioZoneBankProfile(opts.radioSpec);
@@ -292,7 +401,10 @@ export function applyZoneBankRule(
     if (rule === "CLEAR") {
       return [];
     }
-    const raw = resolveChannelGroupName(ch, rule, opts.customName);
+    const raw =
+      rule === "BY_RING" && opts.proximity
+        ? resolveProximityRingGroupName(ch, opts.proximity, profile.maxNameLength)
+        : resolveChannelGroupName(ch, rule === "BY_RING" ? "BY_LOCATION" : rule, opts.customName);
     const derived = parseChannelZones(raw, profile.maxNameLength);
     if (applyMode === "append") {
       return parseChannelZones([...existing, ...derived], profile.maxNameLength);

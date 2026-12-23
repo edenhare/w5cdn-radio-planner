@@ -1930,42 +1930,75 @@ export function exportDmrCpsBundle(
   };
 }
 
+export const CPS_BUNDLE_README_FILENAME = "README_FIRST.txt";
+
 /**
- * Packages a linked DMR CPS export bundle and its resolution summary table into a single ZIP buffer.
+ * Builds the `README_FIRST.txt` import guide and DMR resolution summary included in
+ * multi-file CPS export bundles so users immediately see the exact CPS import order.
+ */
+export function buildDmrCpsReadmeText(bundle: DmrCpsExportBundle): string {
+  const fileByRole = (role: DmrCpsExportFile["role"]): string | undefined =>
+    bundle.files.find((f) => f.role === role)?.filename;
+
+  const sections: string[] = [];
+
+  if (bundle.format === "RT_SYSTEMS") {
+    sections.push(
+      "RT Systems DMR-6X2 Import Workflow:\n" +
+        `  1. Radio ID tab    -> enter manually using ${fileByRole("radio_id") || "radio_id.csv"} as reference (no CSV import in RT Systems)\n` +
+        `  2. Talk Groups tab -> File -> Import <- ${fileByRole("talkgroups") || "talkgroups.csv"}\n` +
+        `  3. Group Lists tab -> create manually via Edit button using ${fileByRole("rx_groups") || "group_lists.csv"} as reference (no CSV import in RT Systems)\n` +
+        `  4. Memories tab    -> File -> Import <- ${fileByRole("channels") || "memories.csv"}\n` +
+        `  5. Zones tab       -> create manually via Edit button using ${fileByRole("zones") || "zones.csv"} as reference (no CSV import in RT Systems)`,
+    );
+  } else if (bundle.format === "OPENGD77") {
+    sections.push(
+      "OpenGD77 CPS Import Order (Extras -> CSV -> Import):\n" +
+        `  1. Talkgroup Contacts <- ${fileByRole("talkgroups") || "Contacts.csv"}\n` +
+        `  2. TG Lists           <- ${fileByRole("rx_groups") || "TG_Lists.csv"}\n` +
+        `  3. Channels           <- ${fileByRole("channels") || "Channels.csv"}\n` +
+        `  4. Zones              <- ${fileByRole("zones") || "Zones.csv"}`,
+    );
+  } else {
+    const orderedSteps: Array<[DmrCpsExportFile["role"], string]> = [
+      ["radio_id", "Radio ID List"],
+      ["talkgroups", "Talk Groups"],
+      ["rx_groups", "Receive Group Call List"],
+      ["channels", "Channel"],
+      ["zones", "Zone"],
+      ["scan_list", "Scan List (optional)"],
+    ];
+    const lines = ["Factory CPS Import Order (Tool -> Import):"];
+    let stepNum = 1;
+    for (const [role, label] of orderedSteps) {
+      const fname = fileByRole(role);
+      if (fname) {
+        lines.push(`  ${stepNum}. ${label.padEnd(24)} <- ${fname}`);
+        stepNum += 1;
+      }
+    }
+    const extraTemplates = [fileByRole("analog_address"), fileByRole("digital_address")].filter(Boolean);
+    if (extraTemplates.length > 0) {
+      lines.push(`  (Skip unless needed: ${extraTemplates.join(" and ")} are empty header-only templates)`);
+    }
+    sections.push(lines.join("\n"));
+  }
+
+  if (bundle.summaryTableText && bundle.summaryTableText.trim()) {
+    sections.push(bundle.summaryTableText.trim());
+  }
+
+  return `${sections.join("\n\n")}\n`;
+}
+
+/**
+ * Packages a linked multi-file CPS export bundle and its `README_FIRST.txt` import guide into a single ZIP buffer.
  */
 export async function createDmrCpsBundleZipBytes(bundle: DmrCpsExportBundle): Promise<Buffer> {
   const zip = new JSZip();
+  zip.file(CPS_BUNDLE_README_FILENAME, buildDmrCpsReadmeText(bundle));
   for (const file of bundle.files) {
     zip.file(file.filename, file.csvContent);
-  }
-  if (bundle.summaryTableText) {
-    const fileByRole = (role: DmrCpsExportFile["role"], fallback: string): string =>
-      bundle.files.find((f) => f.role === role)?.filename || fallback;
-    let summaryText = `${bundle.summaryTableText}\n`;
-    if (bundle.format === "RT_SYSTEMS") {
-      summaryText +=
-        "\nRT Systems DMR-6X2 Import Workflow:\n" +
-        `  1. Radio ID tab    -> enter manually using ${fileByRole("radio_id", "radio_id.csv")} as reference (no CSV import in RT Systems)\n` +
-        `  2. Talk Groups tab -> File -> Import <- ${fileByRole("talkgroups", "talkgroups.csv")}\n` +
-        `  3. Group Lists tab -> create manually via Edit button using ${fileByRole("rx_groups", "group_lists.csv")} as reference (no CSV import in RT Systems)\n` +
-        `  4. Memories tab    -> File -> Import <- ${fileByRole("channels", "memories.csv")}\n` +
-        `  5. Zones tab       -> create manually via Edit button using ${fileByRole("zones", "zones.csv")} as reference (no CSV import in RT Systems)\n`;
-    } else if (bundle.format === "BTECH_CPS") {
-      const extraTemplates = [
-        bundle.files.find((f) => f.role === "analog_address")?.filename,
-        bundle.files.find((f) => f.role === "digital_address")?.filename,
-      ].filter(Boolean);
-      summaryText +=
-        "\nFactory CPS Import Order (Tool -> Import):\n" +
-        `  1. Radio ID List            <- ${fileByRole("radio_id", "radioid.csv")}\n` +
-        `  2. Talk Groups              <- ${fileByRole("talkgroups", "talkgroups.csv")}\n` +
-        `  3. Receive Group Call List  <- ${fileByRole("rx_groups", "rxgroups.csv")}\n` +
-        `  4. Channel                  <- ${fileByRole("channels", "channel.csv")}\n` +
-        `  5. Zone                     <- ${fileByRole("zones", "zones.csv")}\n` +
-        `  6. Scan List (optional)     <- ${fileByRole("scan_list", "scanlist.csv")}\n` +
-        (extraTemplates.length > 0 ? `  (Also included: ${extraTemplates.join(" and ")} header templates)\n` : "");
-    }
-    zip.file("dmr_resolution_summary.txt", summaryText);
   }
   return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
 }

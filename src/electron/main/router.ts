@@ -91,11 +91,14 @@ import {
   syncHotspotChannels,
 } from "./engines/dmrPlanner";
 import {
+  ProximityRingContext,
+  ProximityRingSpec,
   VALID_ZONE_BANK_RULES,
   ZoneBankApplyMode,
   ZoneBankRule,
   applyZoneBankRule,
   assignManualZoneBank,
+  computeProximityRingBounds,
   formatChannelZones,
   getRadioZoneBankProfile,
   parseChannelZones,
@@ -106,6 +109,8 @@ import { ProximityEngine } from "./engines/proximity";
 import { RouteCorridorEngine } from "./engines/routeCorridor";
 import { SequenceOrganizer } from "./engines/sequence";
 import {
+  CPS_BUNDLE_README_FILENAME,
+  buildDmrCpsReadmeText,
   createDmrCpsBundleZipBytes,
   exportCodeplugCsv,
   exportCodeplugCsvByBand,
@@ -2354,21 +2359,23 @@ export class ApiRouter {
       primaryChannels = [...matches.map((m) => m.channel), ...wxMatches.map((m) => m.channel)];
 
       // Build concentric distance rings (up to 4 rings)
-      const ringCount = radiusMiles <= 20 ? 2 : radiusMiles <= 45 ? 3 : 4;
-      const ringStep = radiusMiles / ringCount;
-      const rings: Array<{ index: number; start_mi: number; end_mi: number; color: string; count: number }> = [];
-      for (let r = 1; r <= ringCount; r++) {
-        const startMi = (r - 1) * ringStep;
-        const endMi = r * ringStep;
-        const count = matches.filter((m) => (r === 1 ? m.distanceMiles <= endMi : m.distanceMiles > startMi && m.distanceMiles <= endMi)).length;
-        rings.push({
-          index: r,
-          start_mi: Math.round(startMi),
-          end_mi: Math.round(endMi),
-          color: RING_COLORS[(r - 1) % RING_COLORS.length],
-          count,
-        });
-      }
+      const ringSpecs = computeProximityRingBounds(radiusMiles);
+      const rings: Array<{ index: number; start_mi: number; end_mi: number; color: string; count: number }> = ringSpecs.map(
+        (rg, idx) => {
+          const startMi = rg.startMiExact ?? rg.start_mi;
+          const endMi = rg.endMiExact ?? rg.end_mi;
+          const count = matches.filter((m) =>
+            idx === 0 ? m.distanceMiles <= endMi : m.distanceMiles > startMi && m.distanceMiles <= endMi,
+          ).length;
+          return {
+            index: rg.index,
+            start_mi: rg.start_mi,
+            end_mi: rg.end_mi,
+            color: RING_COLORS[(rg.index - 1) % RING_COLORS.length],
+            count,
+          };
+        },
+      );
 
       const cityClean = centerLoc.split(",")[0].trim();
       const customName = cleanSingleLine(body.plan_name ?? "", 100);
@@ -2550,7 +2557,7 @@ export class ApiRouter {
       dstarDefaults,
     });
 
-    const codeplug = SequenceOrganizer.assemble({
+    let codeplug = SequenceOrganizer.assemble({
       codeplugName: recipe.name,
       sequenceKeys: recipe.sequence_order,
       primaryChannels,
@@ -2562,6 +2569,28 @@ export class ApiRouter {
       namingFormat,
       dstarDefaults,
     });
+
+    // In Proximity mode, automatically create a Zone or Bank per concentric distance ring on supporting radios
+    let finalRawChannels = [...rawAssembled.channels];
+    if (
+      mode === "PROXIMITY_SEARCH" &&
+      getRadioZoneBankProfile(radioSpec).supportsZonesOrBanks &&
+      Array.isArray(mapData.center) &&
+      mapData.center.length === 2 &&
+      recipe.proximity
+    ) {
+      const proxCtx: ProximityRingContext = {
+        centerLat: Number(mapData.center[0]),
+        centerLon: Number(mapData.center[1]),
+        radiusMiles: recipe.proximity.radius_miles,
+        rings: computeProximityRingBounds(recipe.proximity.radius_miles),
+      };
+      codeplug = {
+        name: codeplug.name,
+        channels: applyZoneBankRule(codeplug.channels, "BY_RING", { radioSpec, proximity: proxCtx }).channels,
+      };
+      finalRawChannels = applyZoneBankRule(finalRawChannels, "BY_RING", { radioSpec, proximity: proxCtx }).channels;
+    }
 
     if (codeplug.channels.length > radioSpec.maxChannels) {
       notices.push({
@@ -2584,7 +2613,7 @@ export class ApiRouter {
     this.workspace.session.radio_spec = radioSpec;
     this.workspace.session.primary_channels = primaryChannels;
     this.workspace.session.hotspot_channels = hotspotChannels;
-    this.workspace.session.raw_channels = [...rawAssembled.channels];
+    this.workspace.session.raw_channels = finalRawChannels;
     this.workspace.session.map_data = mapData;
     this.workspace.session.summary_data = summary;
     this.workspace.session.notices = notices;
@@ -2809,6 +2838,28 @@ export class ApiRouter {
       dstarDefaults,
     });
 
+    let finalRawChannels = [...rawAssembled.channels];
+    const centerArr = Array.isArray(sess.map_data?.center) ? sess.map_data.center : null;
+    if (
+      updatedRecipe.mode === "PROXIMITY_SEARCH" &&
+      getRadioZoneBankProfile(spec).supportsZonesOrBanks &&
+      centerArr &&
+      centerArr.length === 2 &&
+      updatedRecipe.proximity
+    ) {
+      const proxCtx: ProximityRingContext = {
+        centerLat: Number(centerArr[0]),
+        centerLon: Number(centerArr[1]),
+        radiusMiles: updatedRecipe.proximity.radius_miles,
+        rings: computeProximityRingBounds(updatedRecipe.proximity.radius_miles),
+      };
+      assembled = {
+        name: assembled.name,
+        channels: applyZoneBankRule(assembled.channels, "BY_RING", { radioSpec: spec, proximity: proxCtx }).channels,
+      };
+      finalRawChannels = applyZoneBankRule(finalRawChannels, "BY_RING", { radioSpec: spec, proximity: proxCtx }).channels;
+    }
+
     const notices: Array<{ level: string; message: string }> = [];
     if (updatedRecipe.mode === "AVIATION_PLANNER" && !hasBand(spec.supportedBands, "Airband")) {
       notices.push({
@@ -2825,7 +2876,7 @@ export class ApiRouter {
 
     sess.recipe = updatedRecipe;
     sess.codeplug = assembled;
-    sess.raw_channels = [...rawAssembled.channels];
+    sess.raw_channels = finalRawChannels;
     sess.radio_spec = spec;
     sess.notices = notices;
     sess.dmr_resolutions = [];
@@ -3198,11 +3249,22 @@ export class ApiRouter {
       const ruleMode = applyMode === "append" ? "append" : "replace";
       undoLabel = `${ruleMode === "append" ? "Add" : "Assign"} ${profile.pluralLabel} (${rule})`;
       sess.pushUndo(undoLabel);
+      const centerArr = Array.isArray(sess.map_data?.center) ? sess.map_data.center : null;
+      const proximityCtx: ProximityRingContext | null =
+        sess.recipe?.mode === "PROXIMITY_SEARCH" && centerArr && centerArr.length === 2 && sess.recipe.proximity
+          ? {
+              centerLat: Number(centerArr[0]),
+              centerLon: Number(centerArr[1]),
+              radiusMiles: sess.recipe.proximity.radius_miles,
+              rings: computeProximityRingBounds(sess.recipe.proximity.radius_miles) as ProximityRingSpec[],
+            }
+          : null;
       result = applyZoneBankRule(sess.codeplug.channels, rule, {
         radioSpec: sess.radio_spec,
         customName,
         targetSlots: slots,
         mode: ruleMode,
+        proximity: proximityCtx,
       });
       message =
         rule === "CLEAR"
@@ -3325,6 +3387,7 @@ export class ApiRouter {
       defaultZoneName: prefs.dmrDefaultZoneName || "DMR Route",
       zoneNameTemplate: prefs.dmrZoneNameTemplate || "{callsign} {freq}",
       networkPrefixes: prefs.hotspotNetworkPrefixes,
+      preserveExistingZones: sess.recipe.mode === "PROXIMITY_SEARCH",
     });
 
     let msg = "No DMR channels present in current codeplug.";
@@ -3408,6 +3471,7 @@ export class ApiRouter {
         const dest = safeChildPath(bundleDir, file.filename);
         fs.writeFileSync(dest, file.csvContent, "utf-8");
       }
+      fs.writeFileSync(safeChildPath(bundleDir, CPS_BUNDLE_README_FILENAME), buildDmrCpsReadmeText(bundle), "utf-8");
       savedDir = bundleDir;
     } catch {
       // Best-effort only

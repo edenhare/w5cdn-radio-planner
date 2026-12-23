@@ -95,6 +95,8 @@ export interface DmrExpansionOptions {
   zoneNameTemplate?: string | null;
   /** Optional per-network DMRGateway TG prefixes (e.g. { TGIF: "7" }). */
   networkPrefixes?: Record<string, string>;
+  /** Preserve existing non-empty channel zone names (e.g. Proximity Ring zones) unless overridden. */
+  preserveExistingZones?: boolean;
 }
 
 export interface DmrExpansionResult {
@@ -754,22 +756,26 @@ export async function expandDmrChannelsWithArtifacts(
     const usedRxGroups = new Set<string>();
     const assignedZones = new Set<string>();
 
+    const existingZone = (ch.zoneName || "").trim();
     for (const tg of resolved.talkgroups) {
       const effectiveNetwork = (tg.network || resolved.network || "Local").trim();
       const effectiveTgId = applyDmrGatewayPrefix(tg.tg, effectiveNetwork, opts.networkPrefixes);
-      const rawZoneName = resolveDmrZoneName({
-        routeZoneOverride: opts.routeZoneOverride,
-        repeaterZoneOverride: resolved.zoneNameOverride,
-        zoneStrategy: opts.zoneStrategy,
-        defaultZoneName: opts.defaultZoneName,
-        zoneNameTemplate: opts.zoneNameTemplate,
-        callsign: resolved.callsign,
-        city: ch.city,
-        state: ch.state,
-        freq: resolved.outputFreq,
-        network: effectiveNetwork,
-        fallbackName: ch.name,
-      });
+      const rawZoneName =
+        opts.preserveExistingZones && !opts.routeZoneOverride && !resolved.zoneNameOverride && existingZone
+          ? existingZone
+          : resolveDmrZoneName({
+              routeZoneOverride: opts.routeZoneOverride,
+              repeaterZoneOverride: resolved.zoneNameOverride,
+              zoneStrategy: opts.zoneStrategy,
+              defaultZoneName: opts.defaultZoneName,
+              zoneNameTemplate: opts.zoneNameTemplate,
+              callsign: resolved.callsign,
+              city: ch.city,
+              state: ch.state,
+              freq: resolved.outputFreq,
+              network: effectiveNetwork,
+              fallbackName: ch.name,
+            });
       assignedZones.add(rawZoneName);
 
       const rxGroupName = buildRxGroupListName(resolved.callsign || rawZoneName, tg.ts);
