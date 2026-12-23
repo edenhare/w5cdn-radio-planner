@@ -1096,7 +1096,8 @@ overrides:
       expect(Object.keys(zip.files)).toContain("scanlist.csv");
       expect(Object.keys(zip.files)).toContain("analog_address.csv");
       expect(Object.keys(zip.files)).toContain("digital_address.csv");
-      expect(Object.keys(zip.files)).toContain("dmr_resolution_summary.txt");
+      expect(Object.keys(zip.files)).toContain("README_FIRST.txt");
+      expect(Object.keys(zip.files)).not.toContain("dmr_resolution_summary.txt");
     });
   });
 
@@ -3038,7 +3039,7 @@ overrides:
       const btechZipBuf = await createDmrCpsBundleZipBytes(fullBtechBundle);
       const JSZipBtech = (await import("jszip")).default;
       const loadedBtechZip = await JSZipBtech.loadAsync(btechZipBuf);
-      expect(await loadedBtechZip.file("dmr_resolution_summary.txt")!.async("string")).toContain("1. Radio ID List");
+      expect(await loadedBtechZip.file("README_FIRST.txt")!.async("string")).toContain("1. Radio ID List");
 
       const ridTable = buildDmrRadioIdTable(btechChannels, { primaryDmrId: "3224901", radioIdName: "W5CDN", radioIdComment: "Op" });
       expect(ridTable.primaryRadioIdName).toBe("W5CDN");
@@ -3309,10 +3310,10 @@ overrides:
           "group_lists.csv",
           "memories.csv",
           "zones.csv",
-          "dmr_resolution_summary.txt",
+          "README_FIRST.txt",
         ]),
       );
-      const summaryTxt = await loadedZip.file("dmr_resolution_summary.txt")!.async("string");
+      const summaryTxt = await loadedZip.file("README_FIRST.txt")!.async("string");
       expect(summaryTxt).toContain("RT Systems DMR-6X2 Import Workflow");
 
       // Simplex hotspot TS2 guard: even if hotspotMode="duplex" has rx===tx, or a simplex hotspot
@@ -3744,7 +3745,7 @@ overrides:
       expect(digitalLines).toEqual(["No.,ID,Repeater,Name,City,Province,Country,Remark,Type,Alert Call"]);
     });
 
-    it("inherits built-in multi-file dmr.cpsFiles, csvLineEnding, and fixed DM-32UV mappings when loading legacy user overrides", () => {
+    it("inherits built-in multi-file dmr.cpsFiles, csvLineEnding, and fixed DM-32UV mappings when loading legacy user overrides", async () => {
       const userRadiosDir = path.join(tmpDir, "radios");
       fs.mkdirSync(userRadiosDir, { recursive: true });
       // Simulate a pre-v0.7.2 user-edited baofeng_dm32uv.yaml (e.g. GMRS removed, no dmr block, legacy DMR ID mapping)
@@ -3839,6 +3840,16 @@ overrides:
       expect(chCsv).toContain("W5DMR TS1");
       expect(chCsv).toContain("W5CDN");
 
+      const dm32Zip = await JSZip.loadAsync(await createDmrCpsBundleZipBytes(bundle));
+      expect(Object.keys(dm32Zip.files)).toContain("README_FIRST.txt");
+      const dm32Readme = await dm32Zip.file("README_FIRST.txt")!.async("string");
+      expect(dm32Readme).toContain("1. Radio ID List            <- radioid.csv");
+      expect(dm32Readme).toContain("2. Talk Groups              <- tg.csv");
+      expect(dm32Readme).toContain("3. Receive Group Call List  <- rxgroups.csv");
+      expect(dm32Readme).toContain("4. Channel                  <- channels.csv");
+      expect(dm32Readme).toContain("5. Zone                     <- zones.csv");
+      expect(dm32Readme).toContain("6. Scan List (optional)     <- scan.csv");
+
       // If a user explicitly switches programmerType (e.g. CHIRP), VENDOR_CPS cpsFiles are NOT injected
       const chirpOverride = legacyYaml.replace("programmerType: VENDOR_CPS", "programmerType: CHIRP");
       fs.writeFileSync(path.join(userRadiosDir, "baofeng_dm32uv.yaml"), chirpOverride, "utf-8");
@@ -3846,6 +3857,111 @@ overrides:
       const chirpSpec = ws.radioMgr.getRadio("baofeng_dm32uv")!;
       expect(chirpSpec.programmerType).toBe("CHIRP");
       expect(chirpSpec.dmr?.cpsFiles).toBeUndefined();
+    });
+
+    it("automatically assigns one Zone or Bank per Proximity ring on supporting radios and preserves ring zones across DMR expansion", async () => {
+      const ws = new WebWorkspace({ baseDir: tmpDir, loadPersistedSession: false, offlineOnly: true });
+      const router = new ApiRouter(ws, "0.7.3");
+      const callApi = async (method: string, pathname: string, body?: unknown) =>
+        router.handle({
+          method,
+          pathname,
+          query: new URLSearchParams(),
+          bodyText: body ? JSON.stringify(body) : "",
+        });
+
+      // 1. Proximity search on a Zone radio (Baofeng DM-32UV) creates per-ring Zones automatically
+      const dm32Res = await callApi("POST", "/api/plan/generate", {
+        mode: "PROXIMITY_SEARCH",
+        center_location: "Tyler, TX",
+        radius_miles: 50,
+        radio_id: "baofeng_dm32uv",
+      });
+      expect(dm32Res.status).toBe(200);
+      const dm32Plan = JSON.parse(String(dm32Res.body));
+      expect(dm32Plan.zone_bank_profile.kind).toBe("zone");
+      expect(dm32Plan.zone_bank_profile.supportsZonesOrBanks).toBe(true);
+      const dm32GroupNames: string[] = dm32Plan.zone_bank_groups.map((g: { name: string }) => g.name);
+      expect(dm32GroupNames.some((n) => /^Ring 1 0-13mi/.test(n))).toBe(true);
+      // Every non-template repeater channel belongs to a Ring zone
+      const repeaterChs = dm32Plan.codeplug.channels.filter(
+        (c: { specialType?: string; zoneName?: string | null; lat?: number | null }) =>
+          c.lat !== null && c.specialType !== "WX" && c.specialType !== "CALLING",
+      );
+      expect(repeaterChs.length).toBeGreaterThan(0);
+      for (const ch of repeaterChs) {
+        expect(String(ch.zoneName || "")).toMatch(/^Ring [1-4] \d+-\d+mi/);
+      }
+
+      // Export DM-32UV ZIP and verify zones.csv contains the Ring zones and README_FIRST.txt is included
+      const zipRes = await callApi("POST", "/api/codeplug/export-dmr-bundle", {
+        format: "BTECH_CPS",
+        filename: "tyler_prox",
+        download_zip: true,
+      });
+      expect(zipRes.status).toBe(200);
+      const zip = await JSZip.loadAsync(zipRes.body as Buffer);
+      expect(Object.keys(zip.files)).toContain("README_FIRST.txt");
+      const zonesCsv = await zip.file("zones.csv")!.async("string");
+      expect(zonesCsv).toContain("Ring 1 0-13mi");
+
+      // Expand DMR on the Proximity plan and verify expanded DMR repeaters preserve their Ring zone
+      const expRes = await callApi("POST", "/api/codeplug/expand-dmr", {});
+      expect(expRes.status).toBe(200);
+      const expPlan = JSON.parse(String(expRes.body));
+      const dmrChs = expPlan.codeplug.channels.filter(
+        (c: { mode?: string; zoneName?: string | null }) =>
+          String(c.mode || "").toUpperCase() === "DMR" && c.zoneName !== "My Hotspot",
+      );
+      for (const ch of dmrChs) {
+        expect(String(ch.zoneName || "")).toMatch(/^Ring [1-4] \d+-\d+mi/);
+      }
+
+      // 2. Proximity search on a Bank radio (Icom IC-9700 RT Systems) creates per-ring Banks & exports Bank column
+      const icRes = await callApi("POST", "/api/plan/generate", {
+        mode: "PROXIMITY_SEARCH",
+        center_location: "Tyler, TX",
+        radius_miles: 50,
+        radio_id: "icom_ic9700",
+      });
+      expect(icRes.status).toBe(200);
+      const icPlan = JSON.parse(String(icRes.body));
+      expect(icPlan.zone_bank_profile.kind).toBe("bank");
+      expect(icPlan.zone_bank_profile.supportsZonesOrBanks).toBe(true);
+      expect(icPlan.zone_bank_groups.some((g: { name: string }) => /^Ring 1 0-13mi/.test(g.name))).toBe(true);
+      const rtCsvRes = await callApi("POST", "/api/codeplug/export", {
+        programmer_type: "RT_SYSTEMS",
+        filename: "ic9700_prox.csv",
+      });
+      expect(rtCsvRes.status).toBe(200);
+      expect(String(rtCsvRes.body)).toContain(",Bank");
+      expect(String(rtCsvRes.body)).toContain("Ring 1 0-13mi");
+
+      // 3. Pure CHIRP radio without banks/zones (AnyTone AT-778UV) stays clean, and switching Target Radio to DM-32UV assigns Ring zones
+      const chirpRes = await callApi("POST", "/api/plan/generate", {
+        mode: "PROXIMITY_SEARCH",
+        center_location: "Tyler, TX",
+        radius_miles: 50,
+        radio_id: "anytone_at778uv",
+      });
+      expect(chirpRes.status).toBe(200);
+      const chirpPlan = JSON.parse(String(chirpRes.body));
+      expect(chirpPlan.zone_bank_profile.supportsZonesOrBanks).toBe(false);
+      expect(chirpPlan.zone_bank_groups).toEqual([]);
+
+      const switchRes = await callApi("POST", "/api/codeplug/update", {
+        radio_id: "baofeng_dm32uv",
+        radio_changed: true,
+      });
+      expect(switchRes.status).toBe(200);
+      const switchedPlan = JSON.parse(String(switchRes.body));
+      expect(switchedPlan.zone_bank_groups.some((g: { name: string }) => /^Ring 1 0-13mi/.test(g.name))).toBe(true);
+
+      // 4. Re-applying BY_RING explicitly via POST /api/codeplug/assign-zones also works
+      const zbRes = await callApi("POST", "/api/codeplug/assign-zones", { rule: "BY_RING" });
+      expect(zbRes.status).toBe(200);
+      const zbPlan = JSON.parse(String(zbRes.body));
+      expect(zbPlan.zone_bank_groups.some((g: { name: string }) => /^Ring 1 0-13mi/.test(g.name))).toBe(true);
     });
   });
 });
