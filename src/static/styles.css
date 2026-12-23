@@ -590,17 +590,39 @@ html, body {
   -webkit-font-smoothing: antialiased;
 }
 
-button, input, select, textarea {
+button, input, select, option, optgroup, textarea, datalist {
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  color: inherit;
+}
+
+select option,
+select optgroup {
+  font-family: var(--font-sans);
+  font-size: var(--font-size);
+  background: var(--bg-input);
+  color: var(--text-primary);
+}
+
+ul, ol, li, dl, dt, dd {
   font-family: inherit;
   font-size: inherit;
-  color: inherit;
 }
 
 pre, code {
   font-size: inherit;
 }
 
-.mono {
+.mono,
+input.mono,
+select.mono,
+select.mono option,
+select.mono optgroup,
+textarea.mono,
+.mono input,
+.mono select,
+.mono option,
+.mono textarea {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
@@ -974,8 +996,8 @@ pre, code {
   color: var(--text-primary);
 }
 
-.btn-sm { padding: 4px 9px; font-size: 0.85em; }
-.btn-xs { padding: 2px 7px; font-size: 0.8em; }
+.btn-sm { padding: 4px 9px; font-size: 0.92rem; }
+.btn-xs { padding: 2px 7px; font-size: 0.88rem; }
 .btn-block { width: 100%; }
 
 .kbd {
@@ -1070,7 +1092,7 @@ pre, code {
 }
 
 .rail-label {
-  font-size: clamp(9px, 0.63em, 12px);
+  font-size: 0.72rem;
   font-weight: 700;
   letter-spacing: 0.02em;
   text-transform: uppercase;
@@ -1126,7 +1148,7 @@ pre, code {
   background: var(--accent-blue);
   color: var(--text-on-accent);
   font-family: var(--font-mono);
-  font-size: clamp(10px, 0.72em, 13px);
+  font-size: 0.78rem;
   font-weight: 800;
   display: inline-flex;
   align-items: center;
@@ -1867,7 +1889,7 @@ pre, code {
 }
 
 .field label {
-  font-size: 0.73em;
+  font-size: 0.85rem;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.06em;
@@ -1880,6 +1902,8 @@ pre, code {
 
 .input, .select, .textarea {
   width: 100%;
+  font-family: var(--font-sans);
+  font-size: 1rem;
   background: var(--bg-input);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
@@ -1900,7 +1924,7 @@ pre, code {
 
 .input-sm, .select-sm {
   padding: 4px 8px;
-  font-size: 0.88em;
+  font-size: 0.95rem;
 }
 
 .callsign-input {
@@ -1950,7 +1974,7 @@ pre, code {
 .seq-row-label {
   flex: 1;
   min-width: 0;
-  font-size: 0.88em;
+  font-size: 0.95rem;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1976,7 +2000,7 @@ pre, code {
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--bg-input);
-  font-size: 0.84em;
+  font-size: 0.95rem;
   font-weight: 600;
   cursor: pointer;
   min-width: 0;
@@ -1993,7 +2017,7 @@ pre, code {
   border: 1px solid var(--accent-blue);
   background: var(--accent-blue-bg);
   color: var(--text-primary);
-  font-size: 0.82em;
+  font-size: 0.95rem;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2029,7 +2053,7 @@ pre, code {
   border-radius: var(--radius-sm);
   background: var(--bg-panel);
   border: 1px solid var(--border);
-  font-size: 0.84em;
+  font-size: 0.92rem;
   color: var(--text-secondary);
   cursor: pointer;
   transition: border-color 0.12s, background 0.12s;
@@ -2067,7 +2091,7 @@ pre, code {
   border: 1px solid var(--border);
   background: transparent;
   color: var(--text-secondary);
-  font-size: 0.83em;
+  font-size: 0.92rem;
   font-weight: 600;
   cursor: pointer;
 }
@@ -2086,7 +2110,7 @@ pre, code {
 .search-input {
   width: 175px;
   padding: 4px 9px;
-  font-size: 0.86em;
+  font-size: 0.95rem;
 }
 
 /* Codeplug Channel Memory Table */
@@ -2113,7 +2137,7 @@ table.channels-table thead th {
   border-bottom: 1px solid var(--border-strong);
   padding: 7px 8px;
   text-align: left;
-  font-size: 0.74em;
+  font-size: 0.84rem;
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: 0.06em;
@@ -2139,6 +2163,7 @@ table.channels-table tbody tr.selected {
 
 table.channels-table tbody td {
   padding: 6px 8px;
+  font-size: 1rem;
   vertical-align: middle;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2190,7 +2215,7 @@ table.channels-table thead th[data-col] {
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--bg-app);
-  font-size: 0.84em;
+  font-size: 0.95rem;
 }
 .pref-col-row label {
   display: inline-flex;
@@ -2303,7 +2328,7 @@ table.channels-table tbody tr.selected:hover td.col-act {
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--bg-input);
-  font-size: 0.85em;
+  font-size: 0.95rem;
 }
 
 .summary-band-grid {
@@ -2322,7 +2347,7 @@ table.channels-table tbody tr.selected:hover td.col-act {
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--bg-input);
-  font-size: 0.84em;
+  font-size: 0.95rem;
 }
 
 /* Templates & Radios Panel Cards */
@@ -2358,11 +2383,11 @@ table.channels-table tbody tr.selected:hover td.col-act {
 .mgr-card-title {
   font-weight: 700;
   color: var(--text-primary);
-  font-size: 0.92em;
+  font-size: 1rem;
 }
 
 .mgr-card-sub {
-  font-size: 0.8em;
+  font-size: 0.9rem;
   color: var(--text-secondary);
 }
 
@@ -2389,13 +2414,14 @@ table.tpl-sheet-table th {
   border-bottom: 1px solid var(--border-strong);
   padding: 6px 6px;
   text-align: left;
-  font-size: 0.72em;
+  font-size: 0.84rem;
   text-transform: uppercase;
   color: var(--text-muted);
 }
 
 table.tpl-sheet-table td {
   padding: 4px 5px;
+  font-size: 1rem;
   border-bottom: 1px solid var(--row-border);
 }
 
@@ -2660,7 +2686,7 @@ table.tpl-sheet-table td {
   background: transparent;
   color: var(--text-secondary);
   font-weight: 700;
-  font-size: 0.86em;
+  font-size: 0.95rem;
   cursor: pointer;
   white-space: nowrap;
   overflow: hidden;
@@ -2703,7 +2729,7 @@ table.tpl-sheet-table td {
   background: transparent;
   color: var(--text-secondary);
   font-weight: 700;
-  font-size: 0.88em;
+  font-size: 0.95rem;
   cursor: pointer;
   transition: background 0.12s, color 0.12s, border-color 0.12s;
 }
@@ -2742,7 +2768,7 @@ table.tpl-sheet-table td {
   color: var(--text-secondary);
   font-weight: 700;
   cursor: pointer;
-  font-size: 0.9em;
+  font-size: 0.95rem;
 }
 
 .tab-btn:hover { color: var(--text-primary); }
@@ -2765,7 +2791,7 @@ table.tpl-sheet-table td {
   gap: 7px;
   cursor: pointer;
   font-weight: 700;
-  font-size: 0.88em;
+  font-size: 0.95rem;
   user-select: none;
 }
 
@@ -3269,7 +3295,7 @@ table.tpl-sheet-table td {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 16px;
+  font-size: 1.1rem;
   font-weight: 700;
   text-decoration: none;
 }
@@ -3532,7 +3558,7 @@ table.tpl-sheet-table td {
 }
 
 .zb-section-title {
-  font-size: 0.82em;
+  font-size: 0.88rem;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -3575,7 +3601,7 @@ table.tpl-sheet-table td {
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--bg-elevated);
-  font-size: 0.84em;
+  font-size: 0.95rem;
 }
 
 .zb-group-meta {
@@ -3631,7 +3657,7 @@ table.tpl-sheet-table td {
 .pref-details-card > .collapsible-pane-summary {
   padding: 10px 12px;
   font-weight: 700;
-  font-size: 0.9em;
+  font-size: 0.95rem;
 }
 
 .pref-details-card > .collapsible-pane-body {

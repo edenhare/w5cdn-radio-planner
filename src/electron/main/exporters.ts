@@ -24,6 +24,7 @@
 import JSZip from "jszip";
 import { channelBand, csvSafeCell, sanitizeFilename } from "../shared/sanitize";
 import {
+  CsvLineEnding,
   CustomColumnMapping,
   DmrCodeplugArtifacts,
   DmrRepeaterResolutionSummary,
@@ -31,7 +32,12 @@ import {
   TargetRadioSpec,
 } from "../shared/types";
 import { NameCondenser } from "./condenser";
-import { buildDmrArtifactsFromChannels } from "./engines/dmrPlanner";
+import {
+  HOTSPOT_RX_GROUP_NAME,
+  buildDmrArtifactsFromChannels,
+  buildRxGroupListName,
+  isSimplexHotspotChannel,
+} from "./engines/dmrPlanner";
 import { parseChannelZones } from "./engines/zonesBanks";
 
 const BAND_EXPORT_LABELS: Record<string, { suffix: string; label: string }> = {
@@ -147,6 +153,37 @@ function csvEscapeField(val: string | number | null | undefined): string {
 }
 
 /**
+ * Resolves the effective CSV line ending (`\r\n` or `\n`) using:
+ * 1. Explicit global/request `lineEnding` override (`CRLF` / `LF`)
+ * 2. Per-radio `spec.csvLineEnding` setting (`CRLF` / `LF`)
+ * 3. Format/programmer default (`BTECH_CPS` / `VENDOR_CPS` -> `\r\n`, others -> `\n`)
+ */
+export function resolveCsvLineEnding(opts?: {
+  lineEnding?: CsvLineEnding | string | null;
+  spec?: TargetRadioSpec | null;
+  formatType?: string | null;
+}): "\r\n" | "\n" {
+  const override = String(opts?.lineEnding || "").trim().toUpperCase();
+  if (override === "CRLF") return "\r\n";
+  if (override === "LF") return "\n";
+  const radioPref = String(opts?.spec?.csvLineEnding || "").trim().toUpperCase();
+  if (radioPref === "CRLF") return "\r\n";
+  if (radioPref === "LF") return "\n";
+  const fmt = String(opts?.formatType || opts?.spec?.programmerType || "").trim().toUpperCase();
+  if (fmt === "BTECH_CPS" || fmt === "VENDOR_CPS" || (opts?.spec && isBtechAnytoneCpsSpec(opts.spec))) {
+    return "\r\n";
+  }
+  return "\n";
+}
+
+/**
+ * Joins CSV lines with the resolved line ending (`\r\n` or `\n`) and terminates the final row.
+ */
+function joinCsvLines(lines: string[], eol: "\r\n" | "\n"): string {
+  return `${lines.join(eol)}${eol}`;
+}
+
+/**
  * Handles to CSV line.
  * @param fields — fields input parameter.
  */
@@ -175,7 +212,11 @@ export function prepareChannelsForExport(channels: RadioChannel[], spec: TargetR
  * @param channels — channels input parameter.
  * @param spec — spec input parameter.
  */
-export function exportChirpCsv(channels: RadioChannel[], spec: TargetRadioSpec): string {
+export function exportChirpCsv(
+  channels: RadioChannel[],
+  spec: TargetRadioSpec,
+  opts?: { lineEnding?: CsvLineEnding | null },
+): string {
   const prepared = prepareChannelsForExport(channels, spec);
   const lines: string[] = [toCsvLine([...CHIRP_COLUMNS])];
 
@@ -268,7 +309,7 @@ export function exportChirpCsv(channels: RadioChannel[], spec: TargetRadioSpec):
     );
   }
 
-  return `${lines.join("\n")}\n`;
+  return joinCsvLines(lines, resolveCsvLineEnding({ lineEnding: opts?.lineEnding, spec, formatType: "CHIRP" }));
 }
 
 /**
@@ -276,7 +317,14 @@ export function exportChirpCsv(channels: RadioChannel[], spec: TargetRadioSpec):
  * @param channels — channels input parameter.
  * @param spec — spec input parameter.
  */
-export function exportRtSystemsCsv(channels: RadioChannel[], spec: TargetRadioSpec): string {
+export function exportRtSystemsCsv(
+  channels: RadioChannel[],
+  spec: TargetRadioSpec,
+  opts?: { radioIdName?: string; lineEnding?: CsvLineEnding | null },
+): string {
+  if (isRtSystemsDmr6x2Spec(spec)) {
+    return exportRtSystemsDmrMemoriesCsv(channels, spec, opts);
+  }
   const prepared = prepareChannelsForExport(channels, spec);
   const baseColumns = spec.columns && spec.columns.length > 0 ? [...spec.columns] : [...DEFAULT_RT_SYSTEMS_COLUMNS];
   const hasAssignedZones = prepared.some((c) => Boolean((c.zoneName || "").trim()));
@@ -380,7 +428,7 @@ export function exportRtSystemsCsv(channels: RadioChannel[], spec: TargetRadioSp
     lines.push(toCsvLine(columns.map((col) => rowMap[col] ?? "")));
   }
 
-  return `${lines.join("\n")}\n`;
+  return joinCsvLines(lines, resolveCsvLineEnding({ lineEnding: opts?.lineEnding, spec, formatType: "RT_SYSTEMS" }));
 }
 
 /**
@@ -388,7 +436,11 @@ export function exportRtSystemsCsv(channels: RadioChannel[], spec: TargetRadioSp
  * @param channels — channels input parameter.
  * @param spec — spec input parameter.
  */
-export function exportGenericCsv(channels: RadioChannel[], spec: TargetRadioSpec): string {
+export function exportGenericCsv(
+  channels: RadioChannel[],
+  spec: TargetRadioSpec,
+  opts?: { lineEnding?: CsvLineEnding | null },
+): string {
   const prepared = prepareChannelsForExport(channels, spec);
   const baseColumns = spec.columns && spec.columns.length > 0 ? [...spec.columns] : [...DEFAULT_GENERIC_COLUMNS];
   const hasAssignedZones = prepared.some((c) => Boolean((c.zoneName || "").trim()));
@@ -425,7 +477,7 @@ export function exportGenericCsv(channels: RadioChannel[], spec: TargetRadioSpec
     lines.push(toCsvLine(columns.map((col) => rowMap[col] ?? "")));
   }
 
-  return `${lines.join("\n")}\n`;
+  return joinCsvLines(lines, resolveCsvLineEnding({ lineEnding: opts?.lineEnding, spec, formatType: "GENERIC_CSV" }));
 }
 
 /**
@@ -605,21 +657,587 @@ function resolveCirFieldValue(ch: RadioChannel, mapping: CustomColumnMapping): s
 }
 
 /**
+ * Official 53-column BTECH DMR-6X2 Factory CPS `channel.CSV` header list.
+ */
+export const BTECH_DMR6X2_CHANNEL_COLUMNS = [
+  "No.",
+  "Channel Name",
+  "Receive Frequency",
+  "Transmit Frequency",
+  "Channel Type",
+  "Transmit Power",
+  "Band Width",
+  "CTCSS/DCS Decode",
+  "CTCSS/DCS Encode",
+  "Contact",
+  "Contact Call Type",
+  "Radio ID",
+  "Busy channel Lock-Out/TX Permit",
+  "Squelch Mode",
+  "Optional Signal",
+  "DTMF ID",
+  "2Tone ID",
+  "5Tone ID",
+  "PTT ID",
+  "Color Code",
+  "Slot",
+  "Receive Group List",
+  "TX Prohibit",
+  "Reverse",
+  "Simplex TDMA",
+  "TDMA Adaptive",
+  "Extend Encryption Type",
+  "Digital Encryption",
+  "Call Confirmation",
+  "Talk Around",
+  "Work Alone",
+  "Custom CTCSS",
+  "2TONE Decode",
+  "DTMF Own ID",
+  "5TONE Own ID",
+  "Scan List 1",
+  "Scan List 2",
+  "Scan List 3",
+  "Scan List 4",
+  "Scan List 5",
+  "Scan List 6",
+  "Scan List 7",
+  "Scan List 8",
+  "Ranging",
+  "Through Mode",
+  "Exclude Channel From Roaming",
+  "APRS Report Channel",
+  "AES Digital Encryption",
+  "Multiple Key",
+  "Random Key",
+  "AprsUpDateKind",
+  "AnaAprsUpDate",
+  "DigiAprsUpDate1",
+] as const;
+
+export const BTECH_TALKGROUP_COLUMNS = ["No.", "Radio ID", "Name", "Call Type", "Call Alert"] as const;
+
+export const BTECH_RX_GROUP_COLUMNS = ["No.", "Group Name", "Contact"] as const;
+
+export const BTECH_ZONE_COLUMNS = ["No.", "Zone Name", "Zone Channel Member", "A Channel", "B Channel"] as const;
+
+export const BTECH_SCAN_LIST_COLUMNS = [
+  "No.",
+  "Scan List Name",
+  "Scan Channel Member",
+  "Scan Mode",
+  "Priority Channel Select",
+  "Priority Channel 1",
+  "Priority Channel 2",
+  "Revert Channel",
+  "Look Back Time A[s]",
+  "Look Back Time B[s]",
+  "Dropout Delay Time[s]",
+  "Dwell Time[s]",
+] as const;
+
+export const BTECH_ANALOG_ADDRESS_COLUMNS = ["No.", "Number", "Name"] as const;
+
+export const BTECH_DIGITAL_ADDRESS_COLUMNS = [
+  "No.",
+  "Radio ID",
+  "Callsign",
+  "Name",
+  "City",
+  "State",
+  "Country",
+  "Remarks",
+  "Call Type",
+  "Call Alert",
+] as const;
+
+/**
+ * Formats a CSV row with every cell double-quoted (matching BTECH DMR-6X2 / AnyTone CPS native CSV format).
+ */
+function toQuotedCsvLine(values: Array<string | number>): string {
+  return values.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",");
+}
+
+/**
+ * Formats CTCSS / DCS tone values in BTECH DMR-6X2 / AnyTone CPS format (`Off`, `100.0`, `D023N`).
+ */
+function formatBtechTone(toneMode: string, ctcss: string, dcs: string, dcsPolChar: string, isRx: boolean): string {
+  const tm = (toneMode || "None").toUpperCase();
+  if (tm === "DCS" || tm === "DTCS") {
+    if (dcs && dcs !== "None") {
+      return `D${dcs.replace(/^[Dd]+/, "").padStart(3, "0")}${dcsPolChar || "N"}`;
+    }
+    return "Off";
+  }
+  if (tm === "TSQL" || tm === "CTCSS" || (!isRx && tm === "TONE")) {
+    if (ctcss && ctcss !== "None") return ctcss;
+  }
+  return "Off";
+}
+
+/**
+ * Official 53-column RT Systems DMR-6X2 Programmer `Memories` CSV header list.
+ */
+export const RT_SYSTEMS_DMR6X2_MEMORY_COLUMNS = [
+  "Channel Number",
+  "Receive Frequency",
+  "Transmit Frequency",
+  "Offset Frequency",
+  "Offset Direction",
+  "Operating Mode",
+  "Bandwidth",
+  "Name",
+  "Tone Mode",
+  "CTCSS",
+  "Rx CTCSS",
+  "DCS",
+  "Rx DCS",
+  "DCS Polarity",
+  "Squelch Mode",
+  "Busy Lockout",
+  "Optional Signal",
+  "DTMF ID",
+  "2 Tone",
+  "2 Tone Decode",
+  "5 Tone",
+  "PTTID",
+  "Offset Reverse",
+  "Tx Power",
+  "Scan List",
+  "Scan List 2",
+  "Scan List 3",
+  "Scan List 4",
+  "Scan List 5",
+  "Scan List 6",
+  "Scan List 7",
+  "Scan List 8",
+  "Admit Criteria",
+  "Color Code",
+  "Repeater Slot",
+  "Radio ID",
+  "Talk Group",
+  "Group List",
+  "DataACK Disable",
+  "Call Confirmation",
+  "SMS Confirmation",
+  "Ranging",
+  "Encryption ID",
+  "Exclude Roaming",
+  "Lone Worker",
+  "DMR Mode",
+  "Talk Around",
+  "Send Alias",
+  "APRS Rx",
+  "APRS Report",
+  "APRS PTT Mode",
+  "APRS Channel",
+  "Comment",
+] as const;
+
+export const RT_SYSTEMS_TALKGROUP_COLUMNS = [
+  "Call ID",
+  "Name",
+  "Call Type",
+  "Call Rx Tone",
+  "Callsign",
+  "City",
+  "State",
+  "Country",
+  "Remarks",
+] as const;
+
+export const BTECH_RADIO_ID_COLUMNS = ["No.", "Radio ID", "Name"] as const;
+
+export const RT_SYSTEMS_RADIO_ID_COLUMNS = ["Radio ID", "Name", "Comment"] as const;
+
+/**
+ * Builds the deduplicated Radio ID table (primary operator DMR ID + any distinct numeric
+ * channel radio IDs) along with a numeric-ID -> display-Name lookup map used to link
+ * Channel / Memories rows to the Radio ID tab in RT Systems and BTECH / AnyTone CPS.
+ */
+export function buildDmrRadioIdTable(
+  channels: RadioChannel[],
+  opts?: {
+    primaryDmrId?: string | null;
+    radioIdName?: string | null;
+    radioIdComment?: string | null;
+  },
+): {
+  primaryRadioIdName: string;
+  radioIdNameByNumericId: Map<string, string>;
+  rows: Array<{ radioId: string; name: string; comment: string }>;
+} {
+  const primaryNumericId =
+    String(opts?.primaryDmrId || "").replace(/\D+/g, "") ||
+    channels.map((c) => String(c.radioId || "").replace(/\D+/g, "")).find((id) => id.length >= 4) ||
+    "1234567";
+  const primaryRadioIdName = rtSystemsSafeText((opts?.radioIdName || "").trim() || "My Radio");
+  const primaryRadioIdComment = rtSystemsSafeText(opts?.radioIdComment || "");
+
+  const radioIdNameByNumericId = new Map<string, string>();
+  const rows: Array<{ radioId: string; name: string; comment: string }> = [
+    { radioId: primaryNumericId, name: primaryRadioIdName, comment: primaryRadioIdComment },
+  ];
+  radioIdNameByNumericId.set(primaryNumericId, primaryRadioIdName);
+
+  for (const ch of channels) {
+    const chNumericId = String(ch.radioId || "").replace(/\D+/g, "");
+    if (chNumericId.length >= 4 && !radioIdNameByNumericId.has(chNumericId)) {
+      const extraName = `Radio ${chNumericId.slice(-4)}`;
+      radioIdNameByNumericId.set(chNumericId, extraName);
+      rows.push({ radioId: chNumericId, name: extraName, comment: "" });
+    }
+  }
+
+  return { primaryRadioIdName, radioIdNameByNumericId, rows };
+}
+
+export const RT_SYSTEMS_GROUP_LIST_MAX_CONTACTS = 32;
+
+export const RT_SYSTEMS_ZONE_MAX_CHANNELS = 32;
+
+/**
+ * Formats a channel entry for RT Systems DMR-6X2 Zones (`<rxFreq 5dp> <Channel Name>`, e.g. `435.52500 Channel 1`).
+ */
+export function formatRtSystemsZoneChannelRef(
+  channelName: string | undefined,
+  channelByName: Map<string, RadioChannel>,
+): string {
+  const safeName = rtSystemsSafeText(channelName || "");
+  if (!safeName) return "";
+  const ch = channelByName.get(channelName || "") ?? channelByName.get(safeName);
+  return ch ? `${ch.rxFreq.toFixed(5)} ${rtSystemsSafeText(ch.name)}` : safeName;
+}
+
+/**
+ * Formats CTCSS frequency for RT Systems DMR-6X2 (`100.0 Hz`, `136.5 Hz`).
+ */
+export function formatRtSystemsCtcss(val: string | null | undefined): string {
+  const clean = (val || "").trim();
+  if (!clean || /^(none|off)$/i.test(clean)) return "100.0 Hz";
+  if (/hz$/i.test(clean)) return clean;
+  return `${clean} Hz`;
+}
+
+/**
+ * Formats 2-letter DCS polarity (`NN`, `NR`, `RN`, `RR`) to RT Systems DMR-6X2 labels.
+ */
+export function formatRtSystemsDcsPolarity(pol: string | null | undefined): string {
+  const p = (pol || "NN").trim().toUpperCase();
+  if (p === "NR") return "TN-RR";
+  if (p === "RN") return "TR-RN";
+  if (p === "RR") return "Both R";
+  return "Both N";
+}
+
+/**
+ * Formats tone mode for RT Systems DMR-6X2 (`None`, `Tone`, `T Sql`, `DCS`).
+ */
+export function formatRtSystemsToneMode(toneMode: string | null | undefined, isDmr: boolean): string {
+  if (isDmr) return "None";
+  const tm = (toneMode || "None").trim().toUpperCase();
+  if (tm === "TSQL" || tm === "T SQL" || tm === "CTCSS" || tm === "CROSS") return "T Sql";
+  if (tm === "TONE") return "Tone";
+  if (tm === "DCS" || tm === "DTCS") return "DCS";
+  return "None";
+}
+
+/**
+ * Returns true if the target radio spec uses the RT Systems DMR-6X2 `Memories` CSV schema.
+ */
+export function isRtSystemsDmr6x2Spec(spec: TargetRadioSpec): boolean {
+  const cols = new Set((spec.columns || []).map((c) => c.trim().toLowerCase()));
+  if (cols.has("repeater slot") && cols.has("talk group") && cols.has("group list")) {
+    return true;
+  }
+  return (
+    spec.id === "btech_dmr6x2" &&
+    (spec.programmerType || "RT_SYSTEMS").toUpperCase() === "RT_SYSTEMS" &&
+    cols.size === 0
+  );
+}
+
+/**
+ * Exports channels in native RT Systems DMR-6X2 Programmer `Memories` CSV format:
+ * - Exact 53-column header matching the RT Systems DMR-6X2 Memories grid
+ * - `Operating Mode` = `Digital` (DMR) or `Analog` (FM/AM/WX/Calling)
+ * - `Bandwidth` = `12.5 kHz` (Digital/narrow) or `25 Khz` (Analog wide)
+ * - `Name`, `Repeater Slot` (`1`/`2`), `Radio ID` (name matching Radio ID tab), `Talk Group`, `Group List`, `DMR Mode`
+ */
+export function exportRtSystemsDmrMemoriesCsv(
+  channels: RadioChannel[],
+  spec: TargetRadioSpec,
+  opts?: { radioIdName?: string; radioIdNameByNumericId?: Map<string, string>; lineEnding?: CsvLineEnding | null },
+): string {
+  const prepared = prepareChannelsForExport(channels, spec);
+  const specCols = spec.columns || [];
+  const specColSet = new Set(specCols.map((c) => c.trim().toLowerCase()));
+  const useSpecCols =
+    specCols.length > 0 &&
+    specColSet.has("repeater slot") &&
+    specColSet.has("talk group") &&
+    specColSet.has("group list");
+  const columns = useSpecCols ? [...specCols] : [...RT_SYSTEMS_DMR6X2_MEMORY_COLUMNS];
+  const defaultRadioIdName = rtSystemsSafeText((opts?.radioIdName || "").trim() || "My Radio");
+  const lines: string[] = [toCsvLine(columns)];
+
+  for (const ch of prepared) {
+    const modeUp = (ch.mode || "FM").toUpperCase();
+    const isDmr = modeUp === "DMR" || modeUp === "DIGITAL" || ch.colorCode !== null;
+    const freqDiff = Math.abs(ch.txFreq - ch.rxFreq);
+    const isSimplex = freqDiff < 1e-5 || ch.offsetDir === "off";
+    const offsetDir = isSimplex
+      ? "Simplex"
+      : ch.offsetDir === "+" || ch.txFreq > ch.rxFreq
+        ? "Plus"
+        : "Minus";
+    const offsetFreq = isSimplex ? "" : (ch.offset > 1e-5 ? ch.offset : freqDiff).toFixed(5);
+    const bwRaw = (ch.bandwidth || "").toUpperCase();
+    const bandwidth = isDmr || bwRaw.includes("12.5") ? "12.5 kHz" : "25 Khz";
+    const pwrRaw = (ch.power || "High").trim().toLowerCase();
+    const txPower =
+      pwrRaw === "turbo" ? "Turbo" : pwrRaw === "low" ? "Low" : pwrRaw === "mid" || pwrRaw === "medium" ? "Mid" : "High";
+    const dcsTx = ch.dcs && ch.dcs !== "None" ? String(ch.dcs).replace(/\D+/g, "").padStart(3, "0") : "023";
+    const dcsRx = ch.rxDcs && ch.rxDcs !== "None" ? String(ch.rxDcs).replace(/\D+/g, "").padStart(3, "0") : "023";
+    const tsNum = ch.timeSlot === 2 ? 2 : 1;
+    const rawChRadioId = String(ch.radioId || "").replace(/\D+/g, "");
+    const resolvedRadioIdName =
+      (rawChRadioId && opts?.radioIdNameByNumericId?.get(rawChRadioId)) || defaultRadioIdName;
+
+    const rowMap: Record<string, string | number> = {
+      "Channel Number": ch.number,
+      "Receive Frequency": ch.rxFreq.toFixed(5),
+      "Transmit Frequency": ch.txFreq.toFixed(5),
+      "Offset Frequency": offsetFreq,
+      "Offset Direction": offsetDir,
+      "Operating Mode": isDmr ? "Digital" : "Analog",
+      Bandwidth: bandwidth,
+      Name: rtSystemsSafeText(ch.name),
+      "Tone Mode": formatRtSystemsToneMode(ch.toneMode, isDmr),
+      CTCSS: formatRtSystemsCtcss(ch.ctcss),
+      "Rx CTCSS": formatRtSystemsCtcss(ch.rxCtcss),
+      DCS: dcsTx,
+      "Rx DCS": dcsRx,
+      "DCS Polarity": formatRtSystemsDcsPolarity(ch.dcsPolarity),
+      "Squelch Mode": "Carrier",
+      "Busy Lockout": "Off",
+      "Optional Signal": "Off",
+      "DTMF ID": "1",
+      "2 Tone": "1",
+      "2 Tone Decode": "1",
+      "5 Tone": "1",
+      PTTID: "Off",
+      "Offset Reverse": "Off",
+      "Tx Power": txPower,
+      "Scan List": "None",
+      "Scan List 2": "None",
+      "Scan List 3": "None",
+      "Scan List 4": "None",
+      "Scan List 5": "None",
+      "Scan List 6": "None",
+      "Scan List 7": "None",
+      "Scan List 8": "None",
+      "Admit Criteria": "Always",
+      "Color Code": ch.colorCode !== null ? ch.colorCode : 1,
+      "Repeater Slot": tsNum,
+      "Radio ID": resolvedRadioIdName,
+      "Talk Group": isDmr ? rtSystemsSafeText(ch.contact || "Local 9") : "",
+      "Group List": isDmr ? rtSystemsSafeText(ch.rxGroupList || "None") : "None",
+      "DataACK Disable": "Off",
+      "Call Confirmation": "Off",
+      "SMS Confirmation": "Off",
+      Ranging: "Off",
+      "Encryption ID": "Off",
+      "Exclude Roaming": "Off",
+      "Lone Worker": "Off",
+      "DMR Mode": isDmr && isSimplex ? "Simplex" : "Repeater",
+      "Talk Around": "Off",
+      "Send Alias": "Off",
+      "APRS Rx": "Off",
+      "APRS Report": "Off",
+      "APRS PTT Mode": "Off",
+      "APRS Channel": "1",
+      Comment: rtSystemsSafeText(ch.comment),
+    };
+
+    lines.push(toCsvLine(columns.map((col) => rowMap[col] ?? "")));
+  }
+
+  return joinCsvLines(lines, resolveCsvLineEnding({ lineEnding: opts?.lineEnding, spec, formatType: "RT_SYSTEMS" }));
+}
+
+/**
+ * Returns true if the target radio spec uses the BTECH DMR-6X2 / AnyTone Factory CPS channel schema.
+ */
+function isBtechAnytoneCpsSpec(spec: TargetRadioSpec): boolean {
+  if (spec.id === "btech_dmr6x2_cps") return true;
+  if (spec.id === "btech_dmr6x2" && (spec.programmerType || "").toUpperCase() === "VENDOR_CPS") return true;
+  const cols = new Set((spec.columns || []).map((c) => c.trim().toLowerCase()));
+  return (
+    cols.has("receive group list") &&
+    cols.has("channel type") &&
+    (cols.has("busy channel lock-out/tx permit") || cols.has("busy lock/tx permit"))
+  );
+}
+
+/**
+ * Exports channels in native BTECH DMR-6X2 Factory CPS `channel.CSV` format:
+ * - Exact 53-column header from `spec.dmr.cpsFiles.channel.columns` / `spec.columns` / `BTECH_DMR6X2_CHANNEL_COLUMNS`
+ * - `Channel Type` = `D-Digital` (DMR) or `A-Analog` (FM/AM/WX/Calling)
+ * - `Slot` = numeric `1` or `2`
+ * - `Contact`, `Contact Call Type`, `Radio ID`, and `Receive Group List` linked to Radio ID, TalkGroups & RX Groups CSVs
+ */
+export function exportBtechDmr6x2ChannelsCsv(
+  channels: RadioChannel[],
+  spec: TargetRadioSpec,
+  opts?: { radioIdName?: string; radioIdNameByNumericId?: Map<string, string>; lineEnding?: CsvLineEnding | null },
+): string {
+  const prepared = prepareChannelsForExport(channels, spec);
+  const configuredCols = isBtechAnytoneCpsSpec(spec) ? spec.dmr?.cpsFiles?.channel?.columns : undefined;
+  const specColSet = new Set((spec.columns || []).map((c) => c.trim().toLowerCase()));
+  const columns =
+    configuredCols && configuredCols.length > 0
+      ? configuredCols
+      : spec.columns && spec.columns.length > 0 && specColSet.has("no.") && specColSet.has("receive group list")
+        ? spec.columns
+        : [...BTECH_DMR6X2_CHANNEL_COLUMNS];
+  const defaultRadioIdName = opts?.radioIdName ? csvSafeCell(opts.radioIdName.trim()) : "";
+  const lines: string[] = [toQuotedCsvLine(columns)];
+
+  for (const ch of prepared) {
+    const modeUp = (ch.mode || "FM").toUpperCase();
+    const isDmr = modeUp === "DMR" || modeUp === "DIGITAL" || ch.colorCode !== null;
+    const chType = isDmr ? "D-Digital" : "A-Analog";
+    const powerCap = ch.power ? ch.power[0].toUpperCase() + ch.power.slice(1).toLowerCase() : "High";
+    const txPower =
+      powerCap === "Turbo" || powerCap === "Low" || powerCap === "Mid" || powerCap === "High" ? powerCap : "High";
+    const bwRaw = (ch.bandwidth || "").toUpperCase();
+    const bandWidth = isDmr || bwRaw.includes("12.5") ? "12.5K" : "25K";
+    const rxTone = isDmr
+      ? "Off"
+      : formatBtechTone(ch.toneMode, ch.rxCtcss, ch.rxDcs, (ch.dcsPolarity || "NN")[1] || "N", true);
+    const txTone = isDmr
+      ? "Off"
+      : formatBtechTone(ch.toneMode, ch.ctcss, ch.dcs, (ch.dcsPolarity || "NN")[0] || "N", false);
+    const isRepeater = Math.abs(ch.txFreq - ch.rxFreq) > 1e-5;
+    const tsNum = ch.timeSlot === 2 ? 2 : 1;
+    const tgId = isDmr ? String(ch.dmrId || "9") : "0";
+    const contactName = isDmr ? csvSafeCell(ch.contact || `TG ${tgId}`) : "";
+    const callType = isDmr ? (ch.dmrCallType === "Private" ? "Private Call" : "Group Call") : "";
+    const rxGroup = isDmr ? csvSafeCell(ch.rxGroupList || "None") : "None";
+    const colorCode = isDmr && ch.colorCode !== null && ch.colorCode !== undefined ? String(ch.colorCode) : "1";
+    const rawChRadioId = String(ch.radioId || "").replace(/\D+/g, "");
+    const radioId = isDmr
+      ? (rawChRadioId && opts?.radioIdNameByNumericId?.get(rawChRadioId)) ||
+        defaultRadioIdName ||
+        csvSafeCell(ch.radioId || "1")
+      : "";
+    const busyLock = isDmr ? (isRepeater ? "Same Color Code" : "Always") : "Off";
+    const squelchMode = !isDmr && rxTone !== "Off" ? "CTCSS/DCS" : "Carrier";
+    const safeName = csvSafeCell(ch.name || `CH ${ch.number}`);
+
+    const rowMap: Record<string, string | number> = {
+      "No.": ch.number,
+      "Channel Name": safeName,
+      "Receive Frequency": ch.rxFreq.toFixed(5),
+      "Transmit Frequency": ch.txFreq.toFixed(5),
+      "Channel Type": chType,
+      "Transmit Power": txPower,
+      "Band Width": bandWidth,
+      "CTCSS/DCS Decode": rxTone,
+      "CTCSS/DCS Encode": txTone,
+      Contact: contactName,
+      "Contact Call Type": callType,
+      "Contact TG/DMR ID": tgId,
+      "Radio ID": radioId,
+      "Busy channel Lock-Out/TX Permit": busyLock,
+      "Busy Lock/TX Permit": busyLock,
+      "Squelch Mode": squelchMode,
+      "Optional Signal": "Off",
+      "DTMF ID": "1",
+      "2Tone ID": "1",
+      "5Tone ID": "1",
+      "PTT ID": "Off",
+      "Color Code": colorCode,
+      Slot: String(tsNum),
+      "Scan List": "None",
+      "Receive Group List": rxGroup,
+      "TX Prohibit": "Off",
+      "PTT Prohibit": "Off",
+      Reverse: "Off",
+      "Simplex TDMA": "Off",
+      "TDMA Adaptive": "Off",
+      "Slot Suit": "Off",
+      "Extend Encryption Type": "Normal Encryption",
+      "Digital Encryption": "Off",
+      "Call Confirmation": "Off",
+      "Talk Around": "Off",
+      "Talk Around(Simplex)": "Off",
+      "Work Alone": "Off",
+      "Custom CTCSS": "131.8",
+      "2TONE Decode": "1",
+      "DTMF Own ID": "1",
+      "5TONE Own ID": "1",
+      "Scan List 1": "",
+      "Scan List 2": "",
+      "Scan List 3": "",
+      "Scan List 4": "",
+      "Scan List 5": "",
+      "Scan List 6": "",
+      "Scan List 7": "",
+      "Scan List 8": "",
+      Ranging: "Off",
+      "Through Mode": isDmr && !isRepeater ? "On" : "Off",
+      "Exclude Channel From Roaming": "Off",
+      "APRS Report Channel": "1",
+      "AES Digital Encryption": "0",
+      "Multiple Key": "0",
+      "Random Key": "0",
+      AprsUpDateKind: "0",
+      AnaAprsUpDate: "0",
+      DigiAprsUpDate1: "0",
+      "APRS RX": "Off",
+      "Analog APRS PTT Mode": "Off",
+      "Digital APRS PTT Mode": "Off",
+      "APRS Report Type": "Off",
+      "Digital APRS Report Channel": "1",
+      "Correct Frequency[Hz]": "0",
+      "SMS Confirmation": "Off",
+      "DMR MODE": isDmr && isRepeater ? "1" : "0",
+      "DataACK Disable": "0",
+      R5toneBot: "0",
+      R5ToneEot: "0",
+    };
+
+    lines.push(toQuotedCsvLine(columns.map((col) => rowMap[col] ?? "")));
+  }
+
+  return joinCsvLines(lines, resolveCsvLineEnding({ lineEnding: opts?.lineEnding, spec, formatType: "BTECH_CPS" }));
+}
+
+/**
  * Exports custom CPS CSV.
  * @param channels — channels input parameter.
  * @param spec — spec input parameter.
  */
-export function exportCustomCpsCsv(channels: RadioChannel[], spec: TargetRadioSpec): string {
+export function exportCustomCpsCsv(
+  channels: RadioChannel[],
+  spec: TargetRadioSpec,
+  opts?: { radioIdName?: string; lineEnding?: CsvLineEnding | null },
+): string {
   const mappings = spec.columnMappings && spec.columnMappings.length > 0 ? spec.columnMappings : null;
   if (!mappings) {
-    return exportRtSystemsCsv(channels, spec);
+    if (isBtechAnytoneCpsSpec(spec)) {
+      return exportBtechDmr6x2ChannelsCsv(channels, spec, opts);
+    }
+    return exportRtSystemsCsv(channels, spec, opts);
   }
   const prepared = prepareChannelsForExport(channels, spec);
   const lines: string[] = [toCsvLine(mappings.map((m) => m.header))];
   for (const ch of prepared) {
     lines.push(toCsvLine(mappings.map((m) => resolveCirFieldValue(ch, m))));
   }
-  return `${lines.join("\n")}\n`;
+  return joinCsvLines(lines, resolveCsvLineEnding({ lineEnding: opts?.lineEnding, spec, formatType: "VENDOR_CPS" }));
 }
 
 /**
@@ -628,18 +1246,23 @@ export function exportCustomCpsCsv(channels: RadioChannel[], spec: TargetRadioSp
  * @param spec — spec input parameter.
  * @param formatType — format type input parameter.
  */
-export function exportCodeplugCsv(channels: RadioChannel[], spec: TargetRadioSpec, formatType = "RT_SYSTEMS"): string {
+export function exportCodeplugCsv(
+  channels: RadioChannel[],
+  spec: TargetRadioSpec,
+  formatType = "RT_SYSTEMS",
+  opts?: { radioIdName?: string; lineEnding?: CsvLineEnding | null },
+): string {
   const fmt = (formatType || spec.programmerType || "RT_SYSTEMS").trim().toUpperCase();
   if (fmt === "CHIRP") {
-    return exportChirpCsv(channels, spec);
+    return exportChirpCsv(channels, spec, opts);
   }
   if (fmt === "GENERIC" || fmt === "GENERIC_CSV") {
-    return exportGenericCsv(channels, spec);
+    return exportGenericCsv(channels, spec, opts);
   }
   if (fmt === "VENDOR_CPS") {
-    return exportCustomCpsCsv(channels, spec);
+    return exportCustomCpsCsv(channels, spec, opts);
   }
-  return exportRtSystemsCsv(channels, spec);
+  return exportRtSystemsCsv(channels, spec, opts);
 }
 
 /**
@@ -651,6 +1274,7 @@ export function exportCodeplugCsvByBand(
   spec: TargetRadioSpec,
   formatType = "RT_SYSTEMS",
   baseFilename = "codeplug.csv",
+  opts?: { radioIdName?: string; lineEnding?: CsvLineEnding | null },
 ): BandExportFile[] {
   const grouped = new Map<string, RadioChannel[]>();
   for (const ch of channels) {
@@ -700,7 +1324,7 @@ export function exportCodeplugCsvByBand(
       ...spec,
       maxChannels: bankLimit,
     };
-    const csvContent = exportCodeplugCsv(bandChannels, bandSpec, formatType);
+    const csvContent = exportCodeplugCsv(bandChannels, bandSpec, formatType, opts);
     const filename = sanitizeFilename(`${stem}-${meta.suffix}.csv`, `codeplug-${meta.suffix}.csv`);
 
     out.push({
@@ -720,7 +1344,15 @@ export function exportCodeplugCsvByBand(
 export type DmrCpsBundleFormat = "BTECH_CPS" | "RT_SYSTEMS" | "OPENGD77";
 
 export interface DmrCpsExportFile {
-  role: "channels" | "talkgroups" | "zones" | "rx_groups";
+  role:
+    | "radio_id"
+    | "channels"
+    | "talkgroups"
+    | "zones"
+    | "rx_groups"
+    | "scan_list"
+    | "analog_address"
+    | "digital_address";
   label: string;
   filename: string;
   rowCount: number;
@@ -768,7 +1400,11 @@ export const OPENGD77_CHANNELS_COLUMNS = [
 /**
  * Exports OpenGD77 CPS Channels CSV with Contact, TG List, Colour Code, Timeslot, and DMR ID references.
  */
-export function exportOpenGd77ChannelsCsv(channels: RadioChannel[], spec: TargetRadioSpec): string {
+export function exportOpenGd77ChannelsCsv(
+  channels: RadioChannel[],
+  spec: TargetRadioSpec,
+  opts?: { lineEnding?: CsvLineEnding | null },
+): string {
   const prepared = prepareChannelsForExport(channels, spec);
   const lines: string[] = [toCsvLine([...OPENGD77_CHANNELS_COLUMNS])];
 
@@ -814,7 +1450,7 @@ export function exportOpenGd77ChannelsCsv(channels: RadioChannel[], spec: Target
     );
   }
 
-  return `${lines.join("\n")}\n`;
+  return joinCsvLines(lines, resolveCsvLineEnding({ lineEnding: opts?.lineEnding, spec, formatType: "OPENGD77" }));
 }
 
 /**
@@ -830,32 +1466,64 @@ export function exportDmrCpsBundle(
     format?: string;
     baseFilename?: string;
     resolutions?: DmrRepeaterResolutionSummary[];
+    primaryDmrId?: string | null;
+    radioIdName?: string | null;
+    radioIdComment?: string | null;
+    lineEnding?: CsvLineEnding | null;
   },
 ): DmrCpsExportBundle {
   const fmtRaw = (opts?.format || "BTECH_CPS").trim().toUpperCase();
   const format: DmrCpsBundleFormat =
     fmtRaw === "OPENGD77" ? "OPENGD77" : fmtRaw === "RT_SYSTEMS" ? "RT_SYSTEMS" : "BTECH_CPS";
+  const eol = resolveCsvLineEnding({ lineEnding: opts?.lineEnding, spec, formatType: format });
   const stem = sanitizeFilename(
-    (opts?.baseFilename || "dmr_codeplug").replace(/\.(csv|zip)$/i, ""),
+    (opts?.baseFilename || "dmr_codeplug").replace(/(?:_(?:btech_cps|rt_systems|opengd77))?\.(csv|zip)$/i, ""),
     "dmr_codeplug",
   );
 
   const prepared = prepareChannelsForExport(channels, spec);
+  const artifacts = buildDmrArtifactsFromChannels(prepared, opts?.resolutions ?? [], spec);
+
+  // Ensure every DMR channel's Contact name, TG ID, and Receive Group List match TalkGroups & RX Group Lists verbatim
+  const canonicalNameById = new Map<number, string>();
+  for (const c of artifacts.contacts) {
+    canonicalNameById.set(c.id, c.name);
+  }
+  const linkedChannels = prepared.map((ch) => {
+    const modeUp = (ch.mode || "").toUpperCase();
+    if (modeUp !== "DMR" && modeUp !== "DIGITAL" && ch.colorCode === null) return ch;
+    const rawTg = Number(ch.dmrId);
+    const tgId = Number.isFinite(rawTg) && rawTg > 0 ? Math.round(rawTg) : 9;
+    const simplexHotspot = isSimplexHotspotChannel(ch);
+    const ts: 1 | 2 = simplexHotspot ? 2 : ch.timeSlot === 2 ? 2 : 1;
+    const canonicalContact = canonicalNameById.get(tgId) || ch.contact || (tgId === 9 ? "Local 9" : `TG ${tgId}`);
+    const rxGroup =
+      simplexHotspot && (!ch.rxGroupList || /\bTS1$/i.test(ch.rxGroupList.trim()))
+        ? HOTSPOT_RX_GROUP_NAME
+        : ch.rxGroupList || buildRxGroupListName(ch.callsign || ch.zoneName || "DMR", ts);
+    return {
+      ...ch,
+      dmrId: String(tgId),
+      timeSlot: ts,
+      contact: canonicalContact,
+      rxGroupList: rxGroup,
+    };
+  });
+
   const channelByName = new Map<string, RadioChannel>();
-  for (const ch of prepared) {
+  for (const ch of linkedChannels) {
     if (!channelByName.has(ch.name)) channelByName.set(ch.name, ch);
   }
 
-  const artifacts = buildDmrArtifactsFromChannels(prepared, opts?.resolutions ?? [], spec);
   const files: DmrCpsExportFile[] = [];
 
   if (format === "OPENGD77") {
-    const channelsCsv = exportOpenGd77ChannelsCsv(prepared, spec);
+    const channelsCsv = exportOpenGd77ChannelsCsv(linkedChannels, spec, { lineEnding: opts?.lineEnding });
     files.push({
       role: "channels",
       label: "Channels (OpenGD77)",
       filename: "Channels.csv",
-      rowCount: prepared.length,
+      rowCount: linkedChannels.length,
       csvContent: channelsCsv,
     });
 
@@ -869,7 +1537,7 @@ export function exportDmrCpsBundle(
       label: "Talkgroup Contacts (OpenGD77)",
       filename: "Contacts.csv",
       rowCount: artifacts.contacts.length,
-      csvContent: `${contactLines.join("\n")}\n`,
+      csvContent: joinCsvLines(contactLines, eol),
     });
 
     // TG_Lists.csv
@@ -887,7 +1555,7 @@ export function exportDmrCpsBundle(
       label: "TG Lists / RX Groups (OpenGD77)",
       filename: "TG_Lists.csv",
       rowCount: artifacts.rxGroupLists.length,
-      csvContent: `${tgLines.join("\n")}\n`,
+      csvContent: joinCsvLines(tgLines, eol),
     });
 
     // Zones.csv
@@ -905,96 +1573,311 @@ export function exportDmrCpsBundle(
       label: "Zones (OpenGD77)",
       filename: "Zones.csv",
       rowCount: artifacts.zones.length,
-      csvContent: `${zoneLines.join("\n")}\n`,
+      csvContent: joinCsvLines(zoneLines, eol),
     });
-  } else {
-    // BTECH DMR-6X2 / AnyTone / RT Systems linked CPS CSVs
-    const channelsCsv =
-      spec.programmerType === "VENDOR_CPS" && spec.columnMappings && spec.columnMappings.length > 0
-        ? exportCustomCpsCsv(prepared, spec)
-        : exportRtSystemsCsv(prepared, spec);
+  } else if (format === "RT_SYSTEMS") {
+    // RT Systems DMR-6X2 Programmer 5-tab linked CSV bundle:
+    // 1. Radio ID -> 2. Talk Groups -> 3. Group Lists -> 4. Memories -> 5. Zones
+    const radioIdTable = buildDmrRadioIdTable(linkedChannels, opts);
+
+    // 1. Radio ID CSV (`Radio ID,Name,Comment`)
+    const radioIdLines: string[] = [toCsvLine([...RT_SYSTEMS_RADIO_ID_COLUMNS])];
+    for (const row of radioIdTable.rows) {
+      radioIdLines.push(toCsvLine([row.radioId, row.name, row.comment]));
+    }
     files.push({
-      role: "channels",
-      label: "Channels (BTECH / RT Systems CPS)",
-      filename: `${stem}_channels.csv`,
-      rowCount: prepared.length,
-      csvContent: channelsCsv,
+      role: "radio_id",
+      label: "Radio ID (RT Systems)",
+      filename: `${stem}_radio_id.csv`,
+      rowCount: radioIdTable.rows.length,
+      csvContent: joinCsvLines(radioIdLines, eol),
     });
 
-    // Talkgroup Contacts CSV (deduplicated)
-    const tgLines: string[] = [toCsvLine(["No.", "Radio ID", "Name", "Call Type", "Call Alert"])];
-    artifacts.contacts.forEach((c, idx) => {
+    // 2. Talk Groups CSV (`Call ID,Name,Call Type,Call Rx Tone,Callsign,City,State,Country,Remarks`)
+    const tgLines: string[] = [toCsvLine([...RT_SYSTEMS_TALKGROUP_COLUMNS])];
+    for (const c of artifacts.contacts) {
       tgLines.push(
         toCsvLine([
-          idx + 1,
           c.id,
-          csvSafeCell(c.name),
+          rtSystemsSafeText(c.name),
           c.callType === "Private" ? "Private Call" : "Group Call",
-          "None",
+          "Off",
+          "",
+          "",
+          "",
+          "",
+          "",
         ]),
       );
-    });
+    }
     files.push({
       role: "talkgroups",
-      label: "Talkgroup Contacts",
+      label: "Talk Groups (RT Systems)",
       filename: `${stem}_talkgroups.csv`,
       rowCount: artifacts.contacts.length,
-      csvContent: `${tgLines.join("\n")}\n`,
+      csvContent: joinCsvLines(tgLines, eol),
     });
 
-    // Zones CSV
-    const zoneLines: string[] = [
-      toCsvLine([
-        "No.",
-        "Zone Name",
-        "Zone Channel Member",
-        "Zone Channel Member RX Frequency",
-        "Zone Channel Member TX Frequency",
-        "A Channel",
-        "B Channel",
-      ]),
+    // 3. Group Lists CSV (`Name,Contact 1,Contact 2,...,Contact 32`)
+    const groupListHeaders = [
+      "Name",
+      ...Array.from({ length: RT_SYSTEMS_GROUP_LIST_MAX_CONTACTS }, (_, i) => `Contact ${i + 1}`),
     ];
-    artifacts.zones.forEach((zone, idx) => {
-      const rxFreqs = zone.channels.map((name) => {
-        const ch = channelByName.get(name);
-        return ch ? ch.rxFreq.toFixed(5) : "";
-      });
-      const txFreqs = zone.channels.map((name) => {
-        const ch = channelByName.get(name);
-        return ch ? ch.txFreq.toFixed(5) : "";
-      });
-      zoneLines.push(
-        toCsvLine([
-          idx + 1,
-          csvSafeCell(zone.name),
-          csvSafeCell(zone.channels.join("|")),
-          rxFreqs.join("|"),
-          txFreqs.join("|"),
-          csvSafeCell(zone.channels[0] || ""),
-          csvSafeCell(zone.channels[1] || zone.channels[0] || ""),
-        ]),
+    const groupListLines: string[] = [toCsvLine(groupListHeaders)];
+    for (const grp of artifacts.rxGroupLists) {
+      const padded = Array.from({ length: RT_SYSTEMS_GROUP_LIST_MAX_CONTACTS }, (_, i) =>
+        grp.contacts[i] ? rtSystemsSafeText(grp.contacts[i]) : "",
       );
-    });
-    files.push({
-      role: "zones",
-      label: "Zones",
-      filename: `${stem}_zones.csv`,
-      rowCount: artifacts.zones.length,
-      csvContent: `${zoneLines.join("\n")}\n`,
-    });
-
-    // RX Group Lists CSV
-    const rxLines: string[] = [toCsvLine(["No.", "Group Name", "Contact"])];
-    artifacts.rxGroupLists.forEach((grp, idx) => {
-      rxLines.push(toCsvLine([idx + 1, csvSafeCell(grp.name), csvSafeCell(grp.contacts.join("|"))]));
-    });
+      groupListLines.push(toCsvLine([rtSystemsSafeText(grp.name), ...padded]));
+    }
     files.push({
       role: "rx_groups",
-      label: "RX Group Lists",
-      filename: `${stem}_rx_groups.csv`,
+      label: "Group Lists (RT Systems)",
+      filename: `${stem}_group_lists.csv`,
       rowCount: artifacts.rxGroupLists.length,
-      csvContent: `${rxLines.join("\n")}\n`,
+      csvContent: joinCsvLines(groupListLines, eol),
     });
+
+    // 4. Memories CSV (exact 53-column RT Systems DMR-6X2 Memories grid)
+    const memoriesCsv = exportRtSystemsDmrMemoriesCsv(linkedChannels, spec, {
+      radioIdName: radioIdTable.primaryRadioIdName,
+      radioIdNameByNumericId: radioIdTable.radioIdNameByNumericId,
+      lineEnding: opts?.lineEnding,
+    });
+    files.push({
+      role: "channels",
+      label: "Memories / Channels (RT Systems)",
+      filename: `${stem}_memories.csv`,
+      rowCount: linkedChannels.length,
+      csvContent: memoriesCsv,
+    });
+
+    // 5. Zones CSV (`Name,A Channel,B Channel,Channel 1,...,Channel 32`)
+    const zoneHeaders = [
+      "Name",
+      "A Channel",
+      "B Channel",
+      ...Array.from({ length: RT_SYSTEMS_ZONE_MAX_CHANNELS }, (_, i) => `Channel ${i + 1}`),
+    ];
+    const zoneLines: string[] = [toCsvLine(zoneHeaders)];
+    for (const zone of artifacts.zones) {
+      const aChan = rtSystemsSafeText(zone.channels[0] || "");
+      const bChan = rtSystemsSafeText(zone.channels[1] || zone.channels[0] || "");
+      const padded = Array.from({ length: RT_SYSTEMS_ZONE_MAX_CHANNELS }, (_, i) =>
+        zone.channels[i] ? formatRtSystemsZoneChannelRef(zone.channels[i], channelByName) : "",
+      );
+      zoneLines.push(toCsvLine([rtSystemsSafeText(zone.name), aChan, bChan, ...padded]));
+    }
+    files.push({
+      role: "zones",
+      label: "Zones (RT Systems)",
+      filename: `${stem}_zones.csv`,
+      rowCount: artifacts.zones.length,
+      csvContent: joinCsvLines(zoneLines, eol),
+    });
+  } else {
+    // BTECH DMR-6X2 Factory CPS linked CSVs (driven by spec.dmr.cpsFiles when present on a Vendor CPS spec, else all 8 exact defaults)
+    const cpsFiles = isBtechAnytoneCpsSpec(spec) ? spec.dmr?.cpsFiles : undefined;
+    const hasConfiguredFiles = Boolean(cpsFiles && Object.keys(cpsFiles).length > 0);
+    const shouldInclude = (key: keyof NonNullable<NonNullable<TargetRadioSpec["dmr"]>["cpsFiles"]>) =>
+      !hasConfiguredFiles || Boolean(cpsFiles?.[key]);
+    const radioIdTable = buildDmrRadioIdTable(linkedChannels, opts);
+
+    // 1. radioid.CSV (`"No.","Radio ID","Name"`)
+    if (shouldInclude("radio_id")) {
+      const radioIdCols = cpsFiles?.radio_id?.columns?.length ? cpsFiles.radio_id.columns : [...BTECH_RADIO_ID_COLUMNS];
+      const radioIdLines: string[] = [toQuotedCsvLine(radioIdCols)];
+      radioIdTable.rows.forEach((row, idx) => {
+        const rMap: Record<string, string | number> = {
+          "No.": idx + 1,
+          "Radio ID": row.radioId,
+          Name: csvSafeCell(row.name),
+        };
+        radioIdLines.push(toQuotedCsvLine(radioIdCols.map((c) => rMap[c] ?? "")));
+      });
+      files.push({
+        role: "radio_id",
+        label: "Radio ID List (BTECH CPS)",
+        filename: `${stem}_radioid.csv`,
+        rowCount: radioIdTable.rows.length,
+        csvContent: joinCsvLines(radioIdLines, eol),
+      });
+    }
+
+    // 2. talkgroups.CSV (`"No.","Radio ID","Name","Call Type","Call Alert"`)
+    if (shouldInclude("talkgroups")) {
+      const tgCols = cpsFiles?.talkgroups?.columns?.length ? cpsFiles.talkgroups.columns : [...BTECH_TALKGROUP_COLUMNS];
+      const tgLines: string[] = [toQuotedCsvLine(tgCols)];
+      artifacts.contacts.forEach((c, idx) => {
+        const rMap: Record<string, string | number> = {
+          "No.": idx + 1,
+          "Radio ID": c.id,
+          Name: csvSafeCell(c.name),
+          "Call Type": c.callType === "Private" ? "Private Call" : "Group Call",
+          "Call Alert": "None",
+        };
+        tgLines.push(toQuotedCsvLine(tgCols.map((col) => rMap[col] ?? "")));
+      });
+      files.push({
+        role: "talkgroups",
+        label: "Talk Groups (BTECH CPS)",
+        filename: `${stem}_talkgroups.csv`,
+        rowCount: artifacts.contacts.length,
+        csvContent: joinCsvLines(tgLines, eol),
+      });
+    }
+
+    // 3. rxgroups.CSV (`"No.","Group Name","Contact"`)
+    if (shouldInclude("rx_groups")) {
+      const rxCols = cpsFiles?.rx_groups?.columns?.length ? cpsFiles.rx_groups.columns : [...BTECH_RX_GROUP_COLUMNS];
+      const contactIdByName = new Map<string, number>();
+      for (const c of artifacts.contacts) {
+        contactIdByName.set(c.name.toLowerCase(), c.id);
+      }
+      const rxLines: string[] = [toQuotedCsvLine(rxCols)];
+      artifacts.rxGroupLists.forEach((grp, idx) => {
+        const ids =
+          grp.contactIds && grp.contactIds.length === grp.contacts.length
+            ? grp.contactIds.map((id) => String(id))
+            : grp.contacts.map((name) => String(contactIdByName.get(name.toLowerCase()) ?? ""));
+        const rMap: Record<string, string | number> = {
+          "No.": idx + 1,
+          "Group Name": csvSafeCell(grp.name),
+          Contact: csvSafeCell(grp.contacts.join("|")),
+          "Contact TG/DMR ID": ids.join("|"),
+        };
+        rxLines.push(toQuotedCsvLine(rxCols.map((col) => rMap[col] ?? "")));
+      });
+      files.push({
+        role: "rx_groups",
+        label: "Receive Group Call List (BTECH CPS)",
+        filename: `${stem}_rxgroups.csv`,
+        rowCount: artifacts.rxGroupLists.length,
+        csvContent: joinCsvLines(rxLines, eol),
+      });
+    }
+
+    // 4. channel.CSV (53-column BTECH DMR-6X2 Factory CPS Channel schema)
+    if (shouldInclude("channel")) {
+      const channelsCsv =
+        spec.programmerType === "VENDOR_CPS" && spec.columnMappings && spec.columnMappings.length > 0
+          ? exportCustomCpsCsv(linkedChannels, spec, {
+              radioIdName: radioIdTable.primaryRadioIdName,
+              lineEnding: opts?.lineEnding,
+            })
+          : exportBtechDmr6x2ChannelsCsv(linkedChannels, spec, {
+              radioIdName: radioIdTable.primaryRadioIdName,
+              radioIdNameByNumericId: radioIdTable.radioIdNameByNumericId,
+              lineEnding: opts?.lineEnding,
+            });
+      files.push({
+        role: "channels",
+        label: "Channels (BTECH CPS)",
+        filename: `${stem}_channel.csv`,
+        rowCount: linkedChannels.length,
+        csvContent: channelsCsv,
+      });
+    }
+
+    // 5. zones.CSV (`"No.","Zone Name","Zone Channel Member","A Channel","B Channel"`)
+    if (shouldInclude("zones")) {
+      const zoneCols = cpsFiles?.zones?.columns?.length ? cpsFiles.zones.columns : [...BTECH_ZONE_COLUMNS];
+      const zoneLines: string[] = [toQuotedCsvLine(zoneCols)];
+      artifacts.zones.forEach((zone, idx) => {
+        const rxFreqs = zone.channels.map((name) => {
+          const ch = channelByName.get(name);
+          return ch ? ch.rxFreq.toFixed(5) : "";
+        });
+        const txFreqs = zone.channels.map((name) => {
+          const ch = channelByName.get(name);
+          return ch ? ch.txFreq.toFixed(5) : "";
+        });
+        const aName = zone.channels[0] || "";
+        const bName = zone.channels[1] || aName;
+        const aCh = channelByName.get(aName);
+        const bCh = channelByName.get(bName);
+        const rMap: Record<string, string | number> = {
+          "No.": idx + 1,
+          "Zone Name": csvSafeCell(zone.name),
+          "Zone Channel Member": csvSafeCell(zone.channels.join("|")),
+          "Zone Channel Member RX Frequency": rxFreqs.join("|"),
+          "Zone Channel Member TX Frequency": txFreqs.join("|"),
+          "A Channel": csvSafeCell(aName),
+          "A Channel RX Frequency": aCh ? aCh.rxFreq.toFixed(5) : "",
+          "A Channel TX Frequency": aCh ? aCh.txFreq.toFixed(5) : "",
+          "B Channel": csvSafeCell(bName),
+          "B Channel RX Frequency": bCh ? bCh.rxFreq.toFixed(5) : "",
+          "B Channel TX Frequency": bCh ? bCh.txFreq.toFixed(5) : "",
+        };
+        zoneLines.push(toQuotedCsvLine(zoneCols.map((col) => rMap[col] ?? "")));
+      });
+      files.push({
+        role: "zones",
+        label: "Zones (BTECH CPS)",
+        filename: `${stem}_zones.csv`,
+        rowCount: artifacts.zones.length,
+        csvContent: joinCsvLines(zoneLines, eol),
+      });
+    }
+
+    // 6. scanlist.CSV (12-column BTECH DMR-6X2 Scan List schema — one scan list per Zone, max 50 channels each)
+    if (shouldInclude("scan_list")) {
+      const scanCols = cpsFiles?.scan_list?.columns?.length ? cpsFiles.scan_list.columns : [...BTECH_SCAN_LIST_COLUMNS];
+      const scanLines: string[] = [toQuotedCsvLine(scanCols)];
+      artifacts.zones.forEach((zone, idx) => {
+        const members = zone.channels.slice(0, 50);
+        const rMap: Record<string, string | number> = {
+          "No.": idx + 1,
+          "Scan List Name": csvSafeCell(zone.name.slice(0, 16)),
+          "Scan Channel Member": csvSafeCell(members.join("|")),
+          "Scan Mode": "Off",
+          "Priority Channel Select": "Off",
+          "Priority Channel 1": "Off",
+          "Priority Channel 2": "Off",
+          "Revert Channel": "Selected",
+          "Look Back Time A[s]": "2.0",
+          "Look Back Time B[s]": "2.0",
+          "Dropout Delay Time[s]": "3.1",
+          "Dwell Time[s]": "3.1",
+        };
+        scanLines.push(toQuotedCsvLine(scanCols.map((col) => rMap[col] ?? "")));
+      });
+      files.push({
+        role: "scan_list",
+        label: "Scan Lists (BTECH CPS)",
+        filename: `${stem}_scanlist.csv`,
+        rowCount: artifacts.zones.length,
+        csvContent: joinCsvLines(scanLines, eol),
+      });
+    }
+
+    // 7. analog_address.CSV (`"No.","Number","Name"` — clean header template)
+    if (shouldInclude("analog_address")) {
+      const analogAddrCols = cpsFiles?.analog_address?.columns?.length
+        ? cpsFiles.analog_address.columns
+        : [...BTECH_ANALOG_ADDRESS_COLUMNS];
+      files.push({
+        role: "analog_address",
+        label: "Analog Address Book (BTECH CPS)",
+        filename: `${stem}_analog_address.csv`,
+        rowCount: 0,
+        csvContent: joinCsvLines([toQuotedCsvLine(analogAddrCols)], eol),
+      });
+    }
+
+    // 8. digital_address.CSV (10-column Digital Contact List header template — excludes RadioID user.csv contacts)
+    if (shouldInclude("digital_address")) {
+      const digitalAddrCols = cpsFiles?.digital_address?.columns?.length
+        ? cpsFiles.digital_address.columns
+        : [...BTECH_DIGITAL_ADDRESS_COLUMNS];
+      files.push({
+        role: "digital_address",
+        label: "Digital Contact List Template (BTECH CPS)",
+        filename: `${stem}_digital_address.csv`,
+        rowCount: 0,
+        csvContent: joinCsvLines([toQuotedCsvLine(digitalAddrCols)], eol),
+      });
+    }
   }
 
   return {
@@ -1014,7 +1897,27 @@ export async function createDmrCpsBundleZipBytes(bundle: DmrCpsExportBundle): Pr
     zip.file(file.filename, file.csvContent);
   }
   if (bundle.summaryTableText) {
-    zip.file("dmr_resolution_summary.txt", `${bundle.summaryTableText}\n`);
+    let summaryText = `${bundle.summaryTableText}\n`;
+    if (bundle.format === "RT_SYSTEMS") {
+      summaryText +=
+        "\nRT Systems DMR-6X2 Import Workflow:\n" +
+        "  1. Radio ID tab    -> enter manually using *_radio_id.csv as reference (no CSV import in RT Systems)\n" +
+        "  2. Talk Groups tab -> File -> Import <- *_talkgroups.csv\n" +
+        "  3. Group Lists tab -> create manually via Edit button using *_group_lists.csv as reference (no CSV import in RT Systems)\n" +
+        "  4. Memories tab    -> File -> Import <- *_memories.csv\n" +
+        "  5. Zones tab       -> create manually via Edit button using *_zones.csv as reference (no CSV import in RT Systems)\n";
+    } else if (bundle.format === "BTECH_CPS") {
+      summaryText +=
+        "\nBTECH DMR-6X2 Factory CPS Import Order (Tool -> Import):\n" +
+        "  1. Radio ID List            <- *_radioid.csv\n" +
+        "  2. Talk Groups              <- *_talkgroups.csv\n" +
+        "  3. Receive Group Call List  <- *_rxgroups.csv\n" +
+        "  4. Channel                  <- *_channel.csv\n" +
+        "  5. Zone                     <- *_zones.csv\n" +
+        "  6. Scan List (optional)     <- *_scanlist.csv\n" +
+        "  (Also included: *_analog_address.csv and *_digital_address.csv header templates)\n";
+    }
+    zip.file("dmr_resolution_summary.txt", summaryText);
   }
   return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
 }

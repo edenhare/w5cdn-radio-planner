@@ -1557,16 +1557,30 @@
       expandDstarBtn.classList.toggle("hidden", !hasDvChannels);
     }
 
-    // Export controls (preserve DMR Linked Bundle selection if expanded DMR channels are present)
+    // Export controls: radios declaring multi-file dmr.cpsFiles automatically default to their zipped CPS bundle
     const expSel = $("exportProgrammerSelect");
+    const hasMultiFileCps = Boolean(spec.dmr?.cpsFiles && Object.keys(spec.dmr.cpsFiles).length > 1);
     const hasExpandedDmr = planChannels.some(
       (c) => String(c.mode || "").toUpperCase() === "DMR" && (c.dmrId || c.dmrResolutionSource),
     );
+    const radioSwitched = state.lastExportRadioId !== spec.id;
+    state.lastExportRadioId = spec.id;
     const curExpVal = expSel.value;
     const keepDmrBundle =
-      hasExpandedDmr && (curExpVal === "DMR_BUNDLE_BTECH" || curExpVal === "DMR_BUNDLE_OPENGD77");
+      !radioSwitched &&
+      (hasExpandedDmr || hasMultiFileCps) &&
+      (curExpVal === "DMR_BUNDLE_RT_SYSTEMS" ||
+        curExpVal === "DMR_BUNDLE_BTECH" ||
+        curExpVal === "DMR_BUNDLE_OPENGD77");
     if (!keepDmrBundle) {
-      expSel.value = recipe.radio_target.programmer_format || spec.programmerType || "CHIRP";
+      if (hasMultiFileCps || (hasExpandedDmr && spec.dmr?.limits)) {
+        const isRt = String(spec.programmerType || "").toUpperCase() === "RT_SYSTEMS";
+        expSel.value = isRt ? "DMR_BUNDLE_RT_SYSTEMS" : "DMR_BUNDLE_BTECH";
+        const studioSel = $("dmrBundleFormatSelect");
+        if (studioSel) studioSel.value = isRt ? "RT_SYSTEMS" : "BTECH_CPS";
+      } else {
+        expSel.value = recipe.radio_target.programmer_format || spec.programmerType || "CHIRP";
+      }
     }
     $("exportFilenameInput").value = state.activePlan.default_export_filename || "codeplug.csv";
     const hasBandBanks = Boolean(spec.bandMemoryBanks && Object.keys(spec.bandMemoryBanks).length > 0);
@@ -2343,7 +2357,10 @@
       const spec = state.activePlan?.radio_spec || {};
       const expSel = $("exportProgrammerSelect");
       if (expSel && spec.dmr?.limits) {
-        expSel.value = "DMR_BUNDLE_BTECH";
+        const isRt = String(spec.programmerType || "").toUpperCase() === "RT_SYSTEMS";
+        expSel.value = isRt ? "DMR_BUNDLE_RT_SYSTEMS" : "DMR_BUNDLE_BTECH";
+        const studioSel = $("dmrBundleFormatSelect");
+        if (studioSel) studioSel.value = isRt ? "RT_SYSTEMS" : "BTECH_CPS";
         syncExportSplitByBandUi();
       }
       if (!$("dmrStudioBackdrop")?.classList.contains("hidden")) {
@@ -2384,11 +2401,37 @@
     const prog = $("exportProgrammerSelect")?.value || "";
     const btn = $("btnPlanExportCsv");
     if (!btn) return;
-    const isDmrBundle = prog === "DMR_BUNDLE_BTECH" || prog === "DMR_BUNDLE_OPENGD77";
+    const activeSpec = state.activePlan?.radio_spec || null;
+    const cpsFileCount = activeSpec?.dmr?.cpsFiles ? Object.keys(activeSpec.dmr.cpsFiles).length : 0;
+    const isVendorMultiFile = prog === "VENDOR_CPS" && cpsFileCount > 1;
+    const isDmrBundle =
+      prog === "DMR_BUNDLE_RT_SYSTEMS" ||
+      prog === "DMR_BUNDLE_BTECH" ||
+      prog === "DMR_BUNDLE_OPENGD77" ||
+      isVendorMultiFile;
     if (splitWrap) splitWrap.classList.toggle("hidden", isDmrBundle);
+    const fnameInput = $("exportFilenameInput");
+    if (fnameInput && fnameInput.value.trim()) {
+      const stem = fnameInput.value.trim().replace(/(?:_(?:btech_cps|rt_systems|opengd77))?\.(csv|zip)$/i, "");
+      if (prog === "DMR_BUNDLE_RT_SYSTEMS") fnameInput.value = `${stem}_rt_systems.zip`;
+      else if (prog === "DMR_BUNDLE_BTECH" || isVendorMultiFile) fnameInput.value = `${stem}_btech_cps.zip`;
+      else if (prog === "DMR_BUNDLE_OPENGD77") fnameInput.value = `${stem}_opengd77.zip`;
+      else fnameInput.value = `${stem}.csv`;
+    }
     if (isDmrBundle) {
-      btn.textContent = "⬇ Export DMR ZIP";
-      btn.title = "Download linked DMR CPS ZIP bundle (Channels + Talkgroup Contacts + Zones + RX Group Lists)";
+      const countLabel =
+        prog === "DMR_BUNDLE_RT_SYSTEMS"
+          ? "5 CSVs"
+          : prog === "DMR_BUNDLE_OPENGD77"
+            ? "4 CSVs"
+            : `${cpsFileCount > 1 && String(activeSpec?.programmerType || "").toUpperCase() === "VENDOR_CPS" ? cpsFileCount : 8} CSVs`;
+      btn.textContent = `⬇ Export ZIP (${countLabel})`;
+      btn.title =
+        prog === "DMR_BUNDLE_RT_SYSTEMS"
+          ? "Download linked RT Systems DMR ZIP bundle (Radio ID + Talk Groups + Group Lists + Memories + Zones)"
+          : prog === "DMR_BUNDLE_OPENGD77"
+            ? "Download linked OpenGD77 DMR CPS ZIP bundle"
+            : `Download linked BTECH DMR-6X2 Factory CPS ZIP bundle (${countLabel})`;
       return;
     }
     const isSplit = Boolean(splitChk && splitChk.checked);
@@ -2404,8 +2447,23 @@
   async function exportActiveCsv() {
     if (!state.activePlan) return;
     const programmer = $("exportProgrammerSelect").value;
-    if (programmer === "DMR_BUNDLE_BTECH" || programmer === "DMR_BUNDLE_OPENGD77") {
-      await exportDmrCpsBundleZip(programmer === "DMR_BUNDLE_OPENGD77" ? "OPENGD77" : "BTECH_CPS");
+    const activeSpec = state.activePlan?.radio_spec || null;
+    const isVendorMultiFile =
+      programmer === "VENDOR_CPS" &&
+      Boolean(activeSpec?.dmr?.cpsFiles && Object.keys(activeSpec.dmr.cpsFiles).length > 1);
+    if (
+      programmer === "DMR_BUNDLE_RT_SYSTEMS" ||
+      programmer === "DMR_BUNDLE_BTECH" ||
+      programmer === "DMR_BUNDLE_OPENGD77" ||
+      isVendorMultiFile
+    ) {
+      const bundleFmt =
+        programmer === "DMR_BUNDLE_OPENGD77"
+          ? "OPENGD77"
+          : programmer === "DMR_BUNDLE_RT_SYSTEMS"
+            ? "RT_SYSTEMS"
+            : "BTECH_CPS";
+      await exportDmrCpsBundleZip(bundleFmt);
       return;
     }
     const filename = $("exportFilenameInput").value.trim() || "codeplug.csv";
@@ -3606,6 +3664,59 @@
    * Handles populate radio editor.
    * @param spec — spec input parameter.
    */
+  const RAD_CPS_FILE_ROLES = [
+    ["radio_id", "Radio ID List"],
+    ["talkgroups", "Talk Groups"],
+    ["rx_groups", "RX Group Lists"],
+    ["channel", "Channels / Memories"],
+    ["zones", "Zones"],
+    ["scan_list", "Scan Lists"],
+    ["analog_address", "Analog Address"],
+    ["digital_address", "Digital Address"],
+  ];
+
+  function createRadCpsFileRowHtml(role = "channel", fileSpec = {}) {
+    const optsHtml = RAD_CPS_FILE_ROLES.map(
+      ([k, lbl]) => `<option value="${escHtml(k)}" ${role === k ? "selected" : ""}>${escHtml(lbl)}</option>`,
+    ).join("");
+    const colsStr = Array.isArray(fileSpec.columns) ? fileSpec.columns.join(", ") : "";
+    return `
+      <tr class="rad-cps-file-row">
+        <td><select class="select select-sm rc-role">${optsHtml}</select></td>
+        <td><input type="text" class="input input-sm mono rc-filename" value="${escHtml(fileSpec.filename || `${role}.csv`)}" placeholder="channel.CSV" /></td>
+        <td><input type="text" class="input input-sm mono rc-columns" value="${escHtml(colsStr)}" placeholder="No., Channel Name, Receive Frequency, ..." /></td>
+        <td><button type="button" class="btn btn-xs btn-danger" data-rc-act="del" title="Remove bundle file">×</button></td>
+      </tr>`;
+  }
+
+  function readRadCpsFilesFromDom() {
+    const out = {};
+    document.querySelectorAll("#radCpsFilesTbody tr.rad-cps-file-row").forEach((tr) => {
+      const role = tr.querySelector(".rc-role")?.value?.trim();
+      const filename = tr.querySelector(".rc-filename")?.value?.trim();
+      const colsRaw = tr.querySelector(".rc-columns")?.value || "";
+      const columns = colsRaw
+        .split(",")
+        .map((c) => c.trim().replace(/^"|"$/g, ""))
+        .filter(Boolean);
+      if (!role || columns.length === 0) return;
+      out[role] = filename ? { filename, columns } : { columns };
+    });
+    return out;
+  }
+
+  function guessCpsRoleFromFilename(filename) {
+    const f = String(filename || "").toLowerCase();
+    if (f.includes("radio")) return "radio_id";
+    if (f.includes("talk") || f.includes("tg")) return "talkgroups";
+    if (f.includes("rx") || f.includes("group")) return "rx_groups";
+    if (f.includes("zone")) return "zones";
+    if (f.includes("scan")) return "scan_list";
+    if (f.includes("analog") || f.includes("analong")) return "analog_address";
+    if (f.includes("digital")) return "digital_address";
+    return "channel";
+  }
+
   function populateRadioEditor(spec = null) {
     state.editingRadioId = spec ? spec.id : null;
     $("radioEditorTitle").textContent = spec ? `Edit Radio — ${spec.brand} ${spec.model}` : "Add Custom Radio Model";
@@ -3617,6 +3728,7 @@
     $("radMaxCh").value = String(spec ? spec.maxChannels : 128);
     $("radMaxName").value = String(spec ? spec.maxNameLength : 8);
     $("radProg").value = spec ? spec.programmerType : "RT_SYSTEMS";
+    if ($("radCsvLineEnding")) $("radCsvLineEnding").value = spec && spec.csvLineEnding ? spec.csvLineEnding : "AUTO";
     $("radBands").value = spec ? (spec.supportedBands || []).join(", ") : "2m, 70cm, WX";
     $("radModes").value = spec ? (spec.supportedModes || []).join(", ") : "FM, AM";
     $("radAllowDots").checked = spec ? Boolean(spec.allowDots) : true;
@@ -3625,6 +3737,12 @@
     const tbody = $("radColMapTbody");
     if (tbody) {
       tbody.innerHTML = mappings.map((m) => createRadColMapRowHtml(m)).join("");
+    }
+    const cpsTbody = $("radCpsFilesTbody");
+    if (cpsTbody) {
+      const cpsFiles = spec?.dmr?.cpsFiles && typeof spec.dmr.cpsFiles === "object" ? spec.dmr.cpsFiles : {};
+      const entries = Object.entries(cpsFiles);
+      cpsTbody.innerHTML = entries.map(([role, fSpec]) => createRadCpsFileRowHtml(role, fSpec)).join("");
     }
     updateRadColMapPreview();
     renderRadiosPanel();
@@ -3791,6 +3909,7 @@
         "Use Reflector=CQCQCQ,Info=       I,Echo=       E,Unlink=       U,REF030C=REF030CL,REF001C=REF001CL";
     }
     if ($("prefDefaultExportsDir")) $("prefDefaultExportsDir").value = state.prefs.defaultExportsDir || "";
+    if ($("prefCsvLineEnding")) $("prefCsvLineEnding").value = state.prefs.csvLineEnding || "AUTO";
     if ($("prefCacheDir")) $("prefCacheDir").value = state.prefs.cacheDir || "";
     if ($("prefEffectiveCacheDirHint")) {
       $("prefEffectiveCacheDirHint").textContent = `Active cache: ${state.prefs.effectiveCacheDir || "(OS user cache)"} (radioid/, brandmeister/, repeaterbook/)`;
@@ -5117,7 +5236,7 @@
     const format =
       typeof formatOverride === "string" && formatOverride.trim()
         ? formatOverride.trim()
-        : $("dmrBundleFormatSelect")?.value || "BTECH_CPS";
+        : $("dmrBundleFormatSelect")?.value || "RT_SYSTEMS";
     const baseName = ($("exportFilenameInput")?.value || state.activePlan.codeplug?.name || "dmr_codeplug").trim();
     try {
       const resp = await fetch("/api/codeplug/export-dmr-bundle", {
@@ -5130,7 +5249,8 @@
         throw new Error(text || `HTTP ${resp.status}`);
       }
       const blob = await resp.blob();
-      const zipName = `${baseName.replace(/\.(csv|zip)$/i, "")}_${format.toLowerCase()}.zip`;
+      const cleanStem = baseName.replace(/(?:_(?:btech_cps|rt_systems|opengd77))?\.(csv|zip)$/i, "");
+      const zipName = `${cleanStem}_${format.toLowerCase()}.zip`;
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -6414,10 +6534,63 @@
     $("radStart")?.addEventListener("input", updateRadColMapPreview);
     $("radMaxName")?.addEventListener("input", updateRadColMapPreview);
 
+    // Multi-File CPS Bundle Editor actions inside Radio Editor
+    $("btnRadCpsAddRow")?.addEventListener("click", () => {
+      const tbody = $("radCpsFilesTbody");
+      if (!tbody) return;
+      const used = new Set(Array.from(tbody.querySelectorAll(".rc-role")).map((el) => el.value));
+      const nextRole = (RAD_CPS_FILE_ROLES.find(([k]) => !used.has(k)) || ["channel"])[0];
+      tbody.insertAdjacentHTML("beforeend", createRadCpsFileRowHtml(nextRole, { filename: `${nextRole}.CSV`, columns: [] }));
+    });
+    $("btnRadCpsClear")?.addEventListener("click", () => {
+      if ($("radCpsFilesTbody")) $("radCpsFilesTbody").innerHTML = "";
+    });
+    $("radCpsFilesTbody")?.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-rc-act='del']");
+      if (btn) btn.closest("tr")?.remove();
+    });
+    $("btnRadCpsImportCsv")?.addEventListener("click", () => $("radCpsCsvFile")?.click());
+    $("radCpsCsvFile")?.addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = "";
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const firstLine = text.replace(/^\uFEFF/, "").split(/\r?\n/).find((l) => l.trim().length > 0) || "";
+        const headers = parseCsvLineFields(firstLine).map((h) => h.trim()).filter(Boolean);
+        if (!headers.length) throw new Error("No CSV header columns found in first row.");
+        const role = guessCpsRoleFromFilename(file.name);
+        const tbody = $("radCpsFilesTbody");
+        if (tbody) {
+          const existingRow = Array.from(tbody.querySelectorAll("tr.rad-cps-file-row")).find(
+            (tr) => tr.querySelector(".rc-role")?.value === role,
+          );
+          if (existingRow) {
+            existingRow.querySelector(".rc-filename").value = file.name;
+            existingRow.querySelector(".rc-columns").value = headers.join(", ");
+          } else {
+            tbody.insertAdjacentHTML("beforeend", createRadCpsFileRowHtml(role, { filename: file.name, columns: headers }));
+          }
+        }
+        toast(`Imported ${headers.length} columns for '${role}' from ${file.name}`, "success");
+      } catch (err) {
+        toast(`CPS CSV import failed: ${err.message}`, "error");
+      }
+    });
+
     $("radioEditorForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       try {
         const savedId = $("radId").value.trim();
+        const existingSpec = state.radios.find((r) => r.id === savedId) || null;
+        const cpsFilesObj = readRadCpsFilesFromDom();
+        const dmrPayload =
+          existingSpec?.dmr?.limits || Object.keys(cpsFilesObj).length > 0
+            ? {
+                ...(existingSpec?.dmr?.limits ? { limits: existingSpec.dmr.limits } : {}),
+                ...(Object.keys(cpsFilesObj).length > 0 ? { cpsFiles: cpsFilesObj } : {}),
+              }
+            : undefined;
         const res = await api("/api/radios", {
           method: "POST",
           body: JSON.stringify({
@@ -6429,11 +6602,13 @@
             maxChannels: Number($("radMaxCh").value),
             maxNameLength: Number($("radMaxName").value),
             programmerType: $("radProg").value,
+            csvLineEnding: $("radCsvLineEnding") ? $("radCsvLineEnding").value : "AUTO",
             supportedBands: $("radBands").value.split(",").map((s) => s.trim()).filter(Boolean),
             supportedModes: $("radModes").value.split(",").map((s) => s.trim()).filter(Boolean),
             allowDots: $("radAllowDots").checked,
             allowSpaces: $("radAllowSpaces").checked,
             columnMappings: readRadColMapFromDom(),
+            ...(dmrPayload ? { dmr: dmrPayload } : {}),
           }),
         });
         state.radios = res.radios || [];
@@ -6533,6 +6708,7 @@
             defaultDstarDvCode: $("prefDstarDvCode") ? Number($("prefDstarDvCode").value || 0) : undefined,
             defaultDstarPresets: $("prefDefaultDstarPresets") ? $("prefDefaultDstarPresets").value : undefined,
             defaultExportsDir: $("prefDefaultExportsDir") ? $("prefDefaultExportsDir").value.trim() : undefined,
+            csvLineEnding: $("prefCsvLineEnding") ? $("prefCsvLineEnding").value : undefined,
             cacheDir: $("prefCacheDir") ? $("prefCacheDir").value.trim() : undefined,
             channelTableColumns: $("prefChannelColumnsList") ? readPrefChannelColumnsFromDom() : undefined,
             webPort: Number($("prefWebPort").value) || 8000,

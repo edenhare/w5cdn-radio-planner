@@ -214,6 +214,11 @@ export interface CustomColumnMapping {
 }
 
 /**
+ * Supported CSV line ending settings (`AUTO` defers to target radio / CPS defaults).
+ */
+export type CsvLineEnding = "AUTO" | "CRLF" | "LF";
+
+/**
  * Data contract and TypeScript shape for target radio spec.
  */
 export interface TargetRadioSpec {
@@ -230,11 +235,14 @@ export interface TargetRadioSpec {
   supportedBands: string[];
   supportedModes: string[];
   programmerType: string;
+  /** Optional CSV line ending preference for this radio's CPS (`AUTO`, `CRLF`, or `LF`). */
+  csvLineEnding?: CsvLineEnding;
   columns: string[];
   columnMappings?: CustomColumnMapping[];
   bandMemoryBanks?: Record<string, number>;
   dmr?: {
     limits?: DmrRadioLimits;
+    cpsFiles?: DmrCpsFileSchemas;
   };
 }
 
@@ -458,6 +466,8 @@ export interface UserPreferences {
   defaultDstarDvCode?: number;
   defaultDstarPresets?: string;
   defaultExportsDir?: string;
+  /** Global CSV export line ending override (`AUTO` uses each radio / CPS default, `CRLF` forces `\r\n`, `LF` forces `\n`). */
+  csvLineEnding?: CsvLineEnding;
   /** Optional custom cache root directory override (also configurable via RADIO_PLANNER_CACHE_DIR). */
   cacheDir?: string;
   /** User-configurable column visibility and pixel widths for the Route / Proximity / Aviation channel table. */
@@ -484,6 +494,22 @@ export type DmrZoneStrategy = "single" | "per_repeater" | "per_network";
 export interface DmrRadioLimits {
   max_zone_name_len?: number;
   max_channels_per_zone?: number;
+}
+
+export interface DmrCpsFileSpec {
+  filename?: string;
+  columns: string[];
+}
+
+export interface DmrCpsFileSchemas {
+  channel?: DmrCpsFileSpec;
+  talkgroups?: DmrCpsFileSpec;
+  rx_groups?: DmrCpsFileSpec;
+  zones?: DmrCpsFileSpec;
+  radio_id?: DmrCpsFileSpec;
+  scan_list?: DmrCpsFileSpec;
+  analog_address?: DmrCpsFileSpec;
+  digital_address?: DmrCpsFileSpec;
 }
 
 /**
@@ -525,11 +551,12 @@ export interface DmrTalkgroupContact {
 }
 
 /**
- * DMR RX Group List linking a repeater/timeslot to its active talkgroup contact names.
+ * DMR RX Group List linking a repeater/timeslot to its active talkgroup contact names and IDs.
  */
 export interface DmrRxGroupList {
   name: string;
   contacts: string[];
+  contactIds?: number[];
 }
 
 /**
