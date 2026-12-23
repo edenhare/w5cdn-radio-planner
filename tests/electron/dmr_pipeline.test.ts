@@ -36,7 +36,9 @@ import {
   finalizeDmrZones,
   formatDmrResolutionSummaryTable,
   getEffectiveDmrLimits,
+  isHotspotChannel,
   isPrivateUtilityTalkgroup,
+  isSimplexHotspotChannel,
   matchesDmrOverrideEntry,
   normalizeSimplexHotspotSlot,
   parseFallbackDmrTalkgroups,
@@ -59,12 +61,35 @@ import {
   truncateGroupName,
 } from "../../src/electron/main/engines/zonesBanks";
 import {
+  BTECH_ANALOG_ADDRESS_COLUMNS,
+  BTECH_DIGITAL_ADDRESS_COLUMNS,
+  BTECH_DMR6X2_CHANNEL_COLUMNS,
+  BTECH_RADIO_ID_COLUMNS,
+  BTECH_RX_GROUP_COLUMNS,
+  BTECH_SCAN_LIST_COLUMNS,
+  BTECH_TALKGROUP_COLUMNS,
+  BTECH_ZONE_COLUMNS,
+  RT_SYSTEMS_DMR6X2_MEMORY_COLUMNS,
+  RT_SYSTEMS_GROUP_LIST_MAX_CONTACTS,
+  RT_SYSTEMS_RADIO_ID_COLUMNS,
+  RT_SYSTEMS_TALKGROUP_COLUMNS,
+  RT_SYSTEMS_ZONE_MAX_CHANNELS,
+  buildDmrRadioIdTable,
   createDmrCpsBundleZipBytes,
+  exportBtechDmr6x2ChannelsCsv,
+  exportCodeplugCsv,
   exportCustomCpsCsv,
   exportDmrCpsBundle,
   exportGenericCsv,
   exportOpenGd77ChannelsCsv,
   exportRtSystemsCsv,
+  exportRtSystemsDmrMemoriesCsv,
+  formatRtSystemsCtcss,
+  formatRtSystemsDcsPolarity,
+  formatRtSystemsToneMode,
+  formatRtSystemsZoneChannelRef,
+  isRtSystemsDmr6x2Spec,
+  resolveCsvLineEnding,
 } from "../../src/electron/main/exporters";
 import {
   getCacheDir,
@@ -1029,15 +1054,27 @@ overrides:
         format: "BTECH_CPS",
         baseFilename: "east_tx_dmr",
       });
-      expect(btechBundle.files.map((f) => f.role)).toEqual(["channels", "talkgroups", "zones", "rx_groups"]);
+      expect(btechBundle.files.map((f) => f.role)).toEqual([
+        "radio_id",
+        "talkgroups",
+        "rx_groups",
+        "channels",
+        "zones",
+        "scan_list",
+        "analog_address",
+        "digital_address",
+      ]);
       expect(btechBundle.files.some((f) => f.filename.toLowerCase().includes("user"))).toBe(false);
+      const btechRadioIdFile = btechBundle.files.find((f) => f.role === "radio_id")!;
+      expect(btechRadioIdFile.csvContent).toContain('"No.","Radio ID","Name"');
+      expect(btechRadioIdFile.csvContent).toContain('"1","3148001","My Radio"');
       const tgFile = btechBundle.files.find((f) => f.role === "talkgroups")!;
       // TG 3148 used twice -> only 2 unique rows in talkgroups CSV!
       expect(tgFile.rowCount).toBe(2);
-      expect(tgFile.csvContent).toContain("3148,Texas Statewide,Group Call");
-      expect(tgFile.csvContent).toContain("9990,Parrot,Private Call");
+      expect(tgFile.csvContent).toContain('"3148","Texas Statewide","Group Call"');
+      expect(tgFile.csvContent).toContain('"9990","Parrot","Private Call"');
       const zonesFile = btechBundle.files.find((f) => f.role === "zones")!;
-      expect(zonesFile.csvContent).toContain("W5ETX 444.85,Tyler Texas|Tyler Parrot");
+      expect(zonesFile.csvContent).toContain('"W5ETX 444.85","Tyler Texas|Tyler Parrot"');
 
       // OpenGD77 CPS bundle
       const ogdChannels = exportOpenGd77ChannelsCsv(channels, spec);
@@ -1051,10 +1088,14 @@ overrides:
       // ZIP archive creation
       const zipBytes = await createDmrCpsBundleZipBytes(btechBundle);
       const zip = await JSZip.loadAsync(zipBytes);
-      expect(Object.keys(zip.files)).toContain("east_tx_dmr_channels.csv");
+      expect(Object.keys(zip.files)).toContain("east_tx_dmr_radioid.csv");
       expect(Object.keys(zip.files)).toContain("east_tx_dmr_talkgroups.csv");
+      expect(Object.keys(zip.files)).toContain("east_tx_dmr_rxgroups.csv");
+      expect(Object.keys(zip.files)).toContain("east_tx_dmr_channel.csv");
       expect(Object.keys(zip.files)).toContain("east_tx_dmr_zones.csv");
-      expect(Object.keys(zip.files)).toContain("east_tx_dmr_rx_groups.csv");
+      expect(Object.keys(zip.files)).toContain("east_tx_dmr_scanlist.csv");
+      expect(Object.keys(zip.files)).toContain("east_tx_dmr_analog_address.csv");
+      expect(Object.keys(zip.files)).toContain("east_tx_dmr_digital_address.csv");
       expect(Object.keys(zip.files)).toContain("dmr_resolution_summary.txt");
     });
   });
@@ -1133,6 +1174,14 @@ overrides:
       const restoreRes = await restoreConfigBackupZipBytes(workspace, backupZip);
       expect(restoreRes.files).toContain("dmr_overrides.yaml");
 
+      // Mock fetch BEFORE plan generation so tests never hit live external APIs (404 falls back to offline datasets; 200 for hotspot)
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).includes("/314800101/talkgroup")) {
+          return jsonHttpResponse([{ talkgroup: 3100, slot: 0, name: "USA Nationwide" }]);
+        }
+        return jsonHttpResponse({}, 404);
+      }) as unknown as typeof fetch;
+
       // Generate a route corridor plan on BTECH DMR-6X2 (includes offline DMR repeaters like W5ETX 444.85)
       const gen = await call("POST", "/api/plan/generate", {
         mode: "ROUTE_CORRIDOR",
@@ -1141,14 +1190,6 @@ overrides:
         radio_id: "btech_dmr6x2",
       });
       expect(gen.status).toBe(200);
-
-      // Mock fetch for BM (404 for unknown repeaters, 200 for hotspot)
-      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-        if (String(input).includes("/314800101/talkgroup")) {
-          return jsonHttpResponse([{ talkgroup: 3100, slot: 0, name: "USA Nationwide" }]);
-        }
-        return jsonHttpResponse({}, 404);
-      }) as unknown as typeof fetch;
 
       // Expand DMR using 3-tier waterfall
       const expDmr = await call("POST", "/api/codeplug/expand-dmr");
@@ -1189,7 +1230,7 @@ overrides:
         filename: "route_dmr",
       });
       expect(bundleJsonRes.status).toBe(200);
-      expect(JSON.parse(String(bundleJsonRes.body)).files).toHaveLength(4);
+      expect(JSON.parse(String(bundleJsonRes.body)).files).toHaveLength(8);
 
       const bundleZipRes = await call("POST", "/api/codeplug/export-dmr-bundle", {
         format: "OPENGD77",
@@ -2810,6 +2851,751 @@ overrides:
         String((await callApi("POST", "/api/codeplug/assign-zones", { slots: [1], zone_name: "Alpha", mode: "remove" })).body),
       );
       expect(apiRemoveOne.codeplug.channels[0].zoneName).toBe("Beta");
+
+      // 9. Regression tests for BTECH DMR-6X2 CPS CSV format (Channel Name, D-Digital/A-Analog, numeric Slot 1/2, Contact, Receive Group List + 4-col RX Groups)
+      const btechChannels = [
+        createRadioChannel({
+          number: 1,
+          name: "Tyler FM",
+          callsign: "W5ETX",
+          rxFreq: 147.2,
+          txFreq: 147.8,
+          offset: 0.6,
+          offsetDir: "+",
+          mode: "FM",
+          toneMode: "Tone",
+          ctcss: "136.5",
+          zoneName: "2m FM",
+        }),
+        createRadioChannel({
+          number: 2,
+          name: "W5DMR TX",
+          callsign: "W5DMR",
+          rxFreq: 444.5,
+          txFreq: 449.5,
+          offset: 5.0,
+          offsetDir: "+",
+          mode: "DMR",
+          colorCode: 3,
+          timeSlot: 1,
+          dmrId: "3148",
+          contact: "Texas Statewide",
+          dmrCallType: "Group",
+          rxGroupList: "W5DMR TS1",
+          zoneName: "East TX DMR",
+        }),
+        createRadioChannel({
+          number: 3,
+          name: "W5DMR Parrot",
+          callsign: "W5DMR",
+          rxFreq: 444.5,
+          txFreq: 449.5,
+          offset: 5.0,
+          offsetDir: "+",
+          mode: "DMR",
+          colorCode: 3,
+          timeSlot: 2,
+          dmrId: "9990",
+          contact: "Parrot",
+          dmrCallType: "Private",
+          rxGroupList: "W5DMR TS2",
+          zoneName: "East TX DMR",
+        }),
+      ];
+      const btechCsv = exportBtechDmr6x2ChannelsCsv(btechChannels, dmrSpec);
+      expect(btechCsv.endsWith("\r\n")).toBe(true);
+      expect(btechCsv.replace(/\r\n/g, "")).not.toContain("\n");
+      const btechLines = btechCsv.trim().split("\r\n");
+      const parseQuotedRow = (line: string) =>
+        line.split('","').map((cell) => cell.replace(/^"/, "").replace(/"$/, ""));
+      const hdr = parseQuotedRow(btechLines[0]);
+      expect(hdr.slice(0, 5)).toEqual([
+        "No.",
+        "Channel Name",
+        "Receive Frequency",
+        "Transmit Frequency",
+        "Channel Type",
+      ]);
+      expect(hdr).toEqual([...BTECH_DMR6X2_CHANNEL_COLUMNS]);
+
+      const fmRow = Object.fromEntries(hdr.map((k, i) => [k, parseQuotedRow(btechLines[1])[i]]));
+      expect(fmRow["Channel Name"]).toBe("Tyler FM");
+      expect(fmRow["Channel Type"]).toBe("A-Analog");
+      expect(fmRow["Band Width"]).toBe("25K");
+      expect(fmRow["CTCSS/DCS Encode"]).toBe("136.5");
+      expect(fmRow["CTCSS/DCS Decode"]).toBe("Off");
+      expect(fmRow["Contact"]).toBe("");
+      expect(fmRow["Contact Call Type"]).toBe("");
+      expect(fmRow["Radio ID"]).toBe("");
+      expect(fmRow["Receive Group List"]).toBe("None");
+      expect(fmRow["Exclude Channel From Roaming"]).toBe("Off");
+      expect(fmRow["Custom CTCSS"]).toBe("131.8");
+      expect(fmRow["2TONE Decode"]).toBe("1");
+
+      const dmrTs1Row = Object.fromEntries(hdr.map((k, i) => [k, parseQuotedRow(btechLines[2])[i]]));
+      expect(dmrTs1Row["Channel Name"]).toBe("W5DMR TX");
+      expect(dmrTs1Row["Channel Type"]).toBe("D-Digital");
+      expect(dmrTs1Row["Band Width"]).toBe("12.5K");
+      expect(dmrTs1Row["Slot"]).toBe("1");
+      expect(dmrTs1Row["Color Code"]).toBe("3");
+      expect(dmrTs1Row["Contact"]).toBe("Texas Statewide");
+      expect(dmrTs1Row["Contact Call Type"]).toBe("Group Call");
+      expect(dmrTs1Row["Busy channel Lock-Out/TX Permit"]).toBe("Same Color Code");
+      expect(dmrTs1Row["Receive Group List"]).toBe("W5DMR TS1");
+      expect(dmrTs1Row["Extend Encryption Type"]).toBe("Normal Encryption");
+      expect(dmrTs1Row["AES Digital Encryption"]).toBe("0");
+      expect(dmrTs1Row["DigiAprsUpDate1"]).toBe("0");
+
+      const dmrTs2Row = Object.fromEntries(hdr.map((k, i) => [k, parseQuotedRow(btechLines[3])[i]]));
+      expect(dmrTs2Row["Channel Name"]).toBe("W5DMR Parrot");
+      expect(dmrTs2Row["Channel Type"]).toBe("D-Digital");
+      expect(dmrTs2Row["Slot"]).toBe("2");
+      expect(dmrTs2Row["Contact"]).toBe("Parrot");
+      expect(dmrTs2Row["Contact Call Type"]).toBe("Private Call");
+      expect(dmrTs2Row["Receive Group List"]).toBe("W5DMR TS2");
+
+      // Load btech_dmr6x2 radio config and verify declarative dmr.cpsFiles for all 8 BTECH DMR-6X2 Factory CPS CSVs
+      const cpsSpec = ws.radioMgr.getRadio("btech_dmr6x2")!;
+      expect(cpsSpec).toBeTruthy();
+      expect(() => ws.radioMgr.getRadio("btech_dmr6x2_cps")).toThrow();
+      expect(cpsSpec.programmerType).toBe("VENDOR_CPS");
+      expect(cpsSpec.csvLineEnding).toBe("CRLF");
+      expect(cpsSpec.dmr?.cpsFiles?.channel?.columns).toEqual([...BTECH_DMR6X2_CHANNEL_COLUMNS]);
+      expect(cpsSpec.dmr?.cpsFiles?.rx_groups?.columns).toEqual([...BTECH_RX_GROUP_COLUMNS]);
+      expect(cpsSpec.dmr?.cpsFiles?.zones?.columns).toEqual([...BTECH_ZONE_COLUMNS]);
+      expect(cpsSpec.dmr?.cpsFiles?.scan_list?.columns).toEqual([...BTECH_SCAN_LIST_COLUMNS]);
+      expect(cpsSpec.dmr?.cpsFiles?.analog_address?.columns).toEqual([...BTECH_ANALOG_ADDRESS_COLUMNS]);
+      expect(cpsSpec.dmr?.cpsFiles?.digital_address?.columns).toEqual([...BTECH_DIGITAL_ADDRESS_COLUMNS]);
+
+      // Linked BTECH_CPS bundle exports all 8 exact BTECH DMR-6X2 CPS CSVs (and strips redundant _btech_cps.zip suffix cleanly)
+      const fullBtechBundle = exportDmrCpsBundle(btechChannels, cpsSpec, {
+        format: "BTECH_CPS",
+        baseFilename: "6x2_test_btech_cps.zip",
+        primaryDmrId: "3224901",
+        radioIdName: "W5CDN",
+      });
+      expect(fullBtechBundle.files.map((f) => f.role)).toEqual([
+        "radio_id",
+        "talkgroups",
+        "rx_groups",
+        "channels",
+        "zones",
+        "scan_list",
+        "analog_address",
+        "digital_address",
+      ]);
+      expect(fullBtechBundle.files.map((f) => f.filename)).toEqual([
+        "6x2_test_radioid.csv",
+        "6x2_test_talkgroups.csv",
+        "6x2_test_rxgroups.csv",
+        "6x2_test_channel.csv",
+        "6x2_test_zones.csv",
+        "6x2_test_scanlist.csv",
+        "6x2_test_analog_address.csv",
+        "6x2_test_digital_address.csv",
+      ]);
+
+      // Every BTECH CPS CSV must use Windows CRLF (\r\n) line endings with zero bare LF (\n)
+      for (const file of fullBtechBundle.files) {
+        expect(file.csvContent.endsWith("\r\n")).toBe(true);
+        expect(file.csvContent.replace(/\r\n/g, "")).not.toContain("\n");
+      }
+
+      const btechRidLines = fullBtechBundle.files.find((f) => f.role === "radio_id")!.csvContent.trim().split("\r\n");
+      expect(parseQuotedRow(btechRidLines[0])).toEqual([...BTECH_RADIO_ID_COLUMNS]);
+      expect(parseQuotedRow(btechRidLines[1])).toEqual(["1", "3224901", "W5CDN"]);
+
+      const btechTgLines = fullBtechBundle.files.find((f) => f.role === "talkgroups")!.csvContent.trim().split("\r\n");
+      expect(parseQuotedRow(btechTgLines[0])).toEqual([...BTECH_TALKGROUP_COLUMNS]);
+
+      const btechChCsv = fullBtechBundle.files.find((f) => f.role === "channels")!.csvContent;
+      expect(parseQuotedRow(btechChCsv.trim().split("\r\n")[0])).toEqual([...BTECH_DMR6X2_CHANNEL_COLUMNS]);
+      expect(btechChCsv).toContain('"W5CDN"');
+
+      const rxCsv = fullBtechBundle.files.find((f) => f.role === "rx_groups")!.csvContent;
+      const rxLines = rxCsv.trim().split("\r\n");
+      expect(parseQuotedRow(rxLines[0])).toEqual([...BTECH_RX_GROUP_COLUMNS]);
+      expect(rxCsv).toContain('"1","W5DMR TS1","Texas Statewide"');
+      expect(rxCsv).toContain('"2","W5DMR TS2","Parrot"');
+
+      const zCsv = fullBtechBundle.files.find((f) => f.role === "zones")!.csvContent;
+      expect(parseQuotedRow(zCsv.trim().split("\r\n")[0])).toEqual([...BTECH_ZONE_COLUMNS]);
+      expect(zCsv).toContain('"2m FM","Tyler FM","Tyler FM","Tyler FM"');
+      expect(zCsv).toContain('"East TX DMR","W5DMR TX|W5DMR Parrot","W5DMR TX","W5DMR Parrot"');
+
+      const scanCsv = fullBtechBundle.files.find((f) => f.role === "scan_list")!.csvContent;
+      expect(parseQuotedRow(scanCsv.trim().split("\r\n")[0])).toEqual([...BTECH_SCAN_LIST_COLUMNS]);
+      expect(scanCsv).toContain('"East TX DMR","W5DMR TX|W5DMR Parrot","Off"');
+
+      const analogAddrCsv = fullBtechBundle.files.find((f) => f.role === "analog_address")!.csvContent;
+      expect(parseQuotedRow(analogAddrCsv.trim().split("\r\n")[0])).toEqual([...BTECH_ANALOG_ADDRESS_COLUMNS]);
+
+      const digitalAddrCsv = fullBtechBundle.files.find((f) => f.role === "digital_address")!.csvContent;
+      const digitalAddrLines = digitalAddrCsv.trim().split("\r\n");
+      expect(digitalAddrLines).toHaveLength(1); // Header-only: no RadioID user.csv contacts
+      expect(parseQuotedRow(digitalAddrLines[0])).toEqual([...BTECH_DIGITAL_ADDRESS_COLUMNS]);
+
+      const btechZipBuf = await createDmrCpsBundleZipBytes(fullBtechBundle);
+      const JSZipBtech = (await import("jszip")).default;
+      const loadedBtechZip = await JSZipBtech.loadAsync(btechZipBuf);
+      expect(await loadedBtechZip.file("dmr_resolution_summary.txt")!.async("string")).toContain("1. Radio ID List");
+
+      const ridTable = buildDmrRadioIdTable(btechChannels, { primaryDmrId: "3224901", radioIdName: "W5CDN", radioIdComment: "Op" });
+      expect(ridTable.primaryRadioIdName).toBe("W5CDN");
+      expect(ridTable.rows[0]).toEqual({ radioId: "3224901", name: "W5CDN", comment: "Op" });
+
+      // Standalone Vendor CPS export on btech_dmr6x2_cps routes through exportBtechDmr6x2ChannelsCsv (including DCS tones)
+      const dcsCh = createRadioChannel({
+        number: 1,
+        name: "DCS Rpt",
+        rxFreq: 146.94,
+        txFreq: 146.34,
+        mode: "FM",
+        toneMode: "DCS",
+        dcs: "023",
+        rxDcs: "023",
+      });
+      const customBtechCsv = exportCustomCpsCsv([dcsCh], cpsSpec);
+      expect(customBtechCsv).toContain('"D023N"');
+      expect(customBtechCsv).toContain('"A-Analog"');
+    }, 15_000);
+
+    it("exports native 5-CSV RT Systems DMR-6X2 Programmer bundle (Radio ID, Talk Groups, 32-contact Group Lists, 53-col Memories, Zones)", async () => {
+      // Helper unit checks
+      expect(formatRtSystemsCtcss(null)).toBe("100.0 Hz");
+      expect(formatRtSystemsCtcss("None")).toBe("100.0 Hz");
+      expect(formatRtSystemsCtcss("136.5")).toBe("136.5 Hz");
+      expect(formatRtSystemsCtcss("141.3 Hz")).toBe("141.3 Hz");
+
+      expect(formatRtSystemsDcsPolarity("NN")).toBe("Both N");
+      expect(formatRtSystemsDcsPolarity("NR")).toBe("TN-RR");
+      expect(formatRtSystemsDcsPolarity("RN")).toBe("TR-RN");
+      expect(formatRtSystemsDcsPolarity("RR")).toBe("Both R");
+
+      expect(formatRtSystemsToneMode("Tone", true)).toBe("None");
+      expect(formatRtSystemsToneMode("Tone", false)).toBe("Tone");
+      expect(formatRtSystemsToneMode("TSQL", false)).toBe("T Sql");
+      expect(formatRtSystemsToneMode("DCS", false)).toBe("DCS");
+      expect(formatRtSystemsToneMode("None", false)).toBe("None");
+
+      const ws = new WebWorkspace({ baseDir: tmpDir, loadPersistedSession: false, offlineOnly: true });
+      const cpsSpec = ws.radioMgr.getRadio("btech_dmr6x2")!;
+      const rtSpec: TargetRadioSpec = {
+        ...cpsSpec,
+        id: "custom_rt_dmr",
+        model: "DMR-6X2 (Custom RT Systems)",
+        programmerType: "RT_SYSTEMS",
+        csvLineEnding: undefined,
+        columns: [...RT_SYSTEMS_DMR6X2_MEMORY_COLUMNS],
+        dmr: {
+          limits: { max_zone_name_len: 16, max_channels_per_zone: 32 },
+          cpsFiles: {
+            radio_id: { filename: "radio_id.csv", columns: [...RT_SYSTEMS_RADIO_ID_COLUMNS] },
+            talkgroups: { filename: "talkgroups.csv", columns: [...RT_SYSTEMS_TALKGROUP_COLUMNS] },
+            rx_groups: {
+              filename: "group_lists.csv",
+              columns: ["Name", ...Array.from({ length: RT_SYSTEMS_GROUP_LIST_MAX_CONTACTS }, (_, i) => `Contact ${i + 1}`)],
+            },
+            channel: { filename: "memories.csv", columns: [...RT_SYSTEMS_DMR6X2_MEMORY_COLUMNS] },
+            zones: {
+              filename: "zones.csv",
+              columns: [
+                "Name",
+                "A Channel",
+                "B Channel",
+                ...Array.from({ length: RT_SYSTEMS_ZONE_MAX_CHANNELS }, (_, i) => `Channel ${i + 1}`),
+              ],
+            },
+          },
+        },
+      };
+      expect(rtSpec.programmerType).toBe("RT_SYSTEMS");
+      expect(isRtSystemsDmr6x2Spec(rtSpec)).toBe(true);
+      expect(isRtSystemsDmr6x2Spec(cpsSpec)).toBe(false);
+      expect(
+        isRtSystemsDmr6x2Spec({
+          ...cpsSpec,
+          id: "custom_rt_dmr",
+          columns: ["Channel Number", "Repeater Slot", "Talk Group", "Group List"],
+        }),
+      ).toBe(true);
+
+      const rtChannels = [
+        createRadioChannel({
+          number: 1,
+          name: "Tyler FM",
+          callsign: "W5ETX",
+          rxFreq: 147.2,
+          txFreq: 147.8,
+          offset: 0.6,
+          offsetDir: "+",
+          mode: "FM",
+          toneMode: "Tone",
+          ctcss: "136.5",
+          dcsPolarity: "NR",
+          power: "High",
+          zoneName: "2m FM",
+        }),
+        createRadioChannel({
+          number: 2,
+          name: "W5DMR TX",
+          callsign: "W5DMR",
+          rxFreq: 444.5,
+          txFreq: 449.5,
+          offset: 5.0,
+          offsetDir: "+",
+          mode: "DMR",
+          colorCode: 3,
+          timeSlot: 1,
+          dmrId: "3148",
+          contact: "Texas Statewide",
+          dmrCallType: "Group",
+          rxGroupList: "W5DMR TS1",
+          radioId: "3224901",
+          zoneName: "East TX DMR",
+        }),
+        createRadioChannel({
+          number: 3,
+          name: "My HS Parrot",
+          callsign: "W5CDN",
+          rxFreq: 438.875,
+          txFreq: 438.875,
+          offset: 0,
+          offsetDir: "off",
+          mode: "DIGITAL",
+          colorCode: 1,
+          timeSlot: 2,
+          dmrId: "9990",
+          contact: "Parrot",
+          dmrCallType: "Private",
+          rxGroupList: "My Hotspot",
+          radioId: "3224999",
+          power: "Low",
+          zoneName: "My Hotspot",
+        }),
+      ];
+
+      // 1. Standalone exportRtSystemsCsv / exportCodeplugCsv routes to 53-column RT Systems DMR Memories
+      const singleCsv = exportCodeplugCsv(rtChannels, rtSpec, "RT_SYSTEMS", { radioIdName: "W5CDN" });
+      const directCsv = exportRtSystemsDmrMemoriesCsv(rtChannels, rtSpec, { radioIdName: "W5CDN" });
+      expect(singleCsv).toBe(directCsv);
+      const singleLines = singleCsv.trim().split("\n");
+      const memHdr = singleLines[0].split(",");
+      expect(memHdr).toEqual([...RT_SYSTEMS_DMR6X2_MEMORY_COLUMNS]);
+
+      const fmRow = Object.fromEntries(memHdr.map((k, i) => [k, singleLines[1].split(",")[i]]));
+      expect(fmRow["Name"]).toBe("Tyler FM");
+      expect(fmRow["Operating Mode"]).toBe("Analog");
+      expect(fmRow["Bandwidth"]).toBe("25 Khz");
+      expect(fmRow["Offset Direction"]).toBe("Plus");
+      expect(fmRow["Offset Frequency"]).toBe("0.60000");
+      expect(fmRow["Tone Mode"]).toBe("Tone");
+      expect(fmRow["CTCSS"]).toBe("136.5 Hz");
+      expect(fmRow["DCS Polarity"]).toBe("TN-RR");
+      expect(fmRow["Radio ID"]).toBe("W5CDN");
+      expect(fmRow["Talk Group"]).toBe("");
+      expect(fmRow["Group List"]).toBe("None");
+
+      const dmrRptRow = Object.fromEntries(memHdr.map((k, i) => [k, singleLines[2].split(",")[i]]));
+      expect(dmrRptRow["Name"]).toBe("W5DMR TX");
+      expect(dmrRptRow["Operating Mode"]).toBe("Digital");
+      expect(dmrRptRow["Bandwidth"]).toBe("12.5 kHz");
+      expect(dmrRptRow["Tone Mode"]).toBe("None");
+      expect(dmrRptRow["Color Code"]).toBe("3");
+      expect(dmrRptRow["Repeater Slot"]).toBe("1");
+      expect(dmrRptRow["Radio ID"]).toBe("W5CDN");
+      expect(dmrRptRow["Talk Group"]).toBe("Texas Statewide");
+      expect(dmrRptRow["Group List"]).toBe("W5DMR TS1");
+      expect(dmrRptRow["DMR Mode"]).toBe("Repeater");
+
+      const hsRow = Object.fromEntries(memHdr.map((k, i) => [k, singleLines[3].split(",")[i]]));
+      expect(hsRow["Name"]).toBe("My HS Parrot");
+      expect(hsRow["Operating Mode"]).toBe("Digital");
+      expect(hsRow["Offset Direction"]).toBe("Simplex");
+      expect(hsRow["Offset Frequency"]).toBe("");
+      expect(hsRow["Repeater Slot"]).toBe("2");
+      expect(hsRow["Talk Group"]).toBe("Parrot");
+      expect(hsRow["Group List"]).toBe("My Hotspot");
+      expect(hsRow["DMR Mode"]).toBe("Simplex");
+      expect(hsRow["Tx Power"]).toBe("Low");
+
+      // 2. Full 5-CSV RT_SYSTEMS bundle (including secondary Radio ID + 32-contact Group List cap)
+      const manyTgChannels = [
+        ...rtChannels,
+        ...Array.from({ length: 35 }, (_, idx) =>
+          createRadioChannel({
+            number: idx + 4,
+            name: `BigGrp ${idx + 1}`,
+            callsign: "K5BIG",
+            rxFreq: 444.9,
+            txFreq: 449.9,
+            offset: 5.0,
+            offsetDir: "+",
+            mode: "DMR",
+            colorCode: 1,
+            timeSlot: 2,
+            dmrId: String(40000 + idx),
+            contact: `TG ${40000 + idx}`,
+            rxGroupList: "BigGroup35",
+            zoneName: "BigZone",
+          }),
+        ),
+      ];
+      const rtBundle = exportDmrCpsBundle(manyTgChannels, rtSpec, {
+        format: "RT_SYSTEMS",
+        baseFilename: "tx_dmr_rt",
+        primaryDmrId: "3224901",
+        radioIdName: "W5CDN",
+        radioIdComment: "Eden Hare",
+      });
+      expect(rtBundle.format).toBe("RT_SYSTEMS");
+      expect(rtBundle.files.map((f) => f.role)).toEqual(["radio_id", "talkgroups", "rx_groups", "channels", "zones"]);
+
+      // Radio ID CSV
+      const radioIdCsv = rtBundle.files.find((f) => f.role === "radio_id")!.csvContent;
+      const ridLines = radioIdCsv.trim().split("\n");
+      expect(ridLines[0].split(",")).toEqual([...RT_SYSTEMS_RADIO_ID_COLUMNS]);
+      expect(ridLines[1]).toBe("3224901,W5CDN,Eden Hare");
+      expect(ridLines[2]).toBe("3224999,Radio 4999,");
+
+      // Talk Groups CSV (exact 9 RT Systems columns)
+      const tgCsv = rtBundle.files.find((f) => f.role === "talkgroups")!.csvContent;
+      const tgLines = tgCsv.trim().split("\n");
+      expect(tgLines[0].split(",")).toEqual([...RT_SYSTEMS_TALKGROUP_COLUMNS]);
+      expect(tgCsv).toContain("3148,Texas Statewide,Group Call,Off,,,,,");
+      expect(tgCsv).toContain("9990,Parrot,Private Call,Off,,,,,");
+
+      // Group Lists CSV (Name + Contact 1..Contact 32, capped at 32)
+      const glCsv = rtBundle.files.find((f) => f.role === "rx_groups")!.csvContent;
+      const glLines = glCsv.trim().split("\n");
+      const glHdr = glLines[0].split(",");
+      expect(glHdr.length).toBe(1 + RT_SYSTEMS_GROUP_LIST_MAX_CONTACTS);
+      expect(glHdr[0]).toBe("Name");
+      expect(glHdr[1]).toBe("Contact 1");
+      expect(glHdr[32]).toBe("Contact 32");
+      const bigGrpRow = glLines.find((l) => l.startsWith("BigGroup35,"))!;
+      expect(bigGrpRow.split(",").length).toBe(33);
+      expect(bigGrpRow).toContain("TG 40031");
+      expect(bigGrpRow).not.toContain("TG 40032");
+
+      // Memories CSV maps secondary numeric Radio ID to its Name in Radio ID CSV
+      const memCsv = rtBundle.files.find((f) => f.role === "channels")!.csvContent;
+      const memRow3 = Object.fromEntries(memHdr.map((k, i) => [k, memCsv.trim().split("\n")[3].split(",")[i]]));
+      expect(memRow3["Radio ID"]).toBe("Radio 4999");
+
+      // Zones CSV (Name, A Channel, B Channel, Channel 1..Channel 32 with "<rxFreq> <Name>" format & auto 32-ch overflow split)
+      const zonesCsv = rtBundle.files.find((f) => f.role === "zones")!.csvContent;
+      const zLines = zonesCsv.trim().split("\n");
+      const zHdr = zLines[0].split(",");
+      expect(zHdr.length).toBe(3 + RT_SYSTEMS_ZONE_MAX_CHANNELS);
+      expect(zHdr.slice(0, 5)).toEqual(["Name", "A Channel", "B Channel", "Channel 1", "Channel 2"]);
+      expect(zHdr[34]).toBe("Channel 32");
+      expect(zonesCsv).toContain("East TX DMR,W5DMR TX,W5DMR TX,444.50000 W5DMR TX,");
+      // 35 channels in "BigZone" automatically overflow-split into "BigZone 1" (32 ch) and "BigZone 2" (3 ch)
+      expect(zonesCsv).toContain("BigZone 1,BigGrp 1,BigGrp 2,444.90000 BigGrp 1,444.90000 BigGrp 2,");
+      expect(zonesCsv).toContain("BigZone 2,BigGrp 33,BigGrp 34,444.90000 BigGrp 33,444.90000 BigGrp 34,");
+      expect(formatRtSystemsZoneChannelRef("MissingChan", new Map())).toBe("MissingChan");
+      expect(formatRtSystemsZoneChannelRef("", new Map())).toBe("");
+
+      // ZIP includes RT Systems 5-step import instructions
+      const zipBuf = await createDmrCpsBundleZipBytes(rtBundle);
+      expect(zipBuf.length).toBeGreaterThan(200);
+      const JSZipMod = (await import("jszip")).default;
+      const loadedZip = await JSZipMod.loadAsync(zipBuf);
+      expect(Object.keys(loadedZip.files)).toEqual(
+        expect.arrayContaining([
+          "tx_dmr_rt_radio_id.csv",
+          "tx_dmr_rt_talkgroups.csv",
+          "tx_dmr_rt_group_lists.csv",
+          "tx_dmr_rt_memories.csv",
+          "tx_dmr_rt_zones.csv",
+          "dmr_resolution_summary.txt",
+        ]),
+      );
+      const summaryTxt = await loadedZip.file("dmr_resolution_summary.txt")!.async("string");
+      expect(summaryTxt).toContain("RT Systems DMR-6X2 Import Workflow");
+
+      // Simplex hotspot TS2 guard: even if hotspotMode="duplex" has rx===tx, or a simplex hotspot
+      // belongs to multiple zones or carries a stale "My Hotspot TS1" group, it is ALWAYS forced to TS2 / "My Hotspot TS2"
+      const sameFreqDuplexHs = buildFallbackHotspotChannels({
+        network: "BRANDMEISTER",
+        hotspotDmrId: "322490101",
+        rxFreqMhz: 438.8,
+        txFreqMhz: 438.8,
+        mode: "duplex",
+        defaultTalkgroupsSpec: "TS1 TG 91 Worldwide, TS2 TG 9 Local",
+        radioSpec: rtSpec,
+      });
+      expect(sameFreqDuplexHs.every((c) => c.timeSlot === 2)).toBe(true);
+      expect(sameFreqDuplexHs.every((c) => c.rxGroupList === "My Hotspot TS2")).toBe(true);
+
+      const staleTs1Hotspot = createRadioChannel({
+        number: 1,
+        name: "HS Worldwide",
+        callsign: "HS0101",
+        rxFreq: 438.8,
+        txFreq: 438.8,
+        offset: 0,
+        offsetDir: "off",
+        mode: "DMR",
+        colorCode: 1,
+        timeSlot: 1,
+        dmrId: "91",
+        contact: "Worldwide",
+        rxGroupList: "My Hotspot TS1",
+        zoneName: "My Hotspot; Local",
+        comment: "BrandMeister Hotspot 322490101",
+      });
+      expect(isHotspotChannel(staleTs1Hotspot)).toBe(true);
+      expect(isSimplexHotspotChannel(staleTs1Hotspot)).toBe(true);
+      const staleBundle = exportDmrCpsBundle([staleTs1Hotspot], rtSpec, { format: "RT_SYSTEMS" });
+      expect(staleBundle.files.find((f) => f.role === "rx_groups")!.csvContent).toContain("My Hotspot TS2");
+      expect(staleBundle.files.find((f) => f.role === "rx_groups")!.csvContent).not.toContain("My Hotspot TS1");
+      expect(staleBundle.files.find((f) => f.role === "channels")!.csvContent).toContain(",2,My Radio,Worldwide,My Hotspot TS2,");
+
+      // Case-insensitive Group List name deduplication (never emits duplicate Group List names differing only by case)
+      const caseDupChannels = [
+        createRadioChannel({
+          number: 1,
+          name: "W5DMR TG1",
+          rxFreq: 444.5,
+          txFreq: 449.5,
+          mode: "DMR",
+          colorCode: 1,
+          timeSlot: 1,
+          dmrId: "3148",
+          contact: "Texas",
+          rxGroupList: "W5DMR TS1",
+        }),
+        createRadioChannel({
+          number: 2,
+          name: "W5DMR TG2",
+          rxFreq: 444.5,
+          txFreq: 449.5,
+          mode: "DMR",
+          colorCode: 1,
+          timeSlot: 1,
+          dmrId: "3100",
+          contact: "USA",
+          rxGroupList: "w5dmr ts1",
+        }),
+      ];
+      const dedupBundle = exportDmrCpsBundle(caseDupChannels, rtSpec, { format: "RT_SYSTEMS" });
+      expect(dedupBundle.artifacts.rxGroupLists).toHaveLength(1);
+      expect(dedupBundle.artifacts.rxGroupLists[0].name).toBe("W5DMR TS1");
+      expect(dedupBundle.artifacts.rxGroupLists[0].contacts).toEqual(["Texas", "USA"]);
+
+      // 3. Router defaults to RT_SYSTEMS for btech_dmr6x2 and wires user prefs (callsign + primaryDmrId)
+      const router = new ApiRouter(ws, "0.7.0");
+      ws.prefsMgr.savePreferences({
+        ...ws.prefsMgr.preferences,
+        callsign: "W5CDN",
+        operatorName: "Eden",
+        primaryDmrId: "3224901",
+      });
+      ws.session.radio_spec = rtSpec;
+      ws.session.codeplug = { name: "Test RT Plan", channels: rtChannels };
+      const rBundleRes = await router.handle({
+        method: "POST",
+        pathname: "/api/codeplug/export-dmr-bundle",
+        bodyText: JSON.stringify({ filename: "router_rt_dmr" }),
+      });
+      expect(rBundleRes.status).toBe(200);
+      const rBundleBody = JSON.parse(String(rBundleRes.body));
+      expect(rBundleBody.format).toBe("RT_SYSTEMS");
+      expect(rBundleBody.files).toHaveLength(5);
+      expect(rBundleBody.files.find((f: { role: string }) => f.role === "radio_id").csvContent).toContain("3224901,W5CDN,Eden");
+
+      const rSingleRes = await router.handle({
+        method: "POST",
+        pathname: "/api/codeplug/export",
+        bodyText: JSON.stringify({ filename: "router_rt_single.csv", programmer_type: "RT_SYSTEMS" }),
+      });
+      expect(rSingleRes.status).toBe(200);
+      expect(String(rSingleRes.body)).toContain("Operating Mode,Bandwidth,Name");
+      expect(String(rSingleRes.body)).toContain(",W5CDN,Texas Statewide,W5DMR TS1,");
+
+      // 4. Radio Editor POST /api/radios persists multi-file dmr.cpsFiles and custom bundle subsets drive ZIP contents
+      expect(Object.keys(rtSpec.dmr?.cpsFiles || {})).toEqual(["radio_id", "talkgroups", "rx_groups", "channel", "zones"]);
+      const saveCustomMultiRes = await router.handle({
+        method: "POST",
+        pathname: "/api/radios",
+        bodyText: JSON.stringify({
+          id: "custom_multi_cps",
+          brand: "BTECH",
+          model: "Custom 4-File CPS",
+          programmerType: "VENDOR_CPS",
+          maxChannels: 2000,
+          maxNameLength: 16,
+          supportedBands: ["2m", "70cm"],
+          supportedModes: ["FM", "DMR"],
+          dmr: {
+            limits: { max_zone_name_len: 16, max_channels_per_zone: 64 },
+            cpsFiles: {
+              radio_id: { filename: "radioid.CSV", columns: ["No.", "Radio ID", "Name"] },
+              talkgroups: { filename: "talkgroups.CSV", columns: ["No.", "Radio ID", "Name", "Call Type", "Call Alert"] },
+              channel: { filename: "channel.CSV", columns: [...BTECH_DMR6X2_CHANNEL_COLUMNS] },
+              zones: { filename: "zones.CSV", columns: ["No.", "Zone Name", "Zone Channel Member", "A Channel", "B Channel"] },
+            },
+          },
+        }),
+      });
+      expect(saveCustomMultiRes.status).toBe(200);
+      const savedMultiSpec = ws.radioMgr.getRadio("custom_multi_cps")!;
+      expect(Object.keys(savedMultiSpec.dmr?.cpsFiles || {})).toEqual(["radio_id", "talkgroups", "channel", "zones"]);
+      const customSubsetBundle = exportDmrCpsBundle(rtChannels, savedMultiSpec, { format: "BTECH_CPS", baseFilename: "subset" });
+      expect(customSubsetBundle.files.map((f) => f.role)).toEqual(["radio_id", "talkgroups", "channels", "zones"]);
+    });
+
+    it("supports per-radio csvLineEnding and global Preferences CSV line-ending override across all exporters", async () => {
+      const ws = new WebWorkspace({ baseDir: tmpDir, loadPersistedSession: false, offlineOnly: true });
+      const router = new ApiRouter(ws, "0.7.0");
+      const callApi = async (method: string, pathname: string, body?: unknown) =>
+        router.handle({
+          method,
+          pathname,
+          query: new URLSearchParams(),
+          bodyText: body !== undefined ? JSON.stringify(body) : undefined,
+        });
+
+      const btechCpsSpec = ws.radioMgr.getRadio("btech_dmr6x2")!;
+      const rtSpec = ws.radioMgr.getRadio("wouxun_kg_uv980p")!;
+      expect(btechCpsSpec.csvLineEnding).toBe("CRLF");
+
+      // Precedence: explicit override > radio spec > format default
+      expect(resolveCsvLineEnding({ spec: btechCpsSpec, formatType: "BTECH_CPS" })).toBe("\r\n");
+      expect(resolveCsvLineEnding({ spec: btechCpsSpec, formatType: "BTECH_CPS", lineEnding: "LF" })).toBe("\n");
+      expect(resolveCsvLineEnding({ spec: rtSpec, formatType: "RT_SYSTEMS" })).toBe("\n");
+      expect(resolveCsvLineEnding({ spec: rtSpec, formatType: "RT_SYSTEMS", lineEnding: "CRLF" })).toBe("\r\n");
+      expect(resolveCsvLineEnding({ spec: { ...rtSpec, csvLineEnding: "CRLF" }, formatType: "CHIRP" })).toBe("\r\n");
+      expect(resolveCsvLineEnding({ spec: { ...rtSpec, csvLineEnding: "CRLF" }, formatType: "CHIRP", lineEnding: "LF" })).toBe("\n");
+
+      // YAML schema validation & preferences normalization
+      const validSpec = validateRadioSpec({
+        id: "test_crlf_radio",
+        brand: "Test",
+        model: "CRLF-1",
+        programmerType: "RT_SYSTEMS",
+        csvLineEnding: "crlf",
+      });
+      expect(validSpec.csvLineEnding).toBe("CRLF");
+      const autoSpec = validateRadioSpec({
+        id: "test_auto_radio",
+        brand: "Test",
+        model: "AUTO-1",
+        programmerType: "CHIRP",
+        csvLineEnding: "AUTO",
+      });
+      expect(autoSpec.csvLineEnding).toBeUndefined();
+      let badLeErr: unknown = null;
+      try {
+        validateRadioSpec({
+          id: "test_bad_le",
+          brand: "Test",
+          model: "BAD-1",
+          csvLineEnding: "CR",
+        });
+      } catch (err) {
+        badLeErr = err;
+      }
+      expect(badLeErr).toBeInstanceOf(Error);
+      expect(String((badLeErr as { issues?: string[] })?.issues?.join(" ") ?? "")).toMatch(/csvLineEnding/i);
+
+      expect(defaultUserPreferences().csvLineEnding).toBe("AUTO");
+      expect(normalizeUserPreferences({ csvLineEnding: "crlf" }).csvLineEnding).toBe("CRLF");
+      expect(normalizeUserPreferences({ csvLineEnding: "lf" }).csvLineEnding).toBe("LF");
+      expect(normalizeUserPreferences({ csvLineEnding: "invalid" }).csvLineEnding).toBe("AUTO");
+
+      // Direct exporter overrides (RT Systems / CHIRP / Generic / OpenGD77 / BTECH bundle)
+      const sampleCh = [
+        createRadioChannel({
+          number: 1,
+          name: "W5ETX",
+          rxFreq: 147.2,
+          txFreq: 147.8,
+          offset: 0.6,
+          offsetDir: "+",
+          mode: "FM",
+          zoneName: "2m FM",
+        }),
+      ];
+      const rtCrlf = exportCodeplugCsv(sampleCh, rtSpec, "RT_SYSTEMS", { lineEnding: "CRLF" });
+      expect(rtCrlf.endsWith("\r\n")).toBe(true);
+      expect(rtCrlf.replace(/\r\n/g, "")).not.toContain("\n");
+
+      const chirpCrlf = exportCodeplugCsv(sampleCh, { ...rtSpec, csvLineEnding: "CRLF" }, "CHIRP");
+      expect(chirpCrlf.endsWith("\r\n")).toBe(true);
+      expect(chirpCrlf.replace(/\r\n/g, "")).not.toContain("\n");
+
+      const btechLfOverride = exportDmrCpsBundle(sampleCh, btechCpsSpec, {
+        format: "BTECH_CPS",
+        baseFilename: "lf_override",
+        lineEnding: "LF",
+      });
+      for (const f of btechLfOverride.files) {
+        expect(f.csvContent).not.toContain("\r\n");
+        expect(f.csvContent.endsWith("\n")).toBe(true);
+      }
+
+      // Radio Manager API persistence of csvLineEnding (CRLF -> AUTO)
+      const saveRadRes = await callApi("POST", "/api/radios", {
+        id: "custom_crlf_radio",
+        brand: "AnyTone",
+        model: "AT-D878UV",
+        programmerType: "CHIRP",
+        csvLineEnding: "CRLF",
+        maxChannels: 4000,
+        maxNameLength: 16,
+        supportedBands: ["2m", "70cm"],
+        supportedModes: ["FM", "DMR"],
+      });
+      expect(saveRadRes.status).toBe(200);
+      expect(ws.radioMgr.getRadio("custom_crlf_radio")?.csvLineEnding).toBe("CRLF");
+
+      // Generate a plan on that radio & verify /api/codeplug/export honors per-radio CRLF when pref is AUTO
+      const genRes = await callApi("POST", "/api/plan/generate", {
+        mode: "PROXIMITY_SEARCH",
+        center_location: "Tyler, TX",
+        radius_miles: 25,
+        radio_id: "custom_crlf_radio",
+      });
+      expect(genRes.status).toBe(200);
+
+      const expAutoRes = await callApi("POST", "/api/codeplug/export", {
+        programmer_type: "CHIRP",
+        filename: "auto_radio_crlf.csv",
+      });
+      expect(expAutoRes.status).toBe(200);
+      expect(String(expAutoRes.body).endsWith("\r\n")).toBe(true);
+      expect(String(expAutoRes.body).replace(/\r\n/g, "")).not.toContain("\n");
+
+      // Preferences global override to LF overrides per-radio CRLF
+      const prefLfRes = await callApi("PUT", "/api/preferences", { csvLineEnding: "LF" });
+      expect(prefLfRes.status).toBe(200);
+      expect(JSON.parse(String(prefLfRes.body)).preferences.csvLineEnding).toBe("LF");
+
+      const expLfRes = await callApi("POST", "/api/codeplug/export", {
+        programmer_type: "CHIRP",
+        filename: "global_lf.csv",
+      });
+      expect(expLfRes.status).toBe(200);
+      expect(String(expLfRes.body)).not.toContain("\r\n");
+      expect(String(expLfRes.body).endsWith("\n")).toBe(true);
+
+      // Reset radio back to AUTO clears csvLineEnding
+      const resetRadRes = await callApi("POST", "/api/radios", {
+        id: "custom_crlf_radio",
+        brand: "AnyTone",
+        model: "AT-D878UV",
+        programmerType: "CHIRP",
+        csvLineEnding: "AUTO",
+        maxChannels: 4000,
+        maxNameLength: 16,
+        supportedBands: ["2m", "70cm"],
+        supportedModes: ["FM", "DMR"],
+      });
+      expect(resetRadRes.status).toBe(200);
+      expect(ws.radioMgr.getRadio("custom_crlf_radio")?.csvLineEnding).toBeUndefined();
     });
   });
 });

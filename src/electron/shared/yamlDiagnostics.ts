@@ -31,6 +31,7 @@ import {
   ChannelTableColumnKey,
   ChannelTableColumnsConfig,
   CirExportFieldKey,
+  CsvLineEnding,
   CustomColumnMapping,
   DEFAULT_PANEL_LAYOUT,
   PresetTemplateFile,
@@ -324,6 +325,16 @@ export function validateRadioSpec(raw: Record<string, unknown>, sourceLabel?: st
     issues.push(`Field 'programmerType' must be one of: CHIRP, RT_SYSTEMS, VENDOR_CPS, GENERIC_CSV (got '${programmerType}').`);
   }
 
+  let csvLineEnding: CsvLineEnding | undefined;
+  if (raw.csvLineEnding !== undefined && raw.csvLineEnding !== null && String(raw.csvLineEnding).trim() !== "") {
+    const leRaw = asString(raw.csvLineEnding).toUpperCase();
+    if (leRaw === "AUTO" || leRaw === "CRLF" || leRaw === "LF") {
+      if (leRaw !== "AUTO") csvLineEnding = leRaw;
+    } else {
+      issues.push(`Field 'csvLineEnding' must be one of: AUTO, CRLF, LF (got '${leRaw}').`);
+    }
+  }
+
   const columns = raw.columns !== undefined ? asStringArray(raw.columns) : [];
 
   let columnMappings: CustomColumnMapping[] | undefined;
@@ -430,6 +441,7 @@ export function validateRadioSpec(raw: Record<string, unknown>, sourceLabel?: st
     supportedBands,
     supportedModes,
     programmerType,
+    ...(csvLineEnding ? { csvLineEnding } : {}),
     columns,
   };
   if (columnMappings && columnMappings.length > 0) {
@@ -440,6 +452,7 @@ export function validateRadioSpec(raw: Record<string, unknown>, sourceLabel?: st
   }
   if (raw.dmr && typeof raw.dmr === "object" && !Array.isArray(raw.dmr)) {
     const rawDmr = raw.dmr as Record<string, unknown>;
+    const parsedDmr: NonNullable<TargetRadioSpec["dmr"]> = {};
     if (rawDmr.limits && typeof rawDmr.limits === "object" && !Array.isArray(rawDmr.limits)) {
       const lim = rawDmr.limits as Record<string, unknown>;
       const maxZoneNameLen = asNumber(lim.max_zone_name_len ?? lim.maxZoneNameLen);
@@ -452,8 +465,42 @@ export function validateRadioSpec(raw: Record<string, unknown>, sourceLabel?: st
         parsedLimits.max_channels_per_zone = Math.round(maxChPerZone);
       }
       if (Object.keys(parsedLimits).length > 0) {
-        validated.dmr = { limits: parsedLimits };
+        parsedDmr.limits = parsedLimits;
       }
+    }
+    const rawCpsFiles = rawDmr.cpsFiles ?? rawDmr.cps_files;
+    if (rawCpsFiles && typeof rawCpsFiles === "object" && !Array.isArray(rawCpsFiles)) {
+      const cpsObj = rawCpsFiles as Record<string, unknown>;
+      const allowedKeys = [
+        "radio_id",
+        "talkgroups",
+        "rx_groups",
+        "channel",
+        "zones",
+        "scan_list",
+        "analog_address",
+        "digital_address",
+      ] as const;
+      const parsedCps: NonNullable<NonNullable<TargetRadioSpec["dmr"]>["cpsFiles"]> = {};
+      for (const key of allowedKeys) {
+        const entry = cpsObj[key];
+        if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+          const eObj = entry as Record<string, unknown>;
+          const cols = Array.isArray(eObj.columns)
+            ? eObj.columns.map((c) => asString(c)).filter(Boolean)
+            : [];
+          if (cols.length > 0) {
+            const fname = asString(eObj.filename);
+            parsedCps[key] = fname ? { filename: fname, columns: cols } : { columns: cols };
+          }
+        }
+      }
+      if (Object.keys(parsedCps).length > 0) {
+        parsedDmr.cpsFiles = parsedCps;
+      }
+    }
+    if (Object.keys(parsedDmr).length > 0) {
+      validated.dmr = parsedDmr;
     }
   }
   return validated;
@@ -850,6 +897,7 @@ export function defaultUserPreferences(): UserPreferences {
     defaultDstarDvCode: 0,
     defaultDstarPresets: DEFAULT_DSTAR_PRESETS,
     defaultExportsDir: "",
+    csvLineEnding: "AUTO",
     cacheDir: "",
     channelTableColumns: sanitizeChannelTableColumns(DEFAULT_CHANNEL_TABLE_COLUMNS),
     webPort: 8000,
@@ -1029,6 +1077,9 @@ export function normalizeUserPreferences(raw: Record<string, unknown>): UserPref
   const rawPresetsStr = typeof raw.defaultDstarPresets === "string" ? raw.defaultDstarPresets.replace(/[\r\n]+/g, " ") : "";
   const defaultDstarPresets = rawPresetsStr.trim() ? rawPresetsStr : base.defaultDstarPresets!;
   const defaultExportsDir = asString(raw.defaultExportsDir ?? "");
+  const csvLineEndingRaw = asString(raw.csvLineEnding ?? raw.csv_line_ending ?? base.csvLineEnding).toUpperCase();
+  const csvLineEnding: CsvLineEnding =
+    csvLineEndingRaw === "CRLF" ? "CRLF" : csvLineEndingRaw === "LF" ? "LF" : "AUTO";
   const cacheDir = asString(raw.cacheDir ?? raw.cache_dir ?? "");
 
   const operatorQth = asString(raw.operatorQth ?? base.operatorQth);
@@ -1089,6 +1140,7 @@ export function normalizeUserPreferences(raw: Record<string, unknown>): UserPref
     defaultDstarDvCode,
     defaultDstarPresets,
     defaultExportsDir,
+    csvLineEnding,
     cacheDir,
     channelTableColumns: sanitizeChannelTableColumns(raw.channelTableColumns ?? base.channelTableColumns),
     webPort,

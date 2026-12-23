@@ -868,6 +868,7 @@ export class ApiRouter {
       defaultDstarPresets: prefs.defaultDstarPresets || DEFAULT_DSTAR_PRESETS,
       dstarPresets: parseDstarPresets(prefs.defaultDstarPresets),
       defaultExportsDir: prefs.defaultExportsDir || "",
+      csvLineEnding: prefs.csvLineEnding || "AUTO",
       cacheDir: prefs.cacheDir || "",
       effectiveCacheDir: getCacheDir(this.workspace.baseDir, prefs.cacheDir),
       channelTableColumns: sanitizeChannelTableColumns(prefs.channelTableColumns),
@@ -1301,6 +1302,11 @@ export class ApiRouter {
         }
         if (body.defaultExportsDir !== undefined && body.defaultExportsDir !== null) {
           nextPrefs.defaultExportsDir = cleanSingleLine(body.defaultExportsDir, 400);
+        }
+        const lineEndingInput = body.csvLineEnding ?? body.csv_line_ending;
+        if (lineEndingInput !== undefined && lineEndingInput !== null) {
+          const leUp = cleanSingleLine(lineEndingInput, 16).toUpperCase();
+          nextPrefs.csvLineEnding = leUp === "CRLF" ? "CRLF" : leUp === "LF" ? "LF" : "AUTO";
         }
         const cacheDirInput = body.cacheDir ?? body.cache_dir;
         if (cacheDirInput !== undefined && cacheDirInput !== null) {
@@ -3362,14 +3368,27 @@ export class ApiRouter {
     if (!sess.codeplug || !sess.radio_spec) {
       throw new ApiError(400, "No active codeplug to export.");
     }
-    const format = cleanSingleLine(body.format ?? "BTECH_CPS", 32).toUpperCase() || "BTECH_CPS";
+    const defaultFormat =
+      (sess.radio_spec.programmerType || "").toUpperCase() === "RT_SYSTEMS" ? "RT_SYSTEMS" : "BTECH_CPS";
+    const format = cleanSingleLine(body.format ?? defaultFormat, 32).toUpperCase() || defaultFormat;
     const baseFilename = cleanSingleLine(body.filename ?? sess.codeplug.name ?? "dmr_codeplug", 140) || "dmr_codeplug";
     const downloadZip = body.download_zip === true || body.downloadZip === true;
+    const prefs = this.workspace.prefsMgr.preferences;
+
+    const lineEndingOverride = cleanSingleLine(body.line_ending ?? body.lineEnding ?? "", 16).toUpperCase();
+    const effectiveLineEnding =
+      lineEndingOverride === "CRLF" || lineEndingOverride === "LF" || lineEndingOverride === "AUTO"
+        ? lineEndingOverride
+        : prefs.csvLineEnding || "AUTO";
 
     const bundle = exportDmrCpsBundle(sess.codeplug.channels, sess.radio_spec, {
       format,
       baseFilename,
       resolutions: sess.dmr_resolutions,
+      primaryDmrId: prefs.primaryDmrId,
+      radioIdName: prefs.callsign || "My Radio",
+      radioIdComment: prefs.operatorName || "",
+      lineEnding: effectiveLineEnding,
     });
 
     // Best-effort archive of individual CSVs into configured exports directory
@@ -3389,7 +3408,8 @@ export class ApiRouter {
 
     if (downloadZip) {
       const zipBuf = await createDmrCpsBundleZipBytes(bundle);
-      const zipName = sanitizeFilename(`${baseFilename.replace(/\.(csv|zip)$/i, "")}_${bundle.format.toLowerCase()}.zip`, "dmr_bundle.zip");
+      const cleanStem = baseFilename.replace(/(?:_(?:btech_cps|rt_systems|opengd77))?\.(csv|zip)$/i, "");
+      const zipName = sanitizeFilename(`${cleanStem}_${bundle.format.toLowerCase()}.zip`, "dmr_bundle.zip");
       return {
         status: 200,
         headers: {
@@ -3836,7 +3856,16 @@ export class ApiRouter {
     const safeName = sanitizeFilename(rawName, "codeplug.csv");
 
     const programmer = cleanSingleLine(body.programmer_type ?? "CHIRP", 32).toUpperCase() || "CHIRP";
-    const csvContent = exportCodeplugCsv(sess.codeplug.channels, sess.radio_spec, programmer);
+    const prefs = this.workspace.prefsMgr.preferences;
+    const lineEndingOverride = cleanSingleLine(body.line_ending ?? body.lineEnding ?? "", 16).toUpperCase();
+    const effectiveLineEnding =
+      lineEndingOverride === "CRLF" || lineEndingOverride === "LF" || lineEndingOverride === "AUTO"
+        ? lineEndingOverride
+        : prefs.csvLineEnding || "AUTO";
+    const csvContent = exportCodeplugCsv(sess.codeplug.channels, sess.radio_spec, programmer, {
+      radioIdName: prefs.callsign || "My Radio",
+      lineEnding: effectiveLineEnding,
+    });
 
     // Best-effort archive copy into configured or local exports/ dir
     try {
@@ -3866,7 +3895,16 @@ export class ApiRouter {
     const safeName = sanitizeFilename(rawName, "codeplug.csv");
 
     const programmer = cleanSingleLine(body.programmer_type ?? "RT_SYSTEMS", 32).toUpperCase() || "RT_SYSTEMS";
-    const files = exportCodeplugCsvByBand(sess.codeplug.channels, sess.radio_spec, programmer, safeName);
+    const prefs = this.workspace.prefsMgr.preferences;
+    const lineEndingOverride = cleanSingleLine(body.line_ending ?? body.lineEnding ?? "", 16).toUpperCase();
+    const effectiveLineEnding =
+      lineEndingOverride === "CRLF" || lineEndingOverride === "LF" || lineEndingOverride === "AUTO"
+        ? lineEndingOverride
+        : prefs.csvLineEnding || "AUTO";
+    const files = exportCodeplugCsvByBand(sess.codeplug.channels, sess.radio_spec, programmer, safeName, {
+      radioIdName: prefs.callsign || "My Radio",
+      lineEnding: effectiveLineEnding,
+    });
     if (files.length === 0) {
       throw new ApiError(400, "Active codeplug has no channels to export.");
     }
@@ -4391,6 +4429,65 @@ export class ApiRouter {
     const model = cleanSingleLine(body.model ?? "", 64);
     if (!brand || !model) throw new ApiError(400, "Brand and model are required.");
 
+    let dmrConfig: TargetRadioSpec["dmr"] = existingRadio?.dmr ? { ...existingRadio.dmr } : undefined;
+    if (body.dmr && typeof body.dmr === "object" && !Array.isArray(body.dmr)) {
+      const rawDmr = body.dmr as Record<string, unknown>;
+      const nextDmr: NonNullable<TargetRadioSpec["dmr"]> = {};
+      if (rawDmr.limits && typeof rawDmr.limits === "object" && !Array.isArray(rawDmr.limits)) {
+        const lim = rawDmr.limits as Record<string, unknown>;
+        const maxZoneNameLen = Number(lim.max_zone_name_len ?? lim.maxZoneNameLen);
+        const maxChPerZone = Number(lim.max_channels_per_zone ?? lim.maxChannelsPerZone);
+        const parsedLimits: { max_zone_name_len?: number; max_channels_per_zone?: number } = {};
+        if (Number.isFinite(maxZoneNameLen) && maxZoneNameLen >= 4 && maxZoneNameLen <= 64) {
+          parsedLimits.max_zone_name_len = Math.round(maxZoneNameLen);
+        }
+        if (Number.isFinite(maxChPerZone) && maxChPerZone >= 1 && maxChPerZone <= 4000) {
+          parsedLimits.max_channels_per_zone = Math.round(maxChPerZone);
+        }
+        if (Object.keys(parsedLimits).length > 0) nextDmr.limits = parsedLimits;
+      } else if (existingRadio?.dmr?.limits) {
+        nextDmr.limits = { ...existingRadio.dmr.limits };
+      }
+
+      const rawCpsFiles = rawDmr.cpsFiles ?? rawDmr.cps_files;
+      if (rawCpsFiles && typeof rawCpsFiles === "object" && !Array.isArray(rawCpsFiles)) {
+        const cpsObj = rawCpsFiles as Record<string, unknown>;
+        const allowedKeys = [
+          "radio_id",
+          "talkgroups",
+          "rx_groups",
+          "channel",
+          "zones",
+          "scan_list",
+          "analog_address",
+          "digital_address",
+        ] as const;
+        const parsedCps: NonNullable<NonNullable<TargetRadioSpec["dmr"]>["cpsFiles"]> = {};
+        for (const key of allowedKeys) {
+          const entry = cpsObj[key];
+          if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+            const eObj = entry as Record<string, unknown>;
+            const cols = Array.isArray(eObj.columns)
+              ? eObj.columns.map((c) => cleanSingleLine(c, 80)).filter(Boolean)
+              : [];
+            if (cols.length > 0) {
+              const fname = cleanSingleLine(eObj.filename ?? "", 80);
+              parsedCps[key] = fname ? { filename: fname, columns: cols } : { columns: cols };
+            }
+          }
+        }
+        if (Object.keys(parsedCps).length > 0) nextDmr.cpsFiles = parsedCps;
+      }
+      dmrConfig = Object.keys(nextDmr).length > 0 ? nextDmr : undefined;
+    }
+
+    const rawRadioLineEnding = cleanSingleLine(
+      body.csvLineEnding ?? body.csv_line_ending ?? existingRadio?.csvLineEnding ?? "",
+      16,
+    ).toUpperCase();
+    const radioCsvLineEnding =
+      rawRadioLineEnding === "CRLF" ? "CRLF" : rawRadioLineEnding === "LF" ? "LF" : undefined;
+
     const spec: TargetRadioSpec = {
       id: cleanId,
       brand,
@@ -4400,16 +4497,23 @@ export class ApiRouter {
       maxChannels: Math.max(1, Math.min(10000, Math.round(Number(body.maxChannels ?? 128) || 128))),
       maxNameLength: Math.max(1, Math.min(32, Math.round(Number(body.maxNameLength ?? 8) || 8))),
       programmerType: cleanSingleLine(body.programmerType ?? "RT_SYSTEMS", 32).toUpperCase() || "RT_SYSTEMS",
+      ...(radioCsvLineEnding ? { csvLineEnding: radioCsvLineEnding } : {}),
       allowDots: body.allowDots !== undefined ? Boolean(body.allowDots) : true,
       allowSpaces: body.allowSpaces !== undefined ? Boolean(body.allowSpaces) : true,
       allowedSpecialChars: existingRadio?.allowedSpecialChars || " -_./#",
       supportedBands: bands.length > 0 ? bands : ["2m", "70cm", "WX"],
       supportedModes: modes.length > 0 ? modes : ["FM"],
-      columns: columnMappings && columnMappings.length > 0 ? columnMappings.map((m) => m.header) : existingCols,
+      columns:
+        columnMappings && columnMappings.length > 0
+          ? columnMappings.map((m) => m.header)
+          : dmrConfig?.cpsFiles?.channel?.columns?.length
+            ? [...dmrConfig.cpsFiles.channel.columns]
+            : existingCols,
       ...(columnMappings && columnMappings.length > 0 ? { columnMappings } : {}),
       ...(existingRadio?.bandMemoryBanks && body.bandMemoryBanks === undefined
         ? { bandMemoryBanks: existingRadio.bandMemoryBanks }
         : {}),
+      ...(dmrConfig ? { dmr: dmrConfig } : {}),
     };
 
     this.workspace.radioMgr.saveUserRadio(spec);

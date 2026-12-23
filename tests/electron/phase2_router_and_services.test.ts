@@ -399,7 +399,8 @@ describe("Phase 2: ApiRouter Full Parity, Hand-Edit YAML & Backup/Restore", () =
       bodyText: JSON.stringify({ programmer_type: "VENDOR_CPS", filename: "custom_cps.csv" }),
     });
     expect(cpsExp.status).toBe(200);
-    const cpsFirstLines = String(cpsExp.body).trim().split("\n");
+    expect(String(cpsExp.body).endsWith("\r\n")).toBe(true);
+    const cpsFirstLines = String(cpsExp.body).trim().split(/\r?\n/);
     expect(cpsFirstLines[0]).toBe("Slot,Ch Name,RX,PowerCode,Bank");
     expect(cpsFirstLines[1]).toContain(",TRAVEL");
     await apiJson("DELETE", "/api/radios/custom_cps_rig");

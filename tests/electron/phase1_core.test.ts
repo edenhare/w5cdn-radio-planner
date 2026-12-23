@@ -450,7 +450,8 @@ describe("Phase 1: NameCondenser, Engines, Providers & Exporters", () => {
       ],
     };
     const cpsCsv = exportCodeplugCsv([ch1, ch2], cpsSpec, "VENDOR_CPS");
-    const cpsLines = cpsCsv.trim().split("\n");
+    expect(cpsCsv.endsWith("\r\n")).toBe(true);
+    const cpsLines = cpsCsv.trim().split(/\r?\n/);
     expect(cpsLines[0]).toBe("Ch#,Label,RX MHz,TX MHz,Pwr,TX Tone,Zone,Notes");
     expect(cpsLines[1]).toBe(`1,Tyler 7.20,147.2000,147.8000,H,136.5,EastTX,"'=SUM(1,2) Test"`);
     expect(cpsLines[2]).toContain("2,DMR Local,444.5000,449.5000,H,D023N,EastTX,");

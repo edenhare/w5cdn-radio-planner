@@ -176,6 +176,31 @@ export function normalizeSimplexHotspotSlot(_slot: number | null | undefined): 2
 }
 
 /**
+ * Returns true if a channel belongs to the Personal Hotspot (`My Hotspot`),
+ * even when assigned to multiple zones (e.g. `"My Hotspot; Local"`).
+ */
+export function isHotspotChannel(ch: RadioChannel): boolean {
+  const zones = parseChannelZones(ch.zoneName);
+  if (zones.some((z) => z.toLowerCase() === HOTSPOT_ZONE_NAME.toLowerCase())) {
+    return true;
+  }
+  const rxGrp = (ch.rxGroupList || "").toLowerCase();
+  if (rxGrp.includes("hotspot")) return true;
+  const cmt = (ch.comment || "").toLowerCase();
+  if (cmt.includes("hotspot")) return true;
+  return false;
+}
+
+/**
+ * Returns true if a channel is a simplex hotspot channel (same RX/TX frequency or `offsetDir === "off"`).
+ * Simplex DMR hotspots always operate on Time Slot 2 (`My Hotspot TS2`).
+ */
+export function isSimplexHotspotChannel(ch: RadioChannel): boolean {
+  if (!isHotspotChannel(ch)) return false;
+  return Math.abs(ch.txFreq - ch.rxFreq) < 1e-5 || ch.offsetDir === "off";
+}
+
+/**
  * Applies an optional WPSD/Pi-Star DMRGateway numeric rewrite prefix for a talkgroup's network.
  * Example: network `"TGIF"` with prefix `"7"` and TG `31665` -> `731665`.
  */
@@ -548,42 +573,59 @@ export function buildDmrArtifactsFromChannels(
   radioSpec?: TargetRadioSpec | null,
 ): DmrCodeplugArtifacts {
   const contactById = new Map<number, DmrTalkgroupContact>();
-  const rxGroupMap = new Map<string, Set<string>>();
+  const rxGroupMap = new Map<string, { name: string; items: Array<{ name: string; id: number }> }>();
+  const rxGroupSeen = new Map<string, Set<string>>();
 
   const { channels: finalizedChannels, zones } = finalizeDmrZones(channels, radioSpec);
 
   for (const ch of finalizedChannels) {
-    if ((ch.mode || "").toUpperCase() !== "DMR") continue;
+    const modeUp = (ch.mode || "").toUpperCase();
+    if (modeUp !== "DMR" && modeUp !== "DIGITAL" && ch.colorCode === null) continue;
 
-    const tgNum = Number(ch.dmrId);
-    const contactName = cleanSingleLine(ch.contact || (Number.isFinite(tgNum) && tgNum > 0 ? `TG ${tgNum}` : "Local 9"), 48);
-    if (Number.isFinite(tgNum) && tgNum > 0) {
-      const id = Math.round(tgNum);
-      const callType = resolveTalkgroupCallType(id, ch.dmrCallType);
-      const existing = contactById.get(id);
-      if (!existing) {
-        contactById.set(id, { id, name: contactName, callType });
-      } else if (callType === "Private" && existing.callType !== "Private") {
+    const rawTg = Number(ch.dmrId);
+    const id = Number.isFinite(rawTg) && rawTg > 0 ? Math.round(rawTg) : 9;
+    const rawContactName = cleanSingleLine(
+      ch.contact || (Number.isFinite(rawTg) && rawTg > 0 ? `TG ${id}` : "Local 9"),
+      48,
+    );
+    const callType = resolveTalkgroupCallType(id, ch.dmrCallType);
+    let canonicalContactName = rawContactName;
+    const existing = contactById.get(id);
+    if (!existing) {
+      contactById.set(id, { id, name: rawContactName, callType });
+    } else {
+      canonicalContactName = existing.name;
+      if (callType === "Private" && existing.callType !== "Private") {
         contactById.set(id, { ...existing, callType: "Private" });
       }
     }
 
-    const ts: 1 | 2 = ch.timeSlot === 2 ? 2 : 1;
-    const rxGroupName = cleanSingleLine(
-      ch.rxGroupList || buildRxGroupListName(ch.callsign || ch.zoneName || "DMR", ts),
-      16,
-    );
+    const simplexHotspot = isSimplexHotspotChannel(ch);
+    const ts: 1 | 2 = simplexHotspot ? 2 : ch.timeSlot === 2 ? 2 : 1;
+    const rawRxGroup =
+      simplexHotspot && (!ch.rxGroupList || /\bTS1$/i.test(ch.rxGroupList.trim()))
+        ? HOTSPOT_RX_GROUP_NAME
+        : ch.rxGroupList || buildRxGroupListName(ch.callsign || ch.zoneName || "DMR", ts);
+    const rxGroupName = cleanSingleLine(rawRxGroup, 16);
     if (rxGroupName) {
-      const members = rxGroupMap.get(rxGroupName) ?? new Set<string>();
-      members.add(contactName);
-      rxGroupMap.set(rxGroupName, members);
+      const rxGroupKey = rxGroupName.toLowerCase();
+      const seen = rxGroupSeen.get(rxGroupKey) ?? new Set<string>();
+      const entry = rxGroupMap.get(rxGroupKey) ?? { name: rxGroupName, items: [] };
+      const dedupKey = `${id}|${canonicalContactName.toLowerCase()}`;
+      if (!seen.has(dedupKey)) {
+        seen.add(dedupKey);
+        entry.items.push({ name: canonicalContactName, id });
+      }
+      rxGroupSeen.set(rxGroupKey, seen);
+      rxGroupMap.set(rxGroupKey, entry);
     }
   }
 
   const contacts = Array.from(contactById.values()).sort((a, b) => a.id - b.id);
-  const rxGroupLists: DmrRxGroupList[] = Array.from(rxGroupMap.entries()).map(([name, set]) => ({
+  const rxGroupLists: DmrRxGroupList[] = Array.from(rxGroupMap.values()).map(({ name, items }) => ({
     name,
-    contacts: Array.from(set),
+    contacts: items.map((i) => i.name),
+    contactIds: items.map((i) => i.id),
   }));
 
   return {
@@ -616,7 +658,7 @@ export function collapseExpandedDmrRepeaters(channels: RadioChannel[]): RadioCha
   const out: RadioChannel[] = [];
   const seenRepeaterKeys = new Set<string>();
   for (const ch of channels) {
-    if ((ch.mode || "").toUpperCase() !== "DMR" || ch.zoneName === HOTSPOT_ZONE_NAME) {
+    if ((ch.mode || "").toUpperCase() !== "DMR" || isHotspotChannel(ch)) {
       out.push(ch);
       continue;
     }
@@ -644,7 +686,7 @@ export function matchesDmrOverrideEntry(
   entry: { id?: string; callsign: string; output_freq: number },
   originalKey?: string,
 ): boolean {
-  if ((ch.mode || "").toUpperCase() !== "DMR" || ch.zoneName === HOTSPOT_ZONE_NAME) {
+  if ((ch.mode || "").toUpperCase() !== "DMR" || isHotspotChannel(ch)) {
     return false;
   }
   const chId = String(ch.dmrRepeaterId || "").replace(/\D+/g, "");
@@ -687,8 +729,14 @@ export async function expandDmrChannelsWithArtifacts(
   let expandedRepeaterCount = 0;
 
   for (const ch of baseChannels) {
-    if ((ch.mode || "").toUpperCase() !== "DMR" || ch.zoneName === HOTSPOT_ZONE_NAME) {
-      expanded.push(ch);
+    if ((ch.mode || "").toUpperCase() !== "DMR" || isHotspotChannel(ch)) {
+      if (isSimplexHotspotChannel(ch)) {
+        const cleanRxGrp =
+          !ch.rxGroupList || /\bTS1$/i.test(ch.rxGroupList.trim()) ? HOTSPOT_RX_GROUP_NAME : ch.rxGroupList;
+        expanded.push({ ...ch, timeSlot: 2, rxGroupList: cleanRxGrp });
+      } else {
+        expanded.push(ch);
+      }
       continue;
     }
 
@@ -812,7 +860,8 @@ export async function syncHotspotChannels(opts: HotspotSyncOptions): Promise<Hot
   const txFreq = Number.isFinite(rawTx) && rawTx >= 144 && rawTx <= 450 ? Number(rawTx.toFixed(5)) : rxFreq;
   const diff = txFreq - rxFreq;
   const offset = Number(Math.abs(diff).toFixed(5));
-  const offsetDir = mode === "simplex" || offset < 1e-5 ? "off" : diff > 0 ? "+" : "-";
+  const isSimplexRf = mode === "simplex" || offset < 1e-5;
+  const offsetDir = isSimplexRf ? "off" : diff > 0 ? "+" : "-";
   const colorCode =
     Number.isFinite(opts.colorCode) && opts.colorCode >= 0 && opts.colorCode <= 15 ? Math.round(opts.colorCode) : 1;
   const primaryDmrId = opts.primaryDmrId ? cleanSingleLine(opts.primaryDmrId, 16) : null;
@@ -823,7 +872,7 @@ export async function syncHotspotChannels(opts: HotspotSyncOptions): Promise<Hot
   if (opts.network === "TGIF") {
     const tgifRes = await opts.tgifClient.fetchStaticTalkgroups(cleanHotspotId, opts.tgifApiKey);
     for (const pair of tgifRes.talkgroups) {
-      const ts: 1 | 2 = mode === "simplex" ? normalizeSimplexHotspotSlot(pair.slot) : pair.slot === 1 ? 1 : 2;
+      const ts: 1 | 2 = isSimplexRf ? normalizeSimplexHotspotSlot(pair.slot) : pair.slot === 1 ? 1 : 2;
       const dialedTg = applyDmrGatewayPrefix(pair.talkgroup, networkLabel, opts.networkPrefixes, opts.tgPrefix);
       talkgroups.push({
         tg: dialedTg,
@@ -861,7 +910,7 @@ export async function syncHotspotChannels(opts: HotspotSyncOptions): Promise<Hot
       );
     }
     for (const rec of bmRecords) {
-      const ts: 1 | 2 = mode === "simplex" ? normalizeSimplexHotspotSlot(rec.slot) : rec.slot === 1 ? 1 : 2;
+      const ts: 1 | 2 = isSimplexRf ? normalizeSimplexHotspotSlot(rec.slot) : rec.slot === 1 ? 1 : 2;
       const dialedTg = applyDmrGatewayPrefix(rec.talkgroup, networkLabel, opts.networkPrefixes, opts.tgPrefix);
       talkgroups.push({
         tg: dialedTg,
@@ -880,7 +929,7 @@ export async function syncHotspotChannels(opts: HotspotSyncOptions): Promise<Hot
       usedFallback = true;
       const defaults = parseFallbackDmrTalkgroups(opts.defaultTalkgroupsSpec);
       for (const def of defaults) {
-        const ts: 1 | 2 = mode === "simplex" ? normalizeSimplexHotspotSlot(def.ts) : def.ts;
+        const ts: 1 | 2 = isSimplexRf ? normalizeSimplexHotspotSlot(def.ts) : def.ts;
         const dialedTg = applyDmrGatewayPrefix(def.tg, networkLabel, opts.networkPrefixes, opts.tgPrefix);
         talkgroups.push({
           ...def,
@@ -914,7 +963,7 @@ export async function syncHotspotChannels(opts: HotspotSyncOptions): Promise<Hot
   const channels: RadioChannel[] = talkgroups.map((tg, idx) => {
     const rawName = `HS ${tg.name.slice(0, 12)}`.trim();
     const chName = opts.radioSpec ? NameCondenser.condense(rawName, opts.radioSpec, false) : rawName;
-    const rxGroup = mode === "simplex" ? HOTSPOT_RX_GROUP_NAME : `My Hotspot TS${tg.ts}`.slice(0, 16);
+    const rxGroup = isSimplexRf ? HOTSPOT_RX_GROUP_NAME : `My Hotspot TS${tg.ts}`.slice(0, 16);
     return createRadioChannel({
       number: idx + 1,
       name: chName,
@@ -1031,7 +1080,8 @@ export function buildFallbackHotspotChannels(opts: {
         ? Number(Number(opts.txFreqMhz).toFixed(5))
         : rxFreq;
   const offset = Number(Math.abs(txFreq - rxFreq).toFixed(5));
-  const offsetDir = offset < 1e-5 ? "off" : txFreq > rxFreq ? "+" : "-";
+  const isSimplexRf = mode === "simplex" || offset < 1e-5;
+  const offsetDir = isSimplexRf ? "off" : txFreq > rxFreq ? "+" : "-";
   const colorCode = Number.isFinite(Number(opts.colorCode)) ? Math.max(0, Math.min(15, Math.round(Number(opts.colorCode)))) : 1;
   const cleanHotspotId = String(opts.hotspotDmrId || "").replace(/\D+/g, "");
   const primaryDmrId = opts.primaryDmrId ? cleanSingleLine(opts.primaryDmrId, 16) : null;
@@ -1042,13 +1092,13 @@ export function buildFallbackHotspotChannels(opts: {
   const fallbackTgs = parseFallbackDmrTalkgroups(opts.defaultTalkgroupsSpec).map((tg) => ({
     ...tg,
     tg: applyDmrGatewayPrefix(tg.tg, networkLabel, effectivePrefixes),
-    ts: mode === "simplex" ? normalizeSimplexHotspotSlot(tg.ts) : tg.ts,
+    ts: isSimplexRf ? normalizeSimplexHotspotSlot(tg.ts) : tg.ts,
   }));
 
   return fallbackTgs.map((tg, idx) => {
     const rawName = `HS ${tg.name.slice(0, 12)}`.trim();
     const chName = opts.radioSpec ? NameCondenser.condense(rawName, opts.radioSpec, false) : rawName;
-    const rxGroup = mode === "simplex" ? HOTSPOT_RX_GROUP_NAME : `My Hotspot TS${tg.ts}`.slice(0, 16);
+    const rxGroup = isSimplexRf ? HOTSPOT_RX_GROUP_NAME : `My Hotspot TS${tg.ts}`.slice(0, 16);
     return createRadioChannel({
       number: idx + 1,
       name: chName,

@@ -387,4 +387,43 @@ describe("UI Integrity & Offline Assets", () => {
     expect(appJs).toContain('mode: "append"');
     expect(appJs).toContain('mode: "replace"');
   });
+
+  it("ensures all fields, dropdown options, lists, tables, and buttons follow the user-selected font and font size", () => {
+    const css = fs.readFileSync(path.join(staticDir, "styles.css"), "utf-8");
+    const html = fs.readFileSync(path.join(staticDir, "index.html"), "utf-8");
+    // Global form control & dropdown popup rules inherit user-selected font family & root rem font size
+    expect(css).toContain("button, input, select, option, optgroup, textarea, datalist {");
+    expect(css).toContain("select option,\nselect optgroup {");
+    expect(css).toContain("font-family: var(--font-sans);\n  font-size: var(--font-size);");
+    expect(css).toContain(".input, .select, .textarea {\n  width: 100%;\n  font-family: var(--font-sans);\n  font-size: 1rem;");
+    expect(css).toContain("select.mono option");
+    // No hardcoded pixel font-size rules outside root variable defaults
+    const pxFontMatches = css.match(/^\s*font-size:\s*[0-9.]+px\s*;/gm) || [];
+    expect(pxFontMatches).toEqual([]);
+    // No inline font-size overrides on toggle switches or report textarea
+    expect(html).not.toMatch(/class="panel-toggle-switch"[^>]*font-size:/);
+    expect(html).not.toMatch(/id="planReportText"[^>]*font-size:/);
+  });
+
+  it("exposes Multi-File CPS Export Bundle editor controls and auto-ZIP export handling in Radio Editor & Export bar", () => {
+    const html = fs.readFileSync(path.join(staticDir, "index.html"), "utf-8");
+    const appJs = fs.readFileSync(path.join(staticDir, "app.js"), "utf-8");
+    for (const id of [
+      "radCpsFilesSection",
+      "radCpsFilesTbody",
+      "btnRadCpsImportCsv",
+      "btnRadCpsAddRow",
+      "btnRadCpsClear",
+      "radCsvLineEnding",
+      "prefCsvLineEnding",
+    ]) {
+      expect(html).toContain(`id="${id}"`);
+    }
+    expect(appJs).toContain("function createRadCpsFileRowHtml");
+    expect(appJs).toContain("function readRadCpsFilesFromDom");
+    expect(appJs).toContain("const isVendorMultiFile =");
+    expect(appJs).toContain("hasMultiFileCps");
+    expect(appJs).toContain("radCsvLineEnding");
+    expect(appJs).toContain("prefCsvLineEnding");
+  });
 });
