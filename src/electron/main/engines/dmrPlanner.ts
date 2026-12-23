@@ -565,9 +565,17 @@ export function formatDmrResolutionSummaryTable(resolutions: DmrRepeaterResoluti
   return lines.join("\n");
 }
 
+export const STANDARD_DMR_UTILITY_CONTACTS: ReadonlyArray<DmrTalkgroupContact> = [
+  { id: 4000, name: "Disconnect", callType: "Private" },
+  { id: 9990, name: "Parrot", callType: "Private" },
+];
+
 /**
  * Builds deduplicated Talkgroup Contacts, merged/overflow-safe Zones, and RX Group Lists
  * from any list of channels (explicitly excluding RadioID user contacts / `user.csv`).
+ * - Always includes standard DMR utility Private Call contacts (`4000 Disconnect`, `9990 Parrot`)
+ *   whenever the codeplug contains DMR channels so they can be dialed from the radio's Contacts menu.
+ * - Excludes `Private` Call contacts from RX Group Lists (DMR CPS RX groups only accept `Group` Calls).
  */
 export function buildDmrArtifactsFromChannels(
   channels: RadioChannel[],
@@ -579,10 +587,12 @@ export function buildDmrArtifactsFromChannels(
   const rxGroupSeen = new Map<string, Set<string>>();
 
   const { channels: finalizedChannels, zones } = finalizeDmrZones(channels, radioSpec);
+  let hasDmrChannels = false;
 
   for (const ch of finalizedChannels) {
     const modeUp = (ch.mode || "").toUpperCase();
     if (modeUp !== "DMR" && modeUp !== "DIGITAL" && ch.colorCode === null) continue;
+    hasDmrChannels = true;
 
     const rawTg = Number(ch.dmrId);
     const id = Number.isFinite(rawTg) && rawTg > 0 ? Math.round(rawTg) : 9;
@@ -592,6 +602,7 @@ export function buildDmrArtifactsFromChannels(
     );
     const callType = resolveTalkgroupCallType(id, ch.dmrCallType);
     let canonicalContactName = rawContactName;
+    let effectiveCallType = callType;
     const existing = contactById.get(id);
     if (!existing) {
       contactById.set(id, { id, name: rawContactName, callType });
@@ -599,8 +610,14 @@ export function buildDmrArtifactsFromChannels(
       canonicalContactName = existing.name;
       if (callType === "Private" && existing.callType !== "Private") {
         contactById.set(id, { ...existing, callType: "Private" });
+        effectiveCallType = "Private";
+      } else {
+        effectiveCallType = existing.callType;
       }
     }
+
+    // DMR RX Group Call Lists only accept Group Call contacts (exclude Private Calls like 9990 Parrot / 4000 Disconnect)
+    if (effectiveCallType === "Private") continue;
 
     const simplexHotspot = isSimplexHotspotChannel(ch);
     const ts: 1 | 2 = simplexHotspot ? 2 : ch.timeSlot === 2 ? 2 : 1;
@@ -620,6 +637,15 @@ export function buildDmrArtifactsFromChannels(
       }
       rxGroupSeen.set(rxGroupKey, seen);
       rxGroupMap.set(rxGroupKey, entry);
+    }
+  }
+
+  // Always include standard DMR utility Private Call contacts (4000 Disconnect, 9990 Parrot) when DMR channels exist
+  if (hasDmrChannels) {
+    for (const util of STANDARD_DMR_UTILITY_CONTACTS) {
+      if (!contactById.has(util.id)) {
+        contactById.set(util.id, { ...util });
+      }
     }
   }
 

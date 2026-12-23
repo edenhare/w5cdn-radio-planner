@@ -807,17 +807,23 @@ overrides:
       const dmrChs = res.channels.filter((c) => c.mode === "DMR");
       expect(dmrChs.every((c) => c.radioId === "3148999")).toBe(true);
 
-      // Deduplicated Talkgroup Contacts: only 9, 3100, 3148, 9990 (4 unique despite 8 DMR channels!)
+      // Deduplicated Talkgroup Contacts: 9, 3100, 3148, plus standard utility Private Calls 4000 Disconnect & 9990 Parrot
       const contactIds = res.artifacts.contacts.map((c) => c.id);
-      expect(contactIds).toEqual([9, 3100, 3148, 9990]);
+      expect(contactIds).toEqual([9, 3100, 3148, 4000, 9990]);
+      expect(res.artifacts.contacts.find((c) => c.id === 4000)).toEqual({
+        id: 4000,
+        name: "Disconnect",
+        callType: "Private",
+      });
       expect(res.artifacts.contacts.find((c) => c.id === 9990)?.callType).toBe("Private");
       expect(res.artifacts.contacts.find((c) => c.id === 3148)?.callType).toBe("Group");
 
       // Zones: 3 repeaters -> 3 zones
       expect(res.artifacts.zones.map((z) => z.name)).toEqual(["W5ETX 444.85", "W5KIL 443.40", "K5UNK 444.20"]);
-      // RX Group Lists per repeater/timeslot
+      // RX Group Lists per repeater/timeslot contain only Group Calls (Private Call 9990 Parrot excluded)
       expect(res.artifacts.rxGroupLists.some((g) => g.name === "W5ETX TS1" && g.contacts.includes("Texas Statewide"))).toBe(true);
       expect(res.artifacts.rxGroupLists.some((g) => g.name === "W5ETX TS2" && g.contacts.includes("Local 9"))).toBe(true);
+      expect(res.artifacts.rxGroupLists.some((g) => g.contacts.includes("Parrot") || g.contacts.includes("Disconnect"))).toBe(false);
 
       // Summary table includes all 3 sources & UNVERIFIED_NON_BM manual review hint
       const summary = formatDmrResolutionSummaryTable(res.artifacts.resolutions);
@@ -831,6 +837,11 @@ overrides:
       // buildDmrArtifactsFromChannels standalone consistency
       const rebuilt = buildDmrArtifactsFromChannels(res.channels, res.artifacts.resolutions, spec);
       expect(rebuilt.contacts).toEqual(res.artifacts.contacts);
+
+      // Analog-only codeplugs do not inject DMR utility contacts
+      const analogOnly = buildDmrArtifactsFromChannels([res.channels[0]!], [], spec);
+      expect(analogOnly.contacts).toEqual([]);
+      expect(analogOnly.rxGroupLists).toEqual([]);
     });
 
     it("normalizes simplex hotspot slot (0 -> 2, 1 -> 2) and syncs BrandMeister & TGIF into My Hotspot zone", async () => {
@@ -1069,10 +1080,20 @@ overrides:
       expect(btechRadioIdFile.csvContent).toContain('"No.","Radio ID","Name"');
       expect(btechRadioIdFile.csvContent).toContain('"1","3148001","My Radio"');
       const tgFile = btechBundle.files.find((f) => f.role === "talkgroups")!;
-      // TG 3148 used twice -> only 2 unique rows in talkgroups CSV!
-      expect(tgFile.rowCount).toBe(2);
+      // TG 3148 used twice -> 3 unique rows (3148 Texas Statewide, 4000 Disconnect utility, 9990 Parrot)
+      expect(tgFile.rowCount).toBe(3);
       expect(tgFile.csvContent).toContain('"3148","Texas Statewide","Group Call"');
+      expect(tgFile.csvContent).toContain('"4000","Disconnect","Private Call"');
       expect(tgFile.csvContent).toContain('"9990","Parrot","Private Call"');
+      const btechRxFile = btechBundle.files.find((f) => f.role === "rx_groups")!;
+      expect(btechRxFile.csvContent).toContain('"W5ETX TS1","Texas Statewide"');
+      expect(btechRxFile.csvContent).not.toContain("Parrot");
+      expect(btechRxFile.csvContent).not.toContain("Disconnect");
+      const btechChFile = btechBundle.files.find((f) => f.role === "channels")!;
+      const parrotRow = btechChFile.csvContent.split(/\r?\n/).find((l) => l.includes('"Tyler Parrot"'))!;
+      // Private-Call-only TS2 slot falls back to "None" RX Group List instead of dangling "W5ETX TS2"
+      expect(parrotRow).not.toContain('"W5ETX TS2"');
+      expect(parrotRow).toContain('"None"');
       const zonesFile = btechBundle.files.find((f) => f.role === "zones")!;
       expect(zonesFile.csvContent).toContain('"W5ETX 444.85","Tyler Texas|Tyler Parrot"');
 
@@ -1083,7 +1104,15 @@ overrides:
 
       const ogdBundle = exportDmrCpsBundle(channels, spec, { format: "OPENGD77" });
       expect(ogdBundle.files.map((f) => f.filename)).toEqual(["Channels.csv", "Contacts.csv", "TG_Lists.csv", "Zones.csv"]);
-      expect(ogdBundle.files.find((f) => f.filename === "Contacts.csv")!.csvContent).toContain("Parrot,9990,Private,Disabled");
+      const ogdContactsCsv = ogdBundle.files.find((f) => f.filename === "Contacts.csv")!.csvContent;
+      expect(ogdContactsCsv).toContain("Parrot,9990,Private,Disabled");
+      expect(ogdContactsCsv).toContain("Disconnect,4000,Private,Disabled");
+      const ogdTgListsCsv = ogdBundle.files.find((f) => f.filename === "TG_Lists.csv")!.csvContent;
+      expect(ogdTgListsCsv).toContain("W5ETX TS1,Texas Statewide");
+      expect(ogdTgListsCsv).not.toContain("Parrot");
+      expect(ogdTgListsCsv).not.toContain("Disconnect");
+      const ogdBundleChCsv = ogdBundle.files.find((f) => f.filename === "Channels.csv")!.csvContent;
+      expect(ogdBundleChCsv).toContain("Tyler Parrot,Digital,444.85000,449.85000,12.5,1,2,Parrot,None,3148001");
 
       // ZIP archive creation (clean native CSV filenames without long plan/path prefixes)
       const zipBytes = await createDmrCpsBundleZipBytes(btechBundle);
@@ -3008,6 +3037,8 @@ overrides:
 
       const btechTgLines = fullBtechBundle.files.find((f) => f.role === "talkgroups")!.csvContent.trim().split("\r\n");
       expect(parseQuotedRow(btechTgLines[0])).toEqual([...BTECH_TALKGROUP_COLUMNS]);
+      expect(btechTgLines.some((l) => l.includes('"4000","Disconnect","Private Call"'))).toBe(true);
+      expect(btechTgLines.some((l) => l.includes('"9990","Parrot","Private Call"'))).toBe(true);
 
       const btechChCsv = fullBtechBundle.files.find((f) => f.role === "channels")!.csvContent;
       expect(parseQuotedRow(btechChCsv.trim().split("\r\n")[0])).toEqual([...BTECH_DMR6X2_CHANNEL_COLUMNS]);
@@ -3017,7 +3048,9 @@ overrides:
       const rxLines = rxCsv.trim().split("\r\n");
       expect(parseQuotedRow(rxLines[0])).toEqual([...BTECH_RX_GROUP_COLUMNS]);
       expect(rxCsv).toContain('"1","W5DMR TS1","Texas Statewide"');
-      expect(rxCsv).toContain('"2","W5DMR TS2","Parrot"');
+      // Private Call contacts (Parrot 9990, Disconnect 4000) are excluded from RX Group Lists
+      expect(rxCsv).not.toContain("Parrot");
+      expect(rxCsv).not.toContain("Disconnect");
 
       const zCsv = fullBtechBundle.files.find((f) => f.role === "zones")!.csvContent;
       expect(parseQuotedRow(zCsv.trim().split("\r\n")[0])).toEqual([...BTECH_ZONE_COLUMNS]);
@@ -3698,12 +3731,15 @@ overrides:
       const tgLines = bundle.files.find((f) => f.role === "talkgroups")!.csvContent.trim().split("\r\n");
       expect(tgLines[0]).toBe("No.,Name,ID,Type");
       expect(tgLines).toContain("1,Texas Statewide,3148,Group Call");
-      expect(tgLines).toContain("2,Parrot,9990,Private Call");
+      expect(tgLines).toContain("2,Disconnect,4000,Private Call");
+      expect(tgLines).toContain("3,Parrot,9990,Private Call");
 
       const rxLines = bundle.files.find((f) => f.role === "rx_groups")!.csvContent.trim().split("\r\n");
       expect(rxLines[0]).toBe("No.,RX Group Name,Contact Members");
       expect(rxLines).toContain("1,W5DMR TS1,Texas Statewide");
-      expect(rxLines).toContain("2,W5DMR TS2,Parrot");
+      // Private Calls are excluded from rxgroups.csv, and Parrot channel's RX Group List falls back cleanly to None
+      expect(rxLines.join("\n")).not.toContain("Parrot");
+      expect(rxLines.join("\n")).not.toContain("Disconnect");
 
       const chLines = bundle.files.find((f) => f.role === "channels")!.csvContent.trim().split("\r\n");
       const chCols = chLines[0].split(",");
