@@ -731,9 +731,20 @@ export function validateRecipe(raw: Record<string, unknown>, sourceLabel?: strin
     const p = raw.proximity as Record<string, unknown>;
     const center = asString(p.center_location);
     const radius = p.radius_miles !== undefined ? asNumber(p.radius_miles) : 50.0;
+    const rawGrouping = asString(p.zone_grouping ?? p.zoneGrouping).toUpperCase();
+    const zone_grouping: "BY_CITY" | "BY_RING" | undefined =
+      rawGrouping === "BY_CITY" || rawGrouping === "BY_LOCATION" || rawGrouping === "CITY"
+        ? "BY_CITY"
+        : rawGrouping === "BY_RING" || rawGrouping === "RING"
+          ? "BY_RING"
+          : undefined;
     if (!center) issues.push("Field 'proximity.center_location' is required.");
     if (radius === null || radius <= 0) issues.push("Field 'proximity.radius_miles' must be > 0.");
-    proximity = { center_location: center, radius_miles: radius ?? 50.0 };
+    proximity = {
+      center_location: center,
+      radius_miles: radius ?? 50.0,
+      ...(zone_grouping ? { zone_grouping } : {}),
+    };
   }
 
   let aviation = null;

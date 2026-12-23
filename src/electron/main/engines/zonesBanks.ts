@@ -281,6 +281,7 @@ export function resolveChannelGroupName(
   ch: RadioChannel,
   rule: ZoneBankRule,
   customName?: string | null,
+  maxLen = 16,
 ): string {
   if (rule === "CLEAR") return "";
   if (rule === "SINGLE") {
@@ -315,13 +316,19 @@ export function resolveChannelGroupName(
       return modeUp === "DMR" ? "DMR Repeaters" : "Repeaters";
     }
     case "BY_LOCATION": {
-      const city = cleanSingleLine(ch.city || "", 32);
-      const st = cleanSingleLine(ch.state || "", 8).toUpperCase();
-      if (city && st) return `${city} ${st}`;
-      if (city) return city;
-      if (st) return st;
+      const existing = parseChannelZones(ch.zoneName, maxLen);
+      if (existing.some((z) => z.toLowerCase() === "my hotspot")) return "My Hotspot";
       if (special === "CALLING") return "Calling";
       if (special === "WX" || band === "WX") return "Weather";
+      if (band === "GMRS" && (ch.lat === null || ch.lon === null)) return "GMRS";
+      const city = cleanSingleLine(ch.city || "", 32);
+      const st = cleanSingleLine(ch.state || "", 8).toUpperCase();
+      if (city && st) {
+        const withState = `${city} ${st}`;
+        return withState.length <= maxLen ? withState : city;
+      }
+      if (city) return city;
+      if (st) return st;
       if (special === "AVIATION" || band === "Airband") return "Aviation";
       if (band === "GMRS") return "GMRS";
       return "General";
@@ -404,7 +411,7 @@ export function applyZoneBankRule(
     const raw =
       rule === "BY_RING" && opts.proximity
         ? resolveProximityRingGroupName(ch, opts.proximity, profile.maxNameLength)
-        : resolveChannelGroupName(ch, rule === "BY_RING" ? "BY_LOCATION" : rule, opts.customName);
+        : resolveChannelGroupName(ch, rule === "BY_RING" ? "BY_LOCATION" : rule, opts.customName, profile.maxNameLength);
     const derived = parseChannelZones(raw, profile.maxNameLength);
     if (applyMode === "append") {
       return parseChannelZones([...existing, ...derived], profile.maxNameLength);

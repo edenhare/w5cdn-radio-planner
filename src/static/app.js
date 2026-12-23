@@ -1219,6 +1219,7 @@
     $("builderRadialSection").classList.toggle("hidden", isCorridor);
     $("builderAccessSection").classList.toggle("hidden", isAviation);
     $("radialSimplexWrap").classList.toggle("hidden", isAviation);
+    $("radialZoneGroupingWrap")?.classList.toggle("hidden", isAviation);
     $("lblCenterLocation").textContent = isAviation ? "Target City or Airport" : "Center Location / City";
 
     if (!keepSequence) {
@@ -1426,6 +1427,7 @@
       corridor_width: Number($("inCorridorWidth").value) || 25,
       center_location: $("inCenterLocation").value.trim() || "Dallas, TX",
       radius_miles: Number($("inRadiusMiles").value) || 50,
+      proximity_zone_grouping: $("inProximityZoneGrouping")?.value || "BY_RING",
       include_simplex:
         state.builderMode === "ROUTE_CORRIDOR" ? $("chkCorridorSimplex").checked : $("chkRadialSimplex").checked,
       repeater_access: accessOpts.length ? accessOpts : ["OPEN"],
@@ -3200,6 +3202,9 @@
     if (rec.proximity && mode === "PROXIMITY_SEARCH") {
       $("inCenterLocation").value = rec.proximity.center_location || "Dallas, TX";
       $("inRadiusMiles").value = String(rec.proximity.radius_miles ?? 50);
+      if ($("inProximityZoneGrouping")) {
+        $("inProximityZoneGrouping").value = rec.proximity.zone_grouping === "BY_CITY" ? "BY_CITY" : "BY_RING";
+      }
     }
     if (rec.aviation && mode === "AVIATION_PLANNER") {
       $("inCenterLocation").value = rec.aviation.center_location || "Tyler, TX";

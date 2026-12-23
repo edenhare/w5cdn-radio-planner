@@ -434,5 +434,9 @@ describe("UI Integrity & Offline Assets", () => {
     expect(appJs).toContain("hasMultiFileCps");
     expect(appJs).toContain("radCsvLineEnding");
     expect(appJs).toContain("prefCsvLineEnding");
+    expect(html).toContain('id="inProximityZoneGrouping"');
+    expect(html).toContain('value="BY_CITY"');
+    expect(html).toContain('value="BY_RING"');
+    expect(appJs).toContain("proximity_zone_grouping");
   });
 });
