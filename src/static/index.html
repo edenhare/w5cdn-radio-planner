@@ -312,23 +312,6 @@
                     <button type="button" class="btn btn-sm" id="btnPlanSaveRecipe" title="Save radio-agnostic YAML recipe">Save Recipe</button>
                     <button type="button" class="btn btn-sm" id="btnPlanSaveTemplate" title="Save assembled plan channels as a reusable Preset Template (YAML)">Save as Template</button>
                     <button type="button" class="btn btn-amber btn-sm" id="btnPlanReport" title="View &amp; print Channel Listing and Pocket Reference Card">Channel Listing</button>
-                    <div class="export-inline-group">
-                      <select id="exportProgrammerSelect" class="select select-sm export-prog-select" aria-label="Export CSV Format">
-                        <option value="CHIRP">CHIRP CSV</option>
-                        <option value="RT_SYSTEMS">RT Systems CSV</option>
-                        <option value="VENDOR_CPS">Custom / Vendor CPS CSV</option>
-                        <option value="GENERIC_CSV">Generic CSV</option>
-                        <option value="DMR_BUNDLE_RT_SYSTEMS">DMR Linked Bundle — RT Systems (ZIP)</option>
-                        <option value="DMR_BUNDLE_BTECH">DMR Linked Bundle — BTECH / AnyTone CPS (ZIP)</option>
-                        <option value="DMR_BUNDLE_OPENGD77">DMR Linked Bundle — OpenGD77 (ZIP)</option>
-                      </select>
-                      <input type="text" id="exportFilenameInput" class="input input-sm mono export-file-input" aria-label="Export CSV filename" />
-                      <label class="export-split-toggle" id="exportSplitBandWrap" title="Export one consecutively numbered (1..N) CSV per RF band for radios with separate per-band memory tabs (e.g. Icom IC-9700 144/430/1200 MHz)">
-                        <input type="checkbox" id="chkExportSplitByBand" />
-                        <span>Split by Band</span>
-                      </label>
-                      <button type="button" class="btn btn-success btn-sm" id="btnPlanExportCsv" title="Download CSV &amp; save to ./exports/">⬇ Export CSV</button>
-                    </div>
                   </div>
                 </div>
               </section>
@@ -340,10 +323,10 @@
               <section class="target-bar" id="targetBar">
                 <div class="pane-header-strip" title="Double-click to collapse or expand">
                   <div class="target-bar-hdr-left">
-                    <span class="section-label">Target Radio Hardware, Naming, Bands &amp; Modes</span>
+                    <span class="section-label">Target Radio Hardware, Naming, Bands, Modes &amp; Export</span>
                     <span class="target-collapsed-summary mono hidden" id="targetBarCollapsedSummary"></span>
                   </div>
-                  <button type="button" class="btn btn-ghost btn-xs pane-toggle-btn" data-toggle-pane="targetBarBody" aria-expanded="true" title="Collapse or expand target radio, bands &amp; modes pane">▾ Collapse</button>
+                  <button type="button" class="btn btn-ghost btn-xs pane-toggle-btn" data-toggle-pane="targetBarBody" aria-expanded="true" title="Collapse or expand target radio, bands, modes &amp; export pane">▾ Collapse</button>
                 </div>
                 <div class="target-bar-body" id="targetBarBody">
                   <div class="target-bar-top">
@@ -362,6 +345,22 @@
                   </div>
                   <div class="target-bands-row" id="targetBandsRow"></div>
                   <div class="target-bands-row" id="targetModesRow"></div>
+                  <div class="target-export-row">
+                    <div class="export-inline-group">
+                      <select id="exportProgrammerSelect" class="select select-sm export-prog-select" aria-label="Export CSV Format">
+                        <option value="CHIRP">CHIRP CSV</option>
+                        <option value="RT_SYSTEMS">RT Systems CSV</option>
+                        <option value="VENDOR_CPS">Factory / Vendor CPS</option>
+                        <option value="GENERIC_CSV">Generic CSV</option>
+                      </select>
+                      <input type="text" id="exportFilenameInput" class="input input-sm mono export-file-input" aria-label="Export CSV filename" />
+                      <label class="export-split-toggle" id="exportSplitBandWrap" title="Export one consecutively numbered (1..N) CSV per RF band for radios with separate per-band memory tabs (e.g. Icom IC-9700 144/430/1200 MHz)">
+                        <input type="checkbox" id="chkExportSplitByBand" />
+                        <span>Split by Band</span>
+                      </label>
+                      <button type="button" class="btn btn-success btn-sm" id="btnPlanExportCsv" title="Download CSV &amp; save to ./exports/">⬇ Export CSV</button>
+                    </div>
+                  </div>
                 </div>
               </section>
 
@@ -1223,7 +1222,7 @@
                 <label for="prefRbUserAgent" style="margin-top:8px;">
                   <span>RepeaterBook User-Agent (Optional — must match your registered RepeaterBook API app)</span>
                 </label>
-                <input type="text" id="prefRbUserAgent" class="input mono" autocomplete="off" placeholder="Default: W5CDN-RadioPlanner/0.5.1 (Amateur Radio Codeplug Studio)" />
+                <input type="text" id="prefRbUserAgent" class="input mono" autocomplete="off" placeholder="Default: RepeaterBook Python Client/0.6.0 (+micael@jarniac.dev)" />
                 <div class="plan-header-row" style="margin-top:6px;">
                   <label class="panel-toggle-switch">
                     <input type="checkbox" id="prefClearRbKey" /> Clear saved RepeaterBook API Key
@@ -1967,7 +1966,7 @@
               <button type="button" class="btn btn-violet btn-sm" id="btnDmrResolvePlan">⚡ Resolve &amp; Expand DMR</button>
               <select id="dmrBundleFormatSelect" class="select select-sm" aria-label="DMR CPS Export Format">
                 <option value="RT_SYSTEMS">RT Systems DMR Programmer (5 CSVs)</option>
-                <option value="BTECH_CPS">BTECH / AnyTone Factory CPS (8 CSVs)</option>
+                <option value="BTECH_CPS">Factory / Vendor CPS (BTECH 6X2 / Baofeng DM-32UV)</option>
                 <option value="OPENGD77">OpenGD77 CPS CSVs</option>
               </select>
               <button type="button" class="btn btn-success btn-sm" id="btnDmrExportBundleZip">⬇ Export Linked CPS (.zip)</button>

@@ -458,7 +458,7 @@ export interface CachedStateFileInfo {
   count: number;
 }
 
-export const DEFAULT_REPEATERBOOK_USER_AGENT = "W5CDN-RadioPlanner/0.6.2 (Amateur Radio Codeplug Studio)";
+export const DEFAULT_REPEATERBOOK_USER_AGENT = "RepeaterBook Python Client/0.6.0 (+micael@jarniac.dev)";
 
 function extractHttpErrorDetails(rawText: string): { errorCode?: string; detail?: string } {
   const trimmed = (rawText || "").trim();

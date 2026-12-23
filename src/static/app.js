@@ -230,7 +230,7 @@
       repeaterBookApiKeySet: false,
       repeaterBookUserAgent: "",
       repeaterBookStatus: "unverified",
-      defaultRepeaterBookUserAgent: "W5CDN-RadioPlanner/0.6.2 (Amateur Radio Codeplug Studio)",
+      defaultRepeaterBookUserAgent: "RepeaterBook Python Client/0.6.0 (+micael@jarniac.dev)",
       radioIdUsername: "",
       radioIdApiKeySet: false,
       radioIdStatus: "unverified",
@@ -1565,22 +1565,13 @@
     );
     const radioSwitched = state.lastExportRadioId !== spec.id;
     state.lastExportRadioId = spec.id;
-    const curExpVal = expSel.value;
-    const keepDmrBundle =
-      !radioSwitched &&
-      (hasExpandedDmr || hasMultiFileCps) &&
-      (curExpVal === "DMR_BUNDLE_RT_SYSTEMS" ||
-        curExpVal === "DMR_BUNDLE_BTECH" ||
-        curExpVal === "DMR_BUNDLE_OPENGD77");
-    if (!keepDmrBundle) {
-      if (hasMultiFileCps || (hasExpandedDmr && spec.dmr?.limits)) {
-        const isRt = String(spec.programmerType || "").toUpperCase() === "RT_SYSTEMS";
-        expSel.value = isRt ? "DMR_BUNDLE_RT_SYSTEMS" : "DMR_BUNDLE_BTECH";
-        const studioSel = $("dmrBundleFormatSelect");
-        if (studioSel) studioSel.value = isRt ? "RT_SYSTEMS" : "BTECH_CPS";
-      } else {
-        expSel.value = recipe.radio_target.programmer_format || spec.programmerType || "CHIRP";
-      }
+    if (radioSwitched || !expSel.value) {
+      expSel.value = recipe.radio_target.programmer_format || spec.programmerType || "CHIRP";
+    }
+    if (hasMultiFileCps || (hasExpandedDmr && spec.dmr?.limits)) {
+      const isRt = String(spec.programmerType || "").toUpperCase() === "RT_SYSTEMS";
+      const studioSel = $("dmrBundleFormatSelect");
+      if (studioSel) studioSel.value = isRt ? "RT_SYSTEMS" : "BTECH_CPS";
     }
     $("exportFilenameInput").value = state.activePlan.default_export_filename || "codeplug.csv";
     const hasBandBanks = Boolean(spec.bandMemoryBanks && Object.keys(spec.bandMemoryBanks).length > 0);
@@ -2353,12 +2344,12 @@
       });
       state.dmrArtifacts = updated.dmr_artifacts || updated.active_plan?.dmr_artifacts || null;
       renderActivePlan(updated);
-      // Auto-select Linked DMR Bundle (ZIP) in the main export bar for DMR CPS radios
+      // Sync Export format to the target radio's programmer (multi-file CPS radios auto-export ZIP)
       const spec = state.activePlan?.radio_spec || {};
       const expSel = $("exportProgrammerSelect");
       if (expSel && spec.dmr?.limits) {
         const isRt = String(spec.programmerType || "").toUpperCase() === "RT_SYSTEMS";
-        expSel.value = isRt ? "DMR_BUNDLE_RT_SYSTEMS" : "DMR_BUNDLE_BTECH";
+        expSel.value = spec.programmerType || (isRt ? "RT_SYSTEMS" : "VENDOR_CPS");
         const studioSel = $("dmrBundleFormatSelect");
         if (studioSel) studioSel.value = isRt ? "RT_SYSTEMS" : "BTECH_CPS";
         syncExportSplitByBandUi();
@@ -2404,34 +2395,26 @@
     const activeSpec = state.activePlan?.radio_spec || null;
     const cpsFileCount = activeSpec?.dmr?.cpsFiles ? Object.keys(activeSpec.dmr.cpsFiles).length : 0;
     const isVendorMultiFile = prog === "VENDOR_CPS" && cpsFileCount > 1;
-    const isDmrBundle =
-      prog === "DMR_BUNDLE_RT_SYSTEMS" ||
-      prog === "DMR_BUNDLE_BTECH" ||
-      prog === "DMR_BUNDLE_OPENGD77" ||
-      isVendorMultiFile;
-    if (splitWrap) splitWrap.classList.toggle("hidden", isDmrBundle);
+    const isRtMultiFile =
+      prog === "RT_SYSTEMS" &&
+      String(activeSpec?.programmerType || "").toUpperCase() === "RT_SYSTEMS" &&
+      cpsFileCount > 1;
+    const isMultiFileZip = isVendorMultiFile || isRtMultiFile;
+    if (splitWrap) splitWrap.classList.toggle("hidden", isMultiFileZip);
     const fnameInput = $("exportFilenameInput");
     if (fnameInput && fnameInput.value.trim()) {
-      const stem = fnameInput.value.trim().replace(/(?:_(?:btech_cps|rt_systems|opengd77))?\.(csv|zip)$/i, "");
-      if (prog === "DMR_BUNDLE_RT_SYSTEMS") fnameInput.value = `${stem}_rt_systems.zip`;
-      else if (prog === "DMR_BUNDLE_BTECH" || isVendorMultiFile) fnameInput.value = `${stem}_btech_cps.zip`;
-      else if (prog === "DMR_BUNDLE_OPENGD77") fnameInput.value = `${stem}_opengd77.zip`;
+      const stem = fnameInput.value.trim().replace(/(?:_(?:btech_cps|rt_systems|opengd77|cps))?\.(csv|zip)$/i, "");
+      if (isRtMultiFile) fnameInput.value = `${stem}_rt_systems.zip`;
+      else if (isVendorMultiFile) fnameInput.value = `${stem}_cps.zip`;
       else fnameInput.value = `${stem}.csv`;
     }
-    if (isDmrBundle) {
-      const countLabel =
-        prog === "DMR_BUNDLE_RT_SYSTEMS"
-          ? "5 CSVs"
-          : prog === "DMR_BUNDLE_OPENGD77"
-            ? "4 CSVs"
-            : `${cpsFileCount > 1 && String(activeSpec?.programmerType || "").toUpperCase() === "VENDOR_CPS" ? cpsFileCount : 8} CSVs`;
+    if (isMultiFileZip) {
+      const countLabel = `${cpsFileCount} CSVs`;
+      const radioLabel = activeSpec ? `${activeSpec.brand || ""} ${activeSpec.model || ""}`.trim() : "Factory";
       btn.textContent = `⬇ Export ZIP (${countLabel})`;
-      btn.title =
-        prog === "DMR_BUNDLE_RT_SYSTEMS"
-          ? "Download linked RT Systems DMR ZIP bundle (Radio ID + Talk Groups + Group Lists + Memories + Zones)"
-          : prog === "DMR_BUNDLE_OPENGD77"
-            ? "Download linked OpenGD77 DMR CPS ZIP bundle"
-            : `Download linked BTECH DMR-6X2 Factory CPS ZIP bundle (${countLabel})`;
+      btn.title = isRtMultiFile
+        ? `Download linked ${radioLabel} RT Systems ZIP bundle (${countLabel})`
+        : `Download linked ${radioLabel} Factory CPS ZIP bundle (${countLabel})`;
       return;
     }
     const isSplit = Boolean(splitChk && splitChk.checked);
@@ -2442,28 +2425,20 @@
   }
 
   /**
-   * Exports active CSV, per-band CSVs, or a linked DMR CPS ZIP bundle directly from the main Export bar.
+   * Exports active CSV, per-band CSVs, or a linked multi-file CPS ZIP bundle directly from the Target Radio section.
    */
   async function exportActiveCsv() {
     if (!state.activePlan) return;
     const programmer = $("exportProgrammerSelect").value;
     const activeSpec = state.activePlan?.radio_spec || null;
-    const isVendorMultiFile =
-      programmer === "VENDOR_CPS" &&
-      Boolean(activeSpec?.dmr?.cpsFiles && Object.keys(activeSpec.dmr.cpsFiles).length > 1);
-    if (
-      programmer === "DMR_BUNDLE_RT_SYSTEMS" ||
-      programmer === "DMR_BUNDLE_BTECH" ||
-      programmer === "DMR_BUNDLE_OPENGD77" ||
-      isVendorMultiFile
-    ) {
-      const bundleFmt =
-        programmer === "DMR_BUNDLE_OPENGD77"
-          ? "OPENGD77"
-          : programmer === "DMR_BUNDLE_RT_SYSTEMS"
-            ? "RT_SYSTEMS"
-            : "BTECH_CPS";
-      await exportDmrCpsBundleZip(bundleFmt);
+    const cpsFileCount = activeSpec?.dmr?.cpsFiles ? Object.keys(activeSpec.dmr.cpsFiles).length : 0;
+    const isVendorMultiFile = programmer === "VENDOR_CPS" && cpsFileCount > 1;
+    const isRtMultiFile =
+      programmer === "RT_SYSTEMS" &&
+      String(activeSpec?.programmerType || "").toUpperCase() === "RT_SYSTEMS" &&
+      cpsFileCount > 1;
+    if (isVendorMultiFile || isRtMultiFile) {
+      await exportDmrCpsBundleZip(isRtMultiFile ? "RT_SYSTEMS" : "BTECH_CPS");
       return;
     }
     const filename = $("exportFilenameInput").value.trim() || "codeplug.csv";
@@ -5249,8 +5224,10 @@
         throw new Error(text || `HTTP ${resp.status}`);
       }
       const blob = await resp.blob();
-      const cleanStem = baseName.replace(/(?:_(?:btech_cps|rt_systems|opengd77))?\.(csv|zip)$/i, "");
-      const zipName = `${cleanStem}_${format.toLowerCase()}.zip`;
+      const leafName = baseName.split(/[\\/]/).pop() || baseName;
+      const cleanStem = leafName.replace(/(?:_(?:btech_cps|rt_systems|opengd77|cps))?\.(csv|zip)$/i, "") || "dmr_codeplug";
+      const zipSuffix = format === "RT_SYSTEMS" ? "rt_systems" : format === "OPENGD77" ? "opengd77" : "cps";
+      const zipName = `${cleanStem}_${zipSuffix}.zip`;
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;

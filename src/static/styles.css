@@ -1532,6 +1532,12 @@ textarea.mono,
   min-width: 0;
 }
 
+.target-export-row {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  min-width: 0;
+}
+
 .log-toolbar {
   display: flex;
   flex-direction: column;
