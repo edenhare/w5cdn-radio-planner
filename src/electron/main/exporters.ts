@@ -1495,6 +1495,10 @@ export function exportDmrCpsBundle(
   for (const c of artifacts.contacts) {
     canonicalNameById.set(c.id, c.name);
   }
+  const validRxGroupByLow = new Map<string, string>();
+  for (const grp of artifacts.rxGroupLists) {
+    validRxGroupByLow.set(grp.name.toLowerCase(), grp.name);
+  }
   const linkedChannels = prepared.map((ch) => {
     const modeUp = (ch.mode || "").toUpperCase();
     if (modeUp !== "DMR" && modeUp !== "DIGITAL" && ch.colorCode === null) return ch;
@@ -1503,10 +1507,18 @@ export function exportDmrCpsBundle(
     const simplexHotspot = isSimplexHotspotChannel(ch);
     const ts: 1 | 2 = simplexHotspot ? 2 : ch.timeSlot === 2 ? 2 : 1;
     const canonicalContact = canonicalNameById.get(tgId) || ch.contact || (tgId === 9 ? "Local 9" : `TG ${tgId}`);
-    const rxGroup =
+    const candidateRxGroup =
       simplexHotspot && (!ch.rxGroupList || /\bTS1$/i.test(ch.rxGroupList.trim()))
         ? HOTSPOT_RX_GROUP_NAME
         : ch.rxGroupList || buildRxGroupListName(ch.callsign || ch.zoneName || "DMR", ts);
+    const normalizedCandidateRxGroup = candidateRxGroup
+      .replace(/[\r\n\t]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 16)
+      .trim()
+      .toLowerCase();
+    const rxGroup = validRxGroupByLow.get(normalizedCandidateRxGroup) ?? null;
     return {
       ...ch,
       dmrId: String(tgId),
