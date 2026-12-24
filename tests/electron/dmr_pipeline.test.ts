@@ -4071,5 +4071,198 @@ overrides:
       const reloaded = ws.recipeMgr.getRecipe(saveBody.filename);
       expect(reloaded.recipe.proximity?.zone_grouping).toBe("BY_CITY");
     });
+
+    it("exports native 7-CSV AnyTone AT-D890UV Factory CPS bundle matching exact 77-col Channel, 4-col RX Group, 12-col Zone, and 18-col Scan List schemas", async () => {
+      const ws = new WebWorkspace({ baseDir: tmpDir, loadPersistedSession: false, offlineOnly: true });
+      const spec890 = ws.radioMgr.getRadio("anytone_atd890uv")!;
+      expect(spec890.brand).toBe("AnyTone");
+      expect(spec890.model).toBe("AT-D890UV");
+      expect(spec890.programmerType).toBe("VENDOR_CPS");
+      expect(spec890.csvLineEnding).toBe("CRLF");
+      expect(spec890.supportedBands).toEqual(["2m", "1.25m", "70cm", "Airband", "WX"]);
+      expect(spec890.supportedModes).toContain("AM");
+      expect(spec890.supportedModes).toContain("DMR");
+      expect(spec890.dmr?.cpsFiles?.channel?.columns).toHaveLength(77);
+      // Exact trailing space preserved on "Zone Hide "
+      expect(spec890.dmr?.cpsFiles?.zones?.columns?.[11]).toBe("Zone Hide ");
+
+      const channels = [
+        createRadioChannel({
+          number: 1,
+          name: "W5DMR TX",
+          callsign: "W5DMR",
+          rxFreq: 444.85,
+          txFreq: 449.85,
+          offsetDir: "+",
+          offset: 5.0,
+          mode: "DMR",
+          power: "High",
+          bandwidth: "12.5 kHz",
+          colorCode: 2,
+          timeSlot: 1,
+          dmrId: "3148",
+          contact: "Texas Statewide",
+          dmrCallType: "Group",
+          rxGroupList: "W5DMR TS1",
+          radioId: "3224901",
+          zoneName: "East TX DMR",
+        }),
+        createRadioChannel({
+          number: 2,
+          name: "Hotspot TX",
+          callsign: "W5CDN",
+          rxFreq: 438.8,
+          txFreq: 438.8,
+          offsetDir: "off",
+          offset: 0,
+          mode: "DMR",
+          power: "Low",
+          bandwidth: "12.5 kHz",
+          colorCode: 1,
+          timeSlot: 2,
+          dmrId: "3148",
+          contact: "Texas Statewide",
+          dmrCallType: "Group",
+          rxGroupList: "Hotspot RX",
+          radioId: "3224901",
+          zoneName: "My Hotspot",
+          specialType: "DMR_HOTSPOT",
+        }),
+        createRadioChannel({
+          number: 3,
+          name: "TYR Tower",
+          callsign: "KTYR",
+          rxFreq: 120.1,
+          txFreq: 120.1,
+          offsetDir: "off",
+          offset: 0,
+          mode: "AM",
+          power: "Low",
+          bandwidth: "25 kHz",
+          zoneName: "Airband",
+          specialType: "AVIATION",
+        }),
+      ];
+
+      const bundle = exportDmrCpsBundle(channels, spec890, {
+        format: "BTECH_CPS",
+        primaryDmrId: "3224901",
+        radioIdName: "W5CDN",
+      });
+
+      expect(bundle.files.map((f) => f.filename)).toEqual([
+        "radioid.csv",
+        "talkgroups.csv",
+        "rxgroups.csv",
+        "channel.csv",
+        "zones.csv",
+        "scanlist.csv",
+        "digital_address.csv",
+      ]);
+
+      // Every AT-D890UV CPS CSV uses Windows CRLF (\r\n) with zero bare LF
+      for (const file of bundle.files) {
+        expect(file.csvContent.endsWith("\r\n")).toBe(true);
+        expect(file.csvContent.replace(/\r\n/g, "")).not.toContain("\n");
+      }
+
+      const parseQuotedRow = (line: string): string[] =>
+        line
+          .replace(/^"/, "")
+          .replace(/"$/, "")
+          .split('","');
+
+      // 1. Radio ID
+      const ridLines = bundle.files.find((f) => f.role === "radio_id")!.csvContent.trim().split("\r\n");
+      expect(ridLines[0]).toBe('"No.","Radio ID","Name"');
+      expect(ridLines[1]).toBe('"1","3224901","W5CDN"');
+
+      // 2. Talk Groups (includes standard 4000 Disconnect & 9990 Parrot utility Private Calls)
+      const tgLines = bundle.files.find((f) => f.role === "talkgroups")!.csvContent.trim().split("\r\n");
+      expect(tgLines[0]).toBe('"No.","Radio ID","Name","Call Type","Call Alert"');
+      expect(tgLines.some((l) => l.includes('"3148","Texas Statewide","Group Call","None"'))).toBe(true);
+      expect(tgLines.some((l) => l.includes('"4000","Disconnect","Private Call","None"'))).toBe(true);
+      expect(tgLines.some((l) => l.includes('"9990","Parrot","Private Call","None"'))).toBe(true);
+
+      // 3. RX Groups (4 columns including Contact TG/DMR ID)
+      const rxLines = bundle.files.find((f) => f.role === "rx_groups")!.csvContent.trim().split("\r\n");
+      expect(rxLines[0]).toBe('"No.","Group Name","Contact","Contact TG/DMR ID"');
+      expect(rxLines.some((l) => l.includes('"W5DMR TS1","Texas Statewide","3148"'))).toBe(true);
+      expect(rxLines.some((l) => l.includes('"Hotspot RX","Texas Statewide","3148"'))).toBe(true);
+
+      // 4. Channels (exact 77-column header verbatim from AT-D890UV CPS export)
+      const chLines = bundle.files.find((f) => f.role === "channels")!.csvContent.trim().split("\r\n");
+      const chHeader = parseQuotedRow(chLines[0]);
+      expect(chHeader).toHaveLength(77);
+      expect(chHeader[9]).toBe("Contact/Talk Group");
+      expect(chHeader[10]).toBe("Contact/Talk Group Call Type");
+      expect(chHeader[11]).toBe("Contact/Talk Group TG/DMR ID");
+      expect(chHeader[20]).toBe("RX Color Code");
+      expect(chHeader[76]).toBe("txcc");
+
+      const rptRow = parseQuotedRow(chLines[1]);
+      expect(rptRow).toHaveLength(77);
+      const rptByCol = Object.fromEntries(chHeader.map((h, i) => [h, rptRow[i]]));
+      expect(rptByCol["Channel Type"]).toBe("D-Digital");
+      expect(rptByCol["Contact/Talk Group"]).toBe("Texas Statewide");
+      expect(rptByCol["Contact/Talk Group Call Type"]).toBe("Group Call");
+      expect(rptByCol["Contact/Talk Group TG/DMR ID"]).toBe("3148");
+      expect(rptByCol["Radio ID"]).toBe("W5CDN");
+      expect(rptByCol["Busy Lock/TX Permit"]).toBe("Same Color Code");
+      expect(rptByCol["RX Color Code"]).toBe("2");
+      expect(rptByCol["txcc"]).toBe("2");
+      expect(rptByCol["Slot"]).toBe("1");
+      expect(rptByCol["Receive Group List"]).toBe("W5DMR TS1");
+      expect(rptByCol["PTT Prohibit"]).toBe("Off");
+      expect(rptByCol["AES Digital Encryption"]).toBe("Normal Encryption");
+      expect(rptByCol["Custom CTCSS"]).toBe("251.1");
+      expect(rptByCol["2TONE Decode"]).toBe("0");
+      expect(rptByCol["Exclude channel from roaming"]).toBe("0");
+      expect(rptByCol["DMR MODE"]).toBe("1"); // Repeater
+
+      const hsRow = parseQuotedRow(chLines[2]);
+      const hsByCol = Object.fromEntries(chHeader.map((h, i) => [h, hsRow[i]]));
+      expect(hsByCol["DMR MODE"]).toBe("0"); // Simplex hotspot
+      expect(hsByCol["Busy Lock/TX Permit"]).toBe("Always");
+      expect(hsByCol["RX Color Code"]).toBe("1");
+      expect(hsByCol["txcc"]).toBe("1");
+
+      const airRow = parseQuotedRow(chLines[3]);
+      const airByCol = Object.fromEntries(chHeader.map((h, i) => [h, airRow[i]]));
+      expect(airByCol["Channel Type"]).toBe("A-Analog");
+      expect(airByCol["PTT Prohibit"]).toBe("On"); // RX-only Airband
+
+      // 5. Zones (exact 12-column header including trailing space on "Zone Hide ")
+      const zoneLines = bundle.files.find((f) => f.role === "zones")!.csvContent.trim().split("\r\n");
+      expect(zoneLines[0]).toBe(
+        '"No.","Zone Name","Zone Channel Member","Zone Channel Member RX Frequency","Zone Channel Member TX Frequency","A Channel","A Channel RX Frequency","A Channel TX Frequency","B Channel","B Channel RX Frequency","B Channel TX Frequency","Zone Hide "',
+      );
+      expect(zoneLines[1]).toBe(
+        '"1","East TX DMR","W5DMR TX","444.85000","449.85000","W5DMR TX","444.85000","449.85000","W5DMR TX","444.85000","449.85000","0"',
+      );
+
+      // 6. Scan List (exact 18-column header with RX/TX frequencies)
+      const scanLines = bundle.files.find((f) => f.role === "scan_list")!.csvContent.trim().split("\r\n");
+      expect(scanLines[0]).toBe(
+        '"No.","Scan List Name","Scan Channel Member","Scan Channel Member RX Frequency","Scan Channel Member TX Frequency","Scan Mode","Priority Channel Select","Priority Channel 1","Priority Channel 1 RX Frequency","Priority Channel 1 TX Frequency","Priority Channel 2","Priority Channel 2 RX Frequency","Priority Channel 2 TX Frequency","Revert Channel","Look Back Time A[s]","Look Back Time B[s]","Dropout Delay Time[s]","Dwell Time[s]"',
+      );
+      const scanRow = parseQuotedRow(scanLines[1]);
+      expect(scanRow).toHaveLength(18);
+      expect(scanRow[1]).toBe("East TX DMR");
+      expect(scanRow[2]).toBe("W5DMR TX");
+      expect(scanRow[3]).toBe("444.85000");
+      expect(scanRow[4]).toBe("449.85000");
+
+      // 7. Digital Contact List header template
+      const digiLines = bundle.files.find((f) => f.role === "digital_address")!.csvContent.trim().split("\r\n");
+      expect(digiLines).toHaveLength(1);
+      expect(digiLines[0]).toBe('"No.","Radio ID","Callsign","Name","City","State","Country","Remarks","Call Type","Call Alert"');
+
+      // ZIP archive includes README_FIRST.txt with Factory CPS import order
+      const zipBuf = await createDmrCpsBundleZipBytes(bundle);
+      const zip = await JSZip.loadAsync(zipBuf);
+      expect(Object.keys(zip.files)).toContain("README_FIRST.txt");
+      expect(await zip.file("README_FIRST.txt")!.async("string")).toContain("1. Radio ID List");
+    });
   });
 });
