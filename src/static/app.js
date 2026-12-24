@@ -2396,11 +2396,11 @@
     if (!btn) return;
     const activeSpec = state.activePlan?.radio_spec || null;
     const cpsFileCount = activeSpec?.dmr?.cpsFiles ? Object.keys(activeSpec.dmr.cpsFiles).length : 0;
-    const isVendorMultiFile = prog === "VENDOR_CPS" && cpsFileCount > 1;
-    const isRtMultiFile =
-      prog === "RT_SYSTEMS" &&
-      String(activeSpec?.programmerType || "").toUpperCase() === "RT_SYSTEMS" &&
+    const isVendorMultiFile =
+      prog === "VENDOR_CPS" &&
+      String(activeSpec?.programmerType || "").toUpperCase() === "VENDOR_CPS" &&
       cpsFileCount > 1;
+    const isRtMultiFile = prog === "RT_SYSTEMS" && cpsFileCount > 1;
     const isMultiFileZip = isVendorMultiFile || isRtMultiFile;
     if (splitWrap) splitWrap.classList.toggle("hidden", isMultiFileZip);
     const fnameInput = $("exportFilenameInput");
@@ -2411,7 +2411,7 @@
       else fnameInput.value = `${stem}.csv`;
     }
     if (isMultiFileZip) {
-      const countLabel = `${cpsFileCount} CSVs`;
+      const countLabel = `${isRtMultiFile ? 5 : cpsFileCount} CSVs`;
       const radioLabel = activeSpec ? `${activeSpec.brand || ""} ${activeSpec.model || ""}`.trim() : "Factory";
       btn.textContent = `⬇ Export ZIP (${countLabel})`;
       btn.title = isRtMultiFile
@@ -2434,11 +2434,11 @@
     const programmer = $("exportProgrammerSelect").value;
     const activeSpec = state.activePlan?.radio_spec || null;
     const cpsFileCount = activeSpec?.dmr?.cpsFiles ? Object.keys(activeSpec.dmr.cpsFiles).length : 0;
-    const isVendorMultiFile = programmer === "VENDOR_CPS" && cpsFileCount > 1;
-    const isRtMultiFile =
-      programmer === "RT_SYSTEMS" &&
-      String(activeSpec?.programmerType || "").toUpperCase() === "RT_SYSTEMS" &&
+    const isVendorMultiFile =
+      programmer === "VENDOR_CPS" &&
+      String(activeSpec?.programmerType || "").toUpperCase() === "VENDOR_CPS" &&
       cpsFileCount > 1;
+    const isRtMultiFile = programmer === "RT_SYSTEMS" && cpsFileCount > 1;
     if (isVendorMultiFile || isRtMultiFile) {
       await exportDmrCpsBundleZip(isRtMultiFile ? "RT_SYSTEMS" : "BTECH_CPS");
       return;
