@@ -1080,7 +1080,7 @@ export function exportRtSystemsDmrMemoriesCsv(
  * Returns true if the target radio spec uses the BTECH DMR-6X2 / AnyTone Factory CPS channel schema.
  */
 function isBtechAnytoneCpsSpec(spec: TargetRadioSpec): boolean {
-  if (spec.id === "btech_dmr6x2_cps") return true;
+  if (spec.id === "btech_dmr6x2_cps" || spec.id === "anytone_atd890uv") return true;
   if (spec.id === "btech_dmr6x2" && (spec.programmerType || "").toUpperCase() === "VENDOR_CPS") return true;
   const cols = new Set((spec.columns || []).map((c) => c.trim().toLowerCase()));
   return (
@@ -1088,6 +1088,12 @@ function isBtechAnytoneCpsSpec(spec: TargetRadioSpec): boolean {
     cols.has("channel type") &&
     (cols.has("busy channel lock-out/tx permit") || cols.has("busy lock/tx permit"))
   );
+}
+
+function isAnytoneAtd890uvSpec(spec: TargetRadioSpec, columns?: ReadonlyArray<string>): boolean {
+  if (spec.id === "anytone_atd890uv") return true;
+  const cols = new Set((columns ?? spec.dmr?.cpsFiles?.channel?.columns ?? spec.columns ?? []).map((c) => c.trim()));
+  return cols.has("Contact/Talk Group") && cols.has("txcc");
 }
 
 /**
@@ -1112,6 +1118,7 @@ export function exportBtechDmr6x2ChannelsCsv(
         ? spec.columns
         : [...BTECH_DMR6X2_CHANNEL_COLUMNS];
   const defaultRadioIdName = opts?.radioIdName ? csvSafeCell(opts.radioIdName.trim()) : "";
+  const isAnytone890 = isAnytoneAtd890uvSpec(spec, columns);
   const lines: string[] = [toQuotedCsvLine(columns)];
 
   for (const ch of prepared) {
@@ -1144,6 +1151,8 @@ export function exportBtechDmr6x2ChannelsCsv(
       : "";
     const busyLock = isDmr ? (isRepeater ? "Same Color Code" : "Always") : "Off";
     const squelchMode = !isDmr && rxTone !== "Off" ? "CTCSS/DCS" : "Carrier";
+    const chBand = channelBand(ch.rxFreq);
+    const txProhibit = modeUp === "AM" || chBand === "Airband" || chBand === "WX" ? "On" : "Off";
     const safeName = csvSafeCell(ch.name || `CH ${ch.number}`);
 
     const rowMap: Record<string, string | number> = {
@@ -1159,6 +1168,9 @@ export function exportBtechDmr6x2ChannelsCsv(
       Contact: contactName,
       "Contact Call Type": callType,
       "Contact TG/DMR ID": tgId,
+      "Contact/Talk Group": contactName,
+      "Contact/Talk Group Call Type": callType,
+      "Contact/Talk Group TG/DMR ID": tgId,
       "Radio ID": radioId,
       "Busy channel Lock-Out/TX Permit": busyLock,
       "Busy Lock/TX Permit": busyLock,
@@ -1169,12 +1181,15 @@ export function exportBtechDmr6x2ChannelsCsv(
       "5Tone ID": "1",
       "PTT ID": "Off",
       "Color Code": colorCode,
+      "RX Color Code": colorCode,
+      txcc: colorCode,
       Slot: String(tsNum),
       "Scan List": "None",
       "Receive Group List": rxGroup,
-      "TX Prohibit": "Off",
-      "PTT Prohibit": "Off",
+      "TX Prohibit": txProhibit,
+      "PTT Prohibit": txProhibit,
       Reverse: "Off",
+      "Digital Duplex": "Off",
       "Simplex TDMA": "Off",
       "TDMA Adaptive": "Off",
       "Slot Suit": "Off",
@@ -1184,8 +1199,8 @@ export function exportBtechDmr6x2ChannelsCsv(
       "Talk Around": "Off",
       "Talk Around(Simplex)": "Off",
       "Work Alone": "Off",
-      "Custom CTCSS": "131.8",
-      "2TONE Decode": "1",
+      "Custom CTCSS": isAnytone890 ? "251.1" : "131.8",
+      "2TONE Decode": isAnytone890 ? "0" : "1",
       "DTMF Own ID": "1",
       "5TONE Own ID": "1",
       "Scan List 1": "",
@@ -1197,10 +1212,12 @@ export function exportBtechDmr6x2ChannelsCsv(
       "Scan List 7": "",
       "Scan List 8": "",
       Ranging: "Off",
+      "Idle TX": "Off",
       "Through Mode": isDmr && !isRepeater ? "On" : "Off",
       "Exclude Channel From Roaming": "Off",
+      "Exclude channel from roaming": "0",
       "APRS Report Channel": "1",
-      "AES Digital Encryption": "0",
+      "AES Digital Encryption": isAnytone890 ? "Normal Encryption" : "0",
       "Multiple Key": "0",
       "Random Key": "0",
       AprsUpDateKind: "0",
@@ -1217,6 +1234,33 @@ export function exportBtechDmr6x2ChannelsCsv(
       "DataACK Disable": "0",
       R5toneBot: "0",
       R5ToneEot: "0",
+      "Auto Scan": "0",
+      "Ana APRS Mute": "0",
+      "Send Talker Alias DMR/NX": "0",
+      AnaAprsTxPath: "0",
+      ARC4: "0",
+      ex_emg_kind: "0",
+      Rpga_Mdc: "0",
+      DisturEn: "0",
+      DisturFreq: "0",
+      dmr_crc_ignore: "0",
+      compand: "0",
+      tx_talkalaes: "0",
+      dup_call: "0",
+      tx_int: "0",
+      BtRxState: "0",
+      idle_tx: "0",
+      nxdn_wn: "0",
+      NxdnRpga: "0",
+      nxdnSqCon: "0",
+      NxdnTxBusy: "0",
+      NxDnPttId: "0",
+      EnRan: "0",
+      DeRan: "0",
+      NxdnEncry: "0",
+      NxdnGroupId: "0",
+      NxdnIdNum: "0",
+      NxdnStateNum: "0",
     };
 
     lines.push(toQuotedCsvLine(columns.map((col) => rowMap[col] ?? "")));
@@ -1696,6 +1740,7 @@ export function exportDmrCpsBundle(
   } else {
     // Vendor / Factory CPS linked CSVs (driven by spec.dmr.cpsFiles for BTECH DMR-6X2, Baofeng DM-32UV, or custom Vendor CPS specs)
     const isBtechCps = isBtechAnytoneCpsSpec(spec);
+    const isAnytone890 = isAnytoneAtd890uvSpec(spec);
     const cpsFiles =
       isBtechCps || (spec.programmerType || "").toUpperCase() === "VENDOR_CPS" ? spec.dmr?.cpsFiles : undefined;
     const hasConfiguredFiles = Boolean(cpsFiles && Object.keys(cpsFiles).length > 0);
@@ -1703,7 +1748,7 @@ export function exportDmrCpsBundle(
       !hasConfiguredFiles || Boolean(cpsFiles?.[key]);
     const useQuotedCells = isBtechCps || !hasConfiguredFiles;
     const fmtRow = (vals: Array<string | number>) => (useQuotedCells ? toQuotedCsvLine(vals) : toCsvLine(vals));
-    const cpsLabelTag = isBtechCps ? "BTECH CPS" : `${spec.brand || "Vendor"} CPS`.trim();
+    const cpsLabelTag = isAnytone890 ? "AnyTone CPS" : isBtechCps ? "BTECH CPS" : `${spec.brand || "Vendor"} CPS`.trim();
     const cpsFileSuffix = (
       key: keyof NonNullable<NonNullable<TargetRadioSpec["dmr"]>["cpsFiles"]>,
       fallback: string,
@@ -1852,6 +1897,8 @@ export function exportDmrCpsBundle(
           "B Channel": csvSafeCell(bName),
           "B Channel RX Frequency": bCh ? bCh.rxFreq.toFixed(5) : "",
           "B Channel TX Frequency": bCh ? bCh.txFreq.toFixed(5) : "",
+          "Zone Hide ": "0",
+          "Zone Hide": "0",
         };
         zoneLines.push(fmtRow(zoneCols.map((col) => rMap[col] ?? "")));
       });
@@ -1870,6 +1917,14 @@ export function exportDmrCpsBundle(
       const scanLines: string[] = [fmtRow(scanCols)];
       artifacts.zones.forEach((zone, idx) => {
         const members = zone.channels.slice(0, 50);
+        const rxFreqs = members.map((name) => {
+          const ch = channelByName.get(name);
+          return ch ? ch.rxFreq.toFixed(5) : "";
+        });
+        const txFreqs = members.map((name) => {
+          const ch = channelByName.get(name);
+          return ch ? ch.txFreq.toFixed(5) : "";
+        });
         const safeScanName = csvSafeCell(zone.name.slice(0, 16));
         const priNone = useQuotedCells ? "Off" : "None";
         const rMap: Record<string, string | number> = {
@@ -1877,6 +1932,8 @@ export function exportDmrCpsBundle(
           "Scan List Name": safeScanName,
           "Scan Name": safeScanName,
           "Scan Channel Member": csvSafeCell(members.join("|")),
+          "Scan Channel Member RX Frequency": rxFreqs.join("|"),
+          "Scan Channel Member TX Frequency": txFreqs.join("|"),
           "Channel Members": csvSafeCell(members.length > 0 ? `${members.join("|")}|` : ""),
           "Scan Mode": "Off",
           "CTC Scan Mode": "Detection CTC",
@@ -1884,7 +1941,11 @@ export function exportDmrCpsBundle(
           "Hang Time": "3.0",
           "Priority Channel Select": "Off",
           "Priority Channel 1": priNone,
+          "Priority Channel 1 RX Frequency": "",
+          "Priority Channel 1 TX Frequency": "",
           "Priority Channel 2": priNone,
+          "Priority Channel 2 RX Frequency": "",
+          "Priority Channel 2 TX Frequency": "",
           "Designed Channel": csvSafeCell(members[0] || "None"),
           "Priority Sweep Time": "500",
           Talkback: "0",

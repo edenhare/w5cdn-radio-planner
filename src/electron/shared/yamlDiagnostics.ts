@@ -487,7 +487,9 @@ export function validateRadioSpec(raw: Record<string, unknown>, sourceLabel?: st
         if (entry && typeof entry === "object" && !Array.isArray(entry)) {
           const eObj = entry as Record<string, unknown>;
           const cols = Array.isArray(eObj.columns)
-            ? eObj.columns.map((c) => asString(c)).filter(Boolean)
+            ? eObj.columns
+                .filter((c) => c !== null && c !== undefined && String(c).trim() !== "")
+                .map((c) => String(c))
             : [];
           if (cols.length > 0) {
             const fname = asString(eObj.filename);
