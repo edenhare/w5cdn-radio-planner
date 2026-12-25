@@ -719,13 +719,26 @@ export function validateRecipe(raw: Record<string, unknown>, sourceLabel?: strin
     const c = raw.corridor as Record<string, unknown>;
     const waypoints = asStringArray(c.waypoints);
     const width = c.corridor_width_miles !== undefined ? asNumber(c.corridor_width_miles) : 25.0;
+    const rawCorrGrouping = asString(c.zone_grouping ?? c.zoneGrouping).toUpperCase();
+    const corr_zone_grouping: "BY_CITY" | "BY_ROUTE_AND_CITY" | "NONE" | undefined =
+      rawCorrGrouping === "BY_ROUTE_AND_CITY" || rawCorrGrouping === "BOTH" || rawCorrGrouping === "ROUTE_AND_CITY"
+        ? "BY_ROUTE_AND_CITY"
+        : rawCorrGrouping === "BY_CITY" || rawCorrGrouping === "BY_LOCATION" || rawCorrGrouping === "CITY"
+          ? "BY_CITY"
+          : rawCorrGrouping === "NONE" || rawCorrGrouping === "OFF"
+            ? "NONE"
+            : undefined;
     if (width === null || width <= 0) {
       issues.push("Field 'corridor.corridor_width_miles' must be > 0.");
     }
     if (waypoints.length < 2) {
       issues.push("Field 'corridor.waypoints' must contain at least 2 waypoints.");
     }
-    corridor = { waypoints, corridor_width_miles: width ?? 25.0 };
+    corridor = {
+      waypoints,
+      corridor_width_miles: width ?? 25.0,
+      ...(corr_zone_grouping ? { zone_grouping: corr_zone_grouping } : {}),
+    };
   }
 
   let proximity = null;
@@ -734,12 +747,14 @@ export function validateRecipe(raw: Record<string, unknown>, sourceLabel?: strin
     const center = asString(p.center_location);
     const radius = p.radius_miles !== undefined ? asNumber(p.radius_miles) : 50.0;
     const rawGrouping = asString(p.zone_grouping ?? p.zoneGrouping).toUpperCase();
-    const zone_grouping: "BY_CITY" | "BY_RING" | undefined =
-      rawGrouping === "BY_CITY" || rawGrouping === "BY_LOCATION" || rawGrouping === "CITY"
-        ? "BY_CITY"
-        : rawGrouping === "BY_RING" || rawGrouping === "RING"
-          ? "BY_RING"
-          : undefined;
+    const zone_grouping: "BY_RING_AND_CITY" | "BY_CITY" | "BY_RING" | undefined =
+      rawGrouping === "BY_RING_AND_CITY" || rawGrouping === "BOTH" || rawGrouping === "RING_AND_CITY"
+        ? "BY_RING_AND_CITY"
+        : rawGrouping === "BY_CITY" || rawGrouping === "BY_LOCATION" || rawGrouping === "CITY"
+          ? "BY_CITY"
+          : rawGrouping === "BY_RING" || rawGrouping === "RING"
+            ? "BY_RING"
+            : undefined;
     if (!center) issues.push("Field 'proximity.center_location' is required.");
     if (radius === null || radius <= 0) issues.push("Field 'proximity.radius_miles' must be > 0.");
     proximity = {

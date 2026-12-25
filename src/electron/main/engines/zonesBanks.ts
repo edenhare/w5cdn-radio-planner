@@ -19,7 +19,7 @@
  */
 
 import { channelBand, cleanSingleLine } from "../../shared/sanitize";
-import { RadioChannel, TargetRadioSpec } from "../../shared/types";
+import { CorridorZoneGrouping, ProximityZoneGrouping, RadioChannel, TargetRadioSpec } from "../../shared/types";
 import { haversineMiles } from "../providers/geocoding";
 
 export type ZoneBankKind = "zone" | "bank";
@@ -469,6 +469,112 @@ export function applyZoneBankRule(
     profile,
     affectedCount,
   };
+}
+
+function hasCityLocationForMultiZone(ch: RadioChannel): boolean {
+  const existing = parseChannelZones(ch.zoneName, 48);
+  if (existing.some((z) => z.toLowerCase() === "my hotspot")) return false;
+  const band = channelBand(ch.rxFreq);
+  const special = String(ch.specialType || "").trim().toUpperCase();
+  if (special === "CALLING" || special === "WX" || band === "WX") return false;
+  return Boolean(cleanSingleLine(ch.city || "", 32) || cleanSingleLine(ch.state || "", 8));
+}
+
+/**
+ * Applies a Proximity Zone/Bank grouping strategy (`BY_RING_AND_CITY`, `BY_RING`, or `BY_CITY`).
+ * On multi-zone radios (`profile.kind === "zone"`), `BY_RING_AND_CITY` assigns every repeater to
+ * BOTH its concentric distance ring (`Ring 1 0-13mi`, ...) AND its city zone (`Tyler TX`, ...).
+ * On single-bank analog radios (`profile.kind === "bank"`), `BY_RING_AND_CITY` cleanly uses `BY_RING`.
+ */
+export function applyProximityZoneGrouping(
+  channels: RadioChannel[],
+  grouping: ProximityZoneGrouping | undefined,
+  opts: {
+    radioSpec?: TargetRadioSpec | null;
+    proximity: ProximityRingContext;
+  },
+): ZoneBankApplyResult {
+  const effective: ProximityZoneGrouping =
+    grouping === "BY_CITY" ? "BY_CITY" : grouping === "BY_RING" ? "BY_RING" : "BY_RING_AND_CITY";
+
+  if (effective === "BY_CITY") {
+    return applyZoneBankRule(channels, "BY_LOCATION", { radioSpec: opts.radioSpec });
+  }
+
+  const ringRes = applyZoneBankRule(channels, "BY_RING", {
+    radioSpec: opts.radioSpec,
+    proximity: opts.proximity,
+  });
+
+  if (effective === "BY_RING" || ringRes.profile.kind !== "zone") {
+    return ringRes;
+  }
+
+  const citySlots = ringRes.channels.filter(hasCityLocationForMultiZone).map((ch) => ch.number);
+  if (citySlots.length === 0) {
+    return ringRes;
+  }
+
+  return applyZoneBankRule(ringRes.channels, "BY_LOCATION", {
+    radioSpec: opts.radioSpec,
+    targetSlots: citySlots,
+    mode: "append",
+  });
+}
+
+/**
+ * Applies a Route Corridor Zone/Bank grouping strategy (`BY_CITY`, `BY_ROUTE_AND_CITY`, or `NONE`).
+ * - `BY_CITY`: creates one Zone/Bank per city found along the route (combining analog & digital channels).
+ * - `BY_ROUTE_AND_CITY`: on multi-zone radios, places every geographic repeater in both a corridor-wide
+ *   route zone and its individual city zone; on single-bank radios, falls back cleanly to `BY_CITY`.
+ * - `NONE`: leaves channels untouched.
+ */
+export function applyCorridorZoneGrouping(
+  channels: RadioChannel[],
+  grouping: CorridorZoneGrouping | undefined,
+  opts: {
+    radioSpec?: TargetRadioSpec | null;
+    routeLabel?: string | null;
+  } = {},
+): ZoneBankApplyResult {
+  const profile = getRadioZoneBankProfile(opts.radioSpec);
+  const effective: CorridorZoneGrouping =
+    grouping === "NONE" ? "NONE" : grouping === "BY_ROUTE_AND_CITY" ? "BY_ROUTE_AND_CITY" : "BY_CITY";
+
+  if (effective === "NONE") {
+    return {
+      channels: channels.map((ch) => ({ ...ch })),
+      groups: summarizeZoneBankGroups(channels),
+      profile,
+      affectedCount: 0,
+    };
+  }
+
+  if (effective === "BY_CITY" || profile.kind !== "zone") {
+    return applyZoneBankRule(channels, "BY_LOCATION", { radioSpec: opts.radioSpec });
+  }
+
+  // BY_ROUTE_AND_CITY on multi-zone radios: route zone + per-city zone on geographic repeaters,
+  // while template channels (Calling, Weather, My Hotspot) keep their clean dedicated zone.
+  const routeZoneName = truncateGroupName(opts.routeLabel || "Route", profile.maxNameLength) || "Route";
+  const baseCityRes = applyZoneBankRule(channels, "BY_LOCATION", { radioSpec: opts.radioSpec });
+  const geoSlots = baseCityRes.channels.filter(hasCityLocationForMultiZone).map((ch) => ch.number);
+  if (geoSlots.length === 0) {
+    return baseCityRes;
+  }
+
+  // Put route zone first, then append each channel's city zone so both zones are cleanly populated & overflow-safe
+  const withRoute = applyZoneBankRule(baseCityRes.channels, "SINGLE", {
+    radioSpec: opts.radioSpec,
+    customName: routeZoneName,
+    targetSlots: geoSlots,
+    mode: "replace",
+  });
+  return applyZoneBankRule(withRoute.channels, "BY_LOCATION", {
+    radioSpec: opts.radioSpec,
+    targetSlots: geoSlots,
+    mode: "append",
+  });
 }
 
 /**
