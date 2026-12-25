@@ -1425,9 +1425,10 @@
       plan_description: state.loadedRecipeDescription || "",
       waypoints: state.waypoints.map((w) => w.trim()).filter(Boolean),
       corridor_width: Number($("inCorridorWidth").value) || 25,
+      corridor_zone_grouping: $("inCorridorZoneGrouping")?.value || "BY_CITY",
       center_location: $("inCenterLocation").value.trim() || "Dallas, TX",
       radius_miles: Number($("inRadiusMiles").value) || 50,
-      proximity_zone_grouping: $("inProximityZoneGrouping")?.value || "BY_RING",
+      proximity_zone_grouping: $("inProximityZoneGrouping")?.value || "BY_RING_AND_CITY",
       include_simplex:
         state.builderMode === "ROUTE_CORRIDOR" ? $("chkCorridorSimplex").checked : $("chkRadialSimplex").checked,
       repeater_access: accessOpts.length ? accessOpts : ["OPEN"],
@@ -1629,15 +1630,16 @@
     if (notices && notices.length) {
       noticesWrap.classList.remove("hidden");
       noticesWrap.innerHTML = notices
-        .map((n) => {
+        .map((n, idx) => {
           const level = n.level === "error" ? "error" : n.level === "info" ? "info" : "";
           const icon = level === "info" ? "ℹ️" : "⚠";
           const actionBtn = n.action
-            ? `<span class="notice-banner-actions"><button type="button" class="btn btn-xs" data-notice-action="${escHtml(n.action)}">${escHtml(n.actionLabel || "Details")}</button></span>`
+            ? `<button type="button" class="btn btn-xs" data-notice-action="${escHtml(n.action)}">${escHtml(n.actionLabel || "Details")}</button>`
             : "";
           return `
-        <div class="notice-banner ${level}">
-          <span>${icon} ${escHtml(n.message)}</span>${actionBtn}
+        <div class="notice-banner ${level}" data-notice-idx="${idx}">
+          <span>${icon} ${escHtml(n.message)}</span>
+          <span class="notice-banner-actions">${actionBtn}<button type="button" class="btn btn-ghost btn-xs notice-banner-close" data-notice-dismiss="${idx}" aria-label="Dismiss notice" title="Dismiss notice">✕</button></span>
         </div>`;
         })
         .join("");
@@ -3198,12 +3200,21 @@
     if (rec.corridor) {
       state.waypoints = rec.corridor.waypoints?.length ? [...rec.corridor.waypoints] : ["Tyler, TX", "Shreveport, LA"];
       $("inCorridorWidth").value = String(rec.corridor.corridor_width_miles ?? 25);
+      if ($("inCorridorZoneGrouping")) {
+        $("inCorridorZoneGrouping").value =
+          rec.corridor.zone_grouping === "NONE" || rec.corridor.zone_grouping === "BY_ROUTE_AND_CITY"
+            ? rec.corridor.zone_grouping
+            : "BY_CITY";
+      }
     }
     if (rec.proximity && mode === "PROXIMITY_SEARCH") {
       $("inCenterLocation").value = rec.proximity.center_location || "Dallas, TX";
       $("inRadiusMiles").value = String(rec.proximity.radius_miles ?? 50);
       if ($("inProximityZoneGrouping")) {
-        $("inProximityZoneGrouping").value = rec.proximity.zone_grouping === "BY_CITY" ? "BY_CITY" : "BY_RING";
+        $("inProximityZoneGrouping").value =
+          rec.proximity.zone_grouping === "BY_CITY" || rec.proximity.zone_grouping === "BY_RING"
+            ? rec.proximity.zone_grouping
+            : "BY_RING_AND_CITY";
       }
     }
     if (rec.aviation && mode === "AVIATION_PLANNER") {
@@ -7072,6 +7083,29 @@
       openDmrProfileEditorForResolution(btn.dataset.dmrCreateOverride);
     });
     $("planNoticesWrap")?.addEventListener("click", (e) => {
+      const dismissBtn = e.target.closest("[data-notice-dismiss]");
+      if (dismissBtn) {
+        const banner = dismissBtn.closest(".notice-banner");
+        const idx = Number(dismissBtn.dataset.noticeDismiss);
+        if (state.activePlan && Array.isArray(state.activePlan.notices) && Number.isInteger(idx)) {
+          state.activePlan.notices = state.activePlan.notices.filter((_, i) => i !== idx);
+        }
+        banner?.remove();
+        const wrap = $("planNoticesWrap");
+        if (wrap) {
+          const remaining = Array.from(wrap.querySelectorAll(".notice-banner"));
+          if (!remaining.length) {
+            wrap.classList.add("hidden");
+          } else {
+            remaining.forEach((el, newIdx) => {
+              el.dataset.noticeIdx = String(newIdx);
+              const closeEl = el.querySelector("[data-notice-dismiss]");
+              if (closeEl) closeEl.dataset.noticeDismiss = String(newIdx);
+            });
+          }
+        }
+        return;
+      }
       const btn = e.target.closest("[data-notice-action]");
       if (!btn) return;
       if (btn.dataset.noticeAction === "dmr_fallback_guide") {

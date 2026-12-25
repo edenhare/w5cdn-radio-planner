@@ -96,6 +96,8 @@ import {
   VALID_ZONE_BANK_RULES,
   ZoneBankApplyMode,
   ZoneBankRule,
+  applyCorridorZoneGrouping,
+  applyProximityZoneGrouping,
   applyZoneBankRule,
   assignManualZoneBank,
   computeProximityRingBounds,
@@ -2272,13 +2274,25 @@ export class ApiRouter {
       const endCity = waypoints[waypoints.length - 1].split(",")[0].trim();
       const customName = cleanSingleLine(body.plan_name ?? "", 100);
       const planName = customName || `${startCity}_to_${endCity}_Corridor`;
+      const rawCorrZoneGrouping = cleanSingleLine(
+        body.corridor_zone_grouping ?? body.zone_grouping ?? "",
+        32,
+      ).toUpperCase();
+      const corridorZoneGrouping =
+        rawCorrZoneGrouping === "NONE" || rawCorrZoneGrouping === "OFF"
+          ? "NONE"
+          : rawCorrZoneGrouping === "BY_ROUTE_AND_CITY" ||
+              rawCorrZoneGrouping === "BOTH" ||
+              rawCorrZoneGrouping === "ROUTE_AND_CITY"
+            ? "BY_ROUTE_AND_CITY"
+            : "BY_CITY";
 
       recipe = {
         version: "1.0",
         mode: "ROUTE_CORRIDOR",
         name: planName,
         description: planDescription,
-        corridor: { waypoints, corridor_width_miles: corridorWidth },
+        corridor: { waypoints, corridor_width_miles: corridorWidth, zone_grouping: corridorZoneGrouping },
         proximity: null,
         aviation: null,
         radio_target: {
@@ -2315,7 +2329,9 @@ export class ApiRouter {
       const proximityZoneGrouping =
         rawZoneGrouping === "BY_CITY" || rawZoneGrouping === "BY_LOCATION" || rawZoneGrouping === "CITY"
           ? "BY_CITY"
-          : "BY_RING";
+          : rawZoneGrouping === "BY_RING" || rawZoneGrouping === "RING"
+            ? "BY_RING"
+            : "BY_RING_AND_CITY";
       if (sequenceOrder.length === 0) {
         sequenceOrder = ["TEMPLATE:calling_channels", "PROXIMITY_PLAN", "TEMPLATE:noaa_wx_channels"];
       }
@@ -2578,27 +2594,48 @@ export class ApiRouter {
       dstarDefaults,
     });
 
-    // In Proximity mode, automatically create a Zone or Bank per ring or per city on supporting radios
+    // Automatically create Zones / Banks for Proximity (Ring + City / Ring / City) and Route Corridor (City / Route + City) on supporting radios
     let finalRawChannels = [...rawAssembled.channels];
-    if (
-      mode === "PROXIMITY_SEARCH" &&
-      getRadioZoneBankProfile(radioSpec).supportsZonesOrBanks &&
-      Array.isArray(mapData.center) &&
-      mapData.center.length === 2 &&
-      recipe.proximity
-    ) {
-      const proxRule: ZoneBankRule = recipe.proximity.zone_grouping === "BY_CITY" ? "BY_LOCATION" : "BY_RING";
-      const proxCtx: ProximityRingContext = {
-        centerLat: Number(mapData.center[0]),
-        centerLon: Number(mapData.center[1]),
-        radiusMiles: recipe.proximity.radius_miles,
-        rings: computeProximityRingBounds(recipe.proximity.radius_miles),
-      };
-      codeplug = {
-        name: codeplug.name,
-        channels: applyZoneBankRule(codeplug.channels, proxRule, { radioSpec, proximity: proxCtx }).channels,
-      };
-      finalRawChannels = applyZoneBankRule(finalRawChannels, proxRule, { radioSpec, proximity: proxCtx }).channels;
+    if (getRadioZoneBankProfile(radioSpec).supportsZonesOrBanks) {
+      if (
+        mode === "PROXIMITY_SEARCH" &&
+        Array.isArray(mapData.center) &&
+        mapData.center.length === 2 &&
+        recipe.proximity
+      ) {
+        const proxCtx: ProximityRingContext = {
+          centerLat: Number(mapData.center[0]),
+          centerLon: Number(mapData.center[1]),
+          radiusMiles: recipe.proximity.radius_miles,
+          rings: computeProximityRingBounds(recipe.proximity.radius_miles),
+        };
+        codeplug = {
+          name: codeplug.name,
+          channels: applyProximityZoneGrouping(codeplug.channels, recipe.proximity.zone_grouping, {
+            radioSpec,
+            proximity: proxCtx,
+          }).channels,
+        };
+        finalRawChannels = applyProximityZoneGrouping(finalRawChannels, recipe.proximity.zone_grouping, {
+          radioSpec,
+          proximity: proxCtx,
+        }).channels;
+      } else if (mode === "ROUTE_CORRIDOR" && recipe.corridor && recipe.corridor.zone_grouping !== "NONE") {
+        const startShort = (recipe.corridor.waypoints[0] || "Route").split(",")[0].trim();
+        const endShort = (recipe.corridor.waypoints[recipe.corridor.waypoints.length - 1] || "").split(",")[0].trim();
+        const routeLabel = endShort && endShort !== startShort ? `${startShort}-${endShort}` : startShort;
+        codeplug = {
+          name: codeplug.name,
+          channels: applyCorridorZoneGrouping(codeplug.channels, recipe.corridor.zone_grouping, {
+            radioSpec,
+            routeLabel,
+          }).channels,
+        };
+        finalRawChannels = applyCorridorZoneGrouping(finalRawChannels, recipe.corridor.zone_grouping, {
+          radioSpec,
+          routeLabel,
+        }).channels;
+      }
     }
 
     if (codeplug.channels.length > radioSpec.maxChannels) {
@@ -2849,25 +2886,52 @@ export class ApiRouter {
 
     let finalRawChannels = [...rawAssembled.channels];
     const centerArr = Array.isArray(sess.map_data?.center) ? sess.map_data.center : null;
-    if (
-      updatedRecipe.mode === "PROXIMITY_SEARCH" &&
-      getRadioZoneBankProfile(spec).supportsZonesOrBanks &&
-      centerArr &&
-      centerArr.length === 2 &&
-      updatedRecipe.proximity
-    ) {
-      const proxRule: ZoneBankRule = updatedRecipe.proximity.zone_grouping === "BY_CITY" ? "BY_LOCATION" : "BY_RING";
-      const proxCtx: ProximityRingContext = {
-        centerLat: Number(centerArr[0]),
-        centerLon: Number(centerArr[1]),
-        radiusMiles: updatedRecipe.proximity.radius_miles,
-        rings: computeProximityRingBounds(updatedRecipe.proximity.radius_miles),
-      };
-      assembled = {
-        name: assembled.name,
-        channels: applyZoneBankRule(assembled.channels, proxRule, { radioSpec: spec, proximity: proxCtx }).channels,
-      };
-      finalRawChannels = applyZoneBankRule(finalRawChannels, proxRule, { radioSpec: spec, proximity: proxCtx }).channels;
+    if (getRadioZoneBankProfile(spec).supportsZonesOrBanks) {
+      if (
+        updatedRecipe.mode === "PROXIMITY_SEARCH" &&
+        centerArr &&
+        centerArr.length === 2 &&
+        updatedRecipe.proximity
+      ) {
+        const proxCtx: ProximityRingContext = {
+          centerLat: Number(centerArr[0]),
+          centerLon: Number(centerArr[1]),
+          radiusMiles: updatedRecipe.proximity.radius_miles,
+          rings: computeProximityRingBounds(updatedRecipe.proximity.radius_miles),
+        };
+        assembled = {
+          name: assembled.name,
+          channels: applyProximityZoneGrouping(assembled.channels, updatedRecipe.proximity.zone_grouping, {
+            radioSpec: spec,
+            proximity: proxCtx,
+          }).channels,
+        };
+        finalRawChannels = applyProximityZoneGrouping(finalRawChannels, updatedRecipe.proximity.zone_grouping, {
+          radioSpec: spec,
+          proximity: proxCtx,
+        }).channels;
+      } else if (
+        updatedRecipe.mode === "ROUTE_CORRIDOR" &&
+        updatedRecipe.corridor &&
+        updatedRecipe.corridor.zone_grouping !== "NONE"
+      ) {
+        const startShort = (updatedRecipe.corridor.waypoints[0] || "Route").split(",")[0].trim();
+        const endShort = (updatedRecipe.corridor.waypoints[updatedRecipe.corridor.waypoints.length - 1] || "")
+          .split(",")[0]
+          .trim();
+        const routeLabel = endShort && endShort !== startShort ? `${startShort}-${endShort}` : startShort;
+        assembled = {
+          name: assembled.name,
+          channels: applyCorridorZoneGrouping(assembled.channels, updatedRecipe.corridor.zone_grouping, {
+            radioSpec: spec,
+            routeLabel,
+          }).channels,
+        };
+        finalRawChannels = applyCorridorZoneGrouping(finalRawChannels, updatedRecipe.corridor.zone_grouping, {
+          radioSpec: spec,
+          routeLabel,
+        }).channels;
+      }
     }
 
     const notices: Array<{ level: string; message: string }> = [];
@@ -3397,7 +3461,9 @@ export class ApiRouter {
       defaultZoneName: prefs.dmrDefaultZoneName || "DMR Route",
       zoneNameTemplate: prefs.dmrZoneNameTemplate || "{callsign} {freq}",
       networkPrefixes: prefs.hotspotNetworkPrefixes,
-      preserveExistingZones: sess.recipe.mode === "PROXIMITY_SEARCH",
+      preserveExistingZones:
+        sess.recipe.mode === "PROXIMITY_SEARCH" ||
+        (sess.recipe.mode === "ROUTE_CORRIDOR" && sess.recipe.corridor?.zone_grouping !== "NONE"),
     });
 
     let msg = "No DMR channels present in current codeplug.";
