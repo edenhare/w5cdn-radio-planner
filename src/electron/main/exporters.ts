@@ -856,6 +856,81 @@ export const RT_SYSTEMS_TALKGROUP_COLUMNS = [
   "Remarks",
 ] as const;
 
+/**
+ * Official 53-column RT Systems ATD890 Programmer (AnyTone AT-D890UV) `Memories` CSV header list.
+ */
+export const RT_SYSTEMS_ATD890UV_MEMORY_COLUMNS = [
+  "Channel Number",
+  "Receive Frequency",
+  "Transmit Frequency",
+  "Correct Frequency",
+  "Offset Frequency",
+  "Offset Direction",
+  "Operating Mode",
+  "Bandwidth",
+  "Name",
+  "Tone Mode",
+  "CTCSS",
+  "Rx CTCSS",
+  "DCS",
+  "Rx DCS",
+  "DCS Polarity",
+  "Squelch Mode",
+  "Tx Power",
+  "Busy Lockout",
+  "Optional Signal",
+  "DTMF ID",
+  "2 Tone",
+  "2 Tone Decode",
+  "QDC1200",
+  "5 Tone",
+  "PTTID",
+  "Offset Reverse",
+  "Compander",
+  "Scan List",
+  "Auto Scan",
+  "Admit Criteria",
+  "RX ColorCode",
+  "TX ColorCode",
+  "Repeater Slot",
+  "Slot Suit",
+  "Radio ID",
+  "Talk Group",
+  "Group List",
+  "DataACK Disable",
+  "Call Confirmation",
+  "SMS Confirmation",
+  "Ranging",
+  "Encryption",
+  "Exclude Roaming",
+  "Lone Worker",
+  "DMR Mode",
+  "Talk Around",
+  "Send Alias",
+  "DMR CRC Ignore",
+  "SMS Forbid",
+  "Tx Interrupt",
+  "APRS Rx",
+  "APRS Channel",
+  "Comment",
+] as const;
+
+/**
+ * Official 10-column RT Systems ATD890 Programmer (AnyTone AT-D890UV) `Talk Groups` CSV header list.
+ */
+export const RT_SYSTEMS_ATD890UV_TALKGROUP_COLUMNS = [
+  "Channel Number",
+  "Call ID",
+  "Name",
+  "Call Type",
+  "Call Rx Tone",
+  "Callsign",
+  "City",
+  "State",
+  "Country",
+  "Remarks",
+] as const;
+
 export const BTECH_RADIO_ID_COLUMNS = ["No.", "Radio ID", "Name"] as const;
 
 export const RT_SYSTEMS_RADIO_ID_COLUMNS = ["Radio ID", "Name", "Comment"] as const;
@@ -953,25 +1028,40 @@ export function formatRtSystemsToneMode(toneMode: string | null | undefined, isD
 }
 
 /**
- * Returns true if the target radio spec uses the RT Systems DMR-6X2 `Memories` CSV schema.
+ * Returns true if the target radio spec uses the RT Systems ATD890 (AnyTone AT-D890UV) schema.
+ */
+export function isRtSystemsAtd890uvSpec(spec: TargetRadioSpec): boolean {
+  if (spec.id === "anytone_atd890uv_rt_systems" || spec.id === "anytone_atd890uv") {
+    return true;
+  }
+  const cols = new Set((spec.columns || []).map((c) => c.trim().toLowerCase()));
+  return cols.has("rx colorcode") && cols.has("tx colorcode");
+}
+
+/**
+ * Returns true if the target radio spec uses an RT Systems DMR `Memories` CSV schema
+ * (BTECH DMR-6X2 or AnyTone AT-D890UV).
  */
 export function isRtSystemsDmr6x2Spec(spec: TargetRadioSpec): boolean {
+  if (spec.id === "btech_dmr6x2_rt_systems" || spec.id === "anytone_atd890uv_rt_systems") {
+    return true;
+  }
   const cols = new Set((spec.columns || []).map((c) => c.trim().toLowerCase()));
   if (cols.has("repeater slot") && cols.has("talk group") && cols.has("group list")) {
     return true;
   }
   return (
-    spec.id === "btech_dmr6x2" &&
+    (spec.id === "btech_dmr6x2" || spec.id === "anytone_atd890uv") &&
     (spec.programmerType || "RT_SYSTEMS").toUpperCase() === "RT_SYSTEMS" &&
     cols.size === 0
   );
 }
 
 /**
- * Exports channels in native RT Systems DMR-6X2 Programmer `Memories` CSV format:
- * - Exact 53-column header matching the RT Systems DMR-6X2 Memories grid
- * - `Operating Mode` = `Digital` (DMR) or `Analog` (FM/AM/WX/Calling)
- * - `Bandwidth` = `12.5 kHz` (Digital/narrow) or `25 Khz` (Analog wide)
+ * Exports channels in native RT Systems DMR Programmer `Memories` CSV format
+ * (supports both BTECH DMR-6X2 and AnyTone AT-D890UV 53-column schemas):
+ * - `Operating Mode` = `Digital` (DMR), `AM` (AT-D890UV AM airband), or `Analog` (FM/WX/Calling)
+ * - `Bandwidth` = `12.5 kHz` (Digital/narrow) or `25 kHz` / `25 Khz` (Analog wide)
  * - `Name`, `Repeater Slot` (`1`/`2`), `Radio ID` (name matching Radio ID tab), `Talk Group`, `Group List`, `DMR Mode`
  */
 export function exportRtSystemsDmrMemoriesCsv(
@@ -987,7 +1077,12 @@ export function exportRtSystemsDmrMemoriesCsv(
     specColSet.has("repeater slot") &&
     specColSet.has("talk group") &&
     specColSet.has("group list");
-  const columns = useSpecCols ? [...specCols] : [...RT_SYSTEMS_DMR6X2_MEMORY_COLUMNS];
+  const isAtd890 = isRtSystemsAtd890uvSpec(spec);
+  const columns = useSpecCols
+    ? [...specCols]
+    : isAtd890
+      ? [...RT_SYSTEMS_ATD890UV_MEMORY_COLUMNS]
+      : [...RT_SYSTEMS_DMR6X2_MEMORY_COLUMNS];
   const defaultRadioIdName = rtSystemsSafeText((opts?.radioIdName || "").trim() || "My Radio");
   const lines: string[] = [toCsvLine(columns)];
 
@@ -1003,24 +1098,28 @@ export function exportRtSystemsDmrMemoriesCsv(
         : "Minus";
     const offsetFreq = isSimplex ? "" : (ch.offset > 1e-5 ? ch.offset : freqDiff).toFixed(5);
     const bwRaw = (ch.bandwidth || "").toUpperCase();
-    const bandwidth = isDmr || bwRaw.includes("12.5") ? "12.5 kHz" : "25 Khz";
+    const bandwidth = isDmr || bwRaw.includes("12.5") ? "12.5 kHz" : isAtd890 ? "25 kHz" : "25 Khz";
     const pwrRaw = (ch.power || "High").trim().toLowerCase();
     const txPower =
       pwrRaw === "turbo" ? "Turbo" : pwrRaw === "low" ? "Low" : pwrRaw === "mid" || pwrRaw === "medium" ? "Mid" : "High";
     const dcsTx = ch.dcs && ch.dcs !== "None" ? String(ch.dcs).replace(/\D+/g, "").padStart(3, "0") : "023";
     const dcsRx = ch.rxDcs && ch.rxDcs !== "None" ? String(ch.rxDcs).replace(/\D+/g, "").padStart(3, "0") : "023";
     const tsNum = ch.timeSlot === 2 ? 2 : 1;
+    const colorCode = ch.colorCode !== null ? ch.colorCode : 1;
     const rawChRadioId = String(ch.radioId || "").replace(/\D+/g, "");
     const resolvedRadioIdName =
       (rawChRadioId && opts?.radioIdNameByNumericId?.get(rawChRadioId)) || defaultRadioIdName;
+    const opMode = isDmr ? "Digital" : isAtd890 && modeUp === "AM" ? "AM" : "Analog";
+    const admitCriteria = isAtd890 && isDmr && !isSimplex ? "Same Color Code" : "Always";
 
     const rowMap: Record<string, string | number> = {
       "Channel Number": ch.number,
       "Receive Frequency": ch.rxFreq.toFixed(5),
       "Transmit Frequency": ch.txFreq.toFixed(5),
+      "Correct Frequency": "",
       "Offset Frequency": offsetFreq,
       "Offset Direction": offsetDir,
-      "Operating Mode": isDmr ? "Digital" : "Analog",
+      "Operating Mode": opMode,
       Bandwidth: bandwidth,
       Name: rtSystemsSafeText(ch.name),
       "Tone Mode": formatRtSystemsToneMode(ch.toneMode, isDmr),
@@ -1035,11 +1134,14 @@ export function exportRtSystemsDmrMemoriesCsv(
       "DTMF ID": "1",
       "2 Tone": "1",
       "2 Tone Decode": "1",
+      QDC1200: "",
       "5 Tone": "1",
       PTTID: "Off",
       "Offset Reverse": "Off",
+      Compander: "Off",
       "Tx Power": txPower,
       "Scan List": "None",
+      "Auto Scan": "Off",
       "Scan List 2": "None",
       "Scan List 3": "None",
       "Scan List 4": "None",
@@ -1047,9 +1149,12 @@ export function exportRtSystemsDmrMemoriesCsv(
       "Scan List 6": "None",
       "Scan List 7": "None",
       "Scan List 8": "None",
-      "Admit Criteria": "Always",
-      "Color Code": ch.colorCode !== null ? ch.colorCode : 1,
+      "Admit Criteria": admitCriteria,
+      "Color Code": colorCode,
+      "RX ColorCode": colorCode,
+      "TX ColorCode": colorCode,
       "Repeater Slot": tsNum,
+      "Slot Suit": "Off",
       "Radio ID": resolvedRadioIdName,
       "Talk Group": isDmr ? rtSystemsSafeText(ch.contact || "Local 9") : "",
       "Group List": isDmr ? rtSystemsSafeText(ch.rxGroupList || "None") : "None",
@@ -1058,11 +1163,15 @@ export function exportRtSystemsDmrMemoriesCsv(
       "SMS Confirmation": "Off",
       Ranging: "Off",
       "Encryption ID": "Off",
+      Encryption: "None",
       "Exclude Roaming": "Off",
       "Lone Worker": "Off",
       "DMR Mode": isDmr && isSimplex ? "Simplex" : "Repeater",
       "Talk Around": "Off",
       "Send Alias": "Off",
+      "DMR CRC Ignore": "Off",
+      "SMS Forbid": "Off",
+      "Tx Interrupt": "Off",
       "APRS Rx": "Off",
       "APRS Report": "Off",
       "APRS PTT Mode": "Off",
@@ -1655,23 +1764,25 @@ export function exportDmrCpsBundle(
       csvContent: joinCsvLines(radioIdLines, eol),
     });
 
-    // 2. Talk Groups CSV (`Call ID,Name,Call Type,Call Rx Tone,Callsign,City,State,Country,Remarks`)
-    const tgLines: string[] = [toCsvLine([...RT_SYSTEMS_TALKGROUP_COLUMNS])];
-    for (const c of artifacts.contacts) {
-      tgLines.push(
-        toCsvLine([
-          c.id,
-          rtSystemsSafeText(c.name),
-          c.callType === "Private" ? "Private Call" : "Group Call",
-          "Off",
-          "",
-          "",
-          "",
-          "",
-          "",
-        ]),
-      );
-    }
+    // 2. Talk Groups CSV (AT-D890UV 10-col with `Channel Number` | DMR-6X2 9-col)
+    const isAtd890Rt = isRtSystemsAtd890uvSpec(spec);
+    const rtTgCols = isAtd890Rt ? [...RT_SYSTEMS_ATD890UV_TALKGROUP_COLUMNS] : [...RT_SYSTEMS_TALKGROUP_COLUMNS];
+    const tgLines: string[] = [toCsvLine(rtTgCols)];
+    artifacts.contacts.forEach((c, idx) => {
+      const rowMap: Record<string, string | number> = {
+        "Channel Number": idx + 1,
+        "Call ID": c.id,
+        Name: rtSystemsSafeText(c.name),
+        "Call Type": c.callType === "Private" ? "Private Call" : "Group Call",
+        "Call Rx Tone": "Off",
+        Callsign: "",
+        City: "",
+        State: "",
+        Country: "",
+        Remarks: "",
+      };
+      tgLines.push(toCsvLine(rtTgCols.map((col) => rowMap[col] ?? "")));
+    });
     files.push({
       role: "talkgroups",
       label: "Talk Groups (RT Systems)",
@@ -2016,8 +2127,12 @@ export function buildDmrCpsReadmeText(bundle: DmrCpsExportBundle): string {
   const sections: string[] = [];
 
   if (bundle.format === "RT_SYSTEMS") {
+    const chCsv = bundle.files.find((f) => f.role === "channels")?.csvContent || "";
+    const rtHeading = chCsv.includes("RX ColorCode")
+      ? "RT Systems AnyTone AT-D890UV (ATD890) Import Workflow:"
+      : "RT Systems DMR-6X2 Import Workflow:";
     sections.push(
-      "RT Systems DMR-6X2 Import Workflow:\n" +
+      `${rtHeading}\n` +
         `  1. Radio ID tab    -> enter manually using ${fileByRole("radio_id") || "radio_id.csv"} as reference (no CSV import in RT Systems)\n` +
         `  2. Talk Groups tab -> File -> Import <- ${fileByRole("talkgroups") || "talkgroups.csv"}\n` +
         `  3. Group Lists tab -> create manually via Edit button using ${fileByRole("rx_groups") || "group_lists.csv"} as reference (no CSV import in RT Systems)\n` +

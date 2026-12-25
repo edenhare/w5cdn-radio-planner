@@ -4264,5 +4264,180 @@ overrides:
       expect(Object.keys(zip.files)).toContain("README_FIRST.txt");
       expect(await zip.file("README_FIRST.txt")!.async("string")).toContain("1. Radio ID List");
     });
+
+    it("exports native 5-CSV RT Systems ATD890 (AnyTone AT-D890UV) bundle matching exact 53-col Memories and 10-col Talk Groups schemas", async () => {
+      const ws = new WebWorkspace({ baseDir: tmpDir, loadPersistedSession: false, offlineOnly: true });
+      const specRt = ws.radioMgr.getRadio("anytone_atd890uv_rt_systems")!;
+      expect(specRt.brand).toBe("AnyTone");
+      expect(specRt.model).toBe("AT-D890UV (RT Systems)");
+      expect(specRt.programmerType).toBe("RT_SYSTEMS");
+      expect(specRt.csvLineEnding).toBe("CRLF");
+      expect(specRt.supportedBands).toEqual(["2m", "1.25m", "70cm", "Airband", "WX"]);
+      expect(specRt.columns).toHaveLength(53);
+
+      const channels = [
+        createRadioChannel({
+          number: 1,
+          name: "W5DMR TX",
+          callsign: "W5DMR",
+          rxFreq: 444.85,
+          txFreq: 449.85,
+          offsetDir: "+",
+          offset: 5.0,
+          mode: "DMR",
+          power: "High",
+          bandwidth: "12.5 kHz",
+          colorCode: 2,
+          timeSlot: 1,
+          dmrId: "3148",
+          contact: "Texas Statewide",
+          dmrCallType: "Group",
+          rxGroupList: "W5DMR TS1",
+          radioId: "3224901",
+          zoneName: "East TX DMR",
+        }),
+        createRadioChannel({
+          number: 2,
+          name: "Hotspot TX",
+          callsign: "W5CDN",
+          rxFreq: 438.8,
+          txFreq: 438.8,
+          offsetDir: "off",
+          offset: 0,
+          mode: "DMR",
+          power: "Low",
+          bandwidth: "12.5 kHz",
+          colorCode: 1,
+          timeSlot: 2,
+          dmrId: "3148",
+          contact: "Texas Statewide",
+          dmrCallType: "Group",
+          rxGroupList: "Hotspot RX",
+          radioId: "3224901",
+          zoneName: "My Hotspot",
+          specialType: "DMR_HOTSPOT",
+        }),
+        createRadioChannel({
+          number: 3,
+          name: "TYR Tower",
+          callsign: "KTYR",
+          rxFreq: 120.1,
+          txFreq: 120.1,
+          offsetDir: "off",
+          offset: 0,
+          mode: "AM",
+          power: "Low",
+          bandwidth: "25 kHz",
+          zoneName: "Airband",
+          specialType: "AVIATION",
+        }),
+      ];
+
+      const bundle = exportDmrCpsBundle(channels, specRt, {
+        format: "RT_SYSTEMS",
+        primaryDmrId: "3224901",
+        radioIdName: "W5CDN",
+      });
+
+      expect(bundle.files.map((f) => f.filename)).toEqual([
+        "radio_id.csv",
+        "talkgroups.csv",
+        "group_lists.csv",
+        "memories.csv",
+        "zones.csv",
+      ]);
+
+      // Exact 10-column AT-D890UV RT Systems Talk Groups CSV (starts with Channel Number)
+      const tgLines = bundle.files.find((f) => f.role === "talkgroups")!.csvContent.trim().split("\r\n");
+      expect(tgLines[0]).toBe("Channel Number,Call ID,Name,Call Type,Call Rx Tone,Callsign,City,State,Country,Remarks");
+      expect(tgLines.some((l) => l.startsWith("1,3148,Texas Statewide,Group Call,Off,"))).toBe(true);
+      expect(tgLines.some((l) => l.includes(",4000,Disconnect,Private Call,Off,"))).toBe(true);
+      expect(tgLines.some((l) => l.includes(",9990,Parrot,Private Call,Off,"))).toBe(true);
+
+      // Exact 53-column AT-D890UV RT Systems Memories CSV
+      const memLines = bundle.files.find((f) => f.role === "channels")!.csvContent.trim().split("\r\n");
+      const memHeader = memLines[0].split(",");
+      expect(memHeader).toHaveLength(53);
+      expect(memLines[0]).toBe(
+        "Channel Number,Receive Frequency,Transmit Frequency,Correct Frequency,Offset Frequency,Offset Direction,Operating Mode,Bandwidth,Name,Tone Mode,CTCSS,Rx CTCSS,DCS,Rx DCS,DCS Polarity,Squelch Mode,Tx Power,Busy Lockout,Optional Signal,DTMF ID,2 Tone,2 Tone Decode,QDC1200,5 Tone,PTTID,Offset Reverse,Compander,Scan List,Auto Scan,Admit Criteria,RX ColorCode,TX ColorCode,Repeater Slot,Slot Suit,Radio ID,Talk Group,Group List,DataACK Disable,Call Confirmation,SMS Confirmation,Ranging,Encryption,Exclude Roaming,Lone Worker,DMR Mode,Talk Around,Send Alias,DMR CRC Ignore,SMS Forbid,Tx Interrupt,APRS Rx,APRS Channel,Comment",
+      );
+
+      const rptCols = memLines[1].split(",");
+      const rptByCol = Object.fromEntries(memHeader.map((h, i) => [h, rptCols[i]]));
+      expect(rptByCol["Operating Mode"]).toBe("Digital");
+      expect(rptByCol["Bandwidth"]).toBe("12.5 kHz");
+      expect(rptByCol["Admit Criteria"]).toBe("Same Color Code");
+      expect(rptByCol["RX ColorCode"]).toBe("2");
+      expect(rptByCol["TX ColorCode"]).toBe("2");
+      expect(rptByCol["Repeater Slot"]).toBe("1");
+      expect(rptByCol["Slot Suit"]).toBe("Off");
+      expect(rptByCol["Radio ID"]).toBe("W5CDN");
+      expect(rptByCol["Talk Group"]).toBe("Texas Statewide");
+      expect(rptByCol["Group List"]).toBe("W5DMR TS1");
+      expect(rptByCol["Encryption"]).toBe("None");
+      expect(rptByCol["DMR Mode"]).toBe("Repeater");
+      expect(rptByCol["DMR CRC Ignore"]).toBe("Off");
+      expect(rptByCol["SMS Forbid"]).toBe("Off");
+      expect(rptByCol["Tx Interrupt"]).toBe("Off");
+
+      const hsCols = memLines[2].split(",");
+      const hsByCol = Object.fromEntries(memHeader.map((h, i) => [h, hsCols[i]]));
+      expect(hsByCol["DMR Mode"]).toBe("Simplex");
+      expect(hsByCol["Admit Criteria"]).toBe("Always");
+      expect(hsByCol["RX ColorCode"]).toBe("1");
+      expect(hsByCol["TX ColorCode"]).toBe("1");
+
+      const airCols = memLines[3].split(",");
+      const airByCol = Object.fromEntries(memHeader.map((h, i) => [h, airCols[i]]));
+      expect(airByCol["Operating Mode"]).toBe("AM");
+      expect(airByCol["Bandwidth"]).toBe("25 kHz");
+
+      // README_FIRST.txt displays AT-D890UV RT Systems import workflow
+      const zipBuf = await createDmrCpsBundleZipBytes(bundle);
+      const zip = await JSZip.loadAsync(zipBuf);
+      const readme = await zip.file("README_FIRST.txt")!.async("string");
+      expect(readme).toContain("RT Systems AnyTone AT-D890UV (ATD890) Import Workflow:");
+      expect(readme).toContain("talkgroups.csv");
+      expect(readme).toContain("memories.csv");
+
+      // Switching Factory CPS anytone_atd890uv to RT_SYSTEMS format also produces exact AT-D890UV RT Systems CSVs
+      const specCps = ws.radioMgr.getRadio("anytone_atd890uv")!;
+      const bundleFromCps = exportDmrCpsBundle(channels, specCps, {
+        format: "RT_SYSTEMS",
+        primaryDmrId: "3224901",
+        radioIdName: "W5CDN",
+      });
+      expect(bundleFromCps.files.find((f) => f.role === "talkgroups")!.csvContent.trim().split("\r\n")[0]).toBe(
+        "Channel Number,Call ID,Name,Call Type,Call Rx Tone,Callsign,City,State,Country,Remarks",
+      );
+      expect(bundleFromCps.files.find((f) => f.role === "channels")!.csvContent.trim().split("\r\n")[0]).toBe(
+        memLines[0],
+      );
+
+      // Dedicated BTECH DMR-6X2 (RT Systems) built-in profile exports exact 5-CSV RT Systems DMR-6X2 bundle
+      const spec6x2Rt = ws.radioMgr.getRadio("btech_dmr6x2_rt_systems")!;
+      expect(spec6x2Rt.brand).toBe("BTECH");
+      expect(spec6x2Rt.model).toBe("DMR-6X2 (RT Systems)");
+      expect(spec6x2Rt.programmerType).toBe("RT_SYSTEMS");
+      expect(spec6x2Rt.columns).toHaveLength(53);
+      const bundle6x2Rt = exportDmrCpsBundle(channels.slice(0, 2), spec6x2Rt, {
+        format: "RT_SYSTEMS",
+        primaryDmrId: "3224901",
+        radioIdName: "W5CDN",
+      });
+      expect(bundle6x2Rt.files.map((f) => f.filename)).toEqual([
+        "radio_id.csv",
+        "talkgroups.csv",
+        "group_lists.csv",
+        "memories.csv",
+        "zones.csv",
+      ]);
+      expect(bundle6x2Rt.files.find((f) => f.role === "talkgroups")!.csvContent.trim().split("\r\n")[0]).toBe(
+        "Call ID,Name,Call Type,Call Rx Tone,Callsign,City,State,Country,Remarks",
+      );
+      expect(bundle6x2Rt.files.find((f) => f.role === "channels")!.csvContent.trim().split("\r\n")[0]).toBe(
+        RT_SYSTEMS_DMR6X2_MEMORY_COLUMNS.join(","),
+      );
+    });
   });
 });
