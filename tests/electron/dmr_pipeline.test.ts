@@ -4439,5 +4439,120 @@ overrides:
         RT_SYSTEMS_DMR6X2_MEMORY_COLUMNS.join(","),
       );
     });
+
+    it("creates both Ring + City zones in Proximity mode (default) and per-City / Route+City zones in Route Corridor mode", async () => {
+      const ws = new WebWorkspace({ baseDir: tmpDir, loadPersistedSession: false, offlineOnly: true });
+      const router = new ApiRouter(ws, "0.8.2");
+      const callApi = async (method: string, pathname: string, body?: unknown) =>
+        router.handle({
+          method,
+          pathname,
+          query: new URLSearchParams(),
+          bodyText: body ? JSON.stringify(body) : "",
+        });
+
+      // 1. Proximity default (BY_RING_AND_CITY) on AnyTone AT-D890UV puts every repeater in BOTH its Ring zone AND its City zone
+      const proxRes = await callApi("POST", "/api/plan/generate", {
+        mode: "PROXIMITY_SEARCH",
+        center_location: "Tyler, TX",
+        radius_miles: 50,
+        radio_id: "anytone_atd890uv",
+      });
+      expect(proxRes.status).toBe(200);
+      const proxPlan = JSON.parse(String(proxRes.body));
+      expect(proxPlan.recipe.proximity.zone_grouping).toBe("BY_RING_AND_CITY");
+      const proxGroups: string[] = proxPlan.zone_bank_groups.map((g: { name: string }) => g.name);
+      expect(proxGroups.some((n) => /^Ring 1 0-13mi/.test(n))).toBe(true);
+      expect(proxGroups).toContain("Tyler TX");
+      expect(proxGroups).toContain("Longview TX");
+
+      const tylerProxChs = proxPlan.codeplug.channels.filter(
+        (c: { city?: string | null; specialType?: string }) =>
+          String(c.city || "").toLowerCase() === "tyler" && c.specialType !== "WX" && c.specialType !== "CALLING",
+      );
+      expect(tylerProxChs.length).toBeGreaterThan(0);
+      for (const ch of tylerProxChs) {
+        const zones = String(ch.zoneName || "").split(/,\s*/);
+        expect(zones.some((z) => /^Ring [1-4] \d+-\d+mi/.test(z))).toBe(true);
+        expect(zones).toContain("Tyler TX");
+      }
+
+      // Expand DMR on Proximity BY_RING_AND_CITY -> expanded DMR channels keep BOTH Ring and City zones in zones.csv
+      const proxExp = await callApi("POST", "/api/codeplug/expand-dmr", {});
+      expect(proxExp.status).toBe(200);
+      const proxZipRes = await callApi("POST", "/api/codeplug/export-dmr-bundle", {
+        format: "BTECH_CPS",
+        filename: "tyler_ring_city",
+        download_zip: true,
+      });
+      expect(proxZipRes.status).toBe(200);
+      const proxZip = await JSZip.loadAsync(proxZipRes.body as Buffer);
+      const proxZonesCsv = await proxZip.file("zones.csv")!.async("string");
+      expect(proxZonesCsv).toContain('"Ring 1 0-13mi"');
+      expect(proxZonesCsv).toContain('"Tyler TX"');
+
+      // 2. Route Corridor default (BY_CITY) creates one Zone per city along the route and preserves across DMR expansion & recipes
+      const corrRes = await callApi("POST", "/api/plan/generate", {
+        mode: "ROUTE_CORRIDOR",
+        waypoints: ["Tyler, TX", "Shreveport, LA"],
+        corridor_width: 25,
+        radio_id: "anytone_atd890uv",
+      });
+      expect(corrRes.status).toBe(200);
+      const corrPlan = JSON.parse(String(corrRes.body));
+      expect(corrPlan.recipe.corridor.zone_grouping).toBe("BY_CITY");
+      const corrGroups: string[] = corrPlan.zone_bank_groups.map((g: { name: string }) => g.name);
+      expect(corrGroups).toContain("Tyler TX");
+      expect(corrGroups).toContain("Longview TX");
+
+      // Expand DMR on Route Corridor BY_CITY -> expanded DMR channels stay in their City zone
+      const corrExp = await callApi("POST", "/api/codeplug/expand-dmr", {});
+      expect(corrExp.status).toBe(200);
+      const corrExpPlan = JSON.parse(String(corrExp.body));
+      const tylerCorrDmr = corrExpPlan.codeplug.channels.filter(
+        (c: { mode?: string; city?: string | null }) =>
+          String(c.mode || "").toUpperCase() === "DMR" && String(c.city || "").toLowerCase() === "tyler",
+      );
+      expect(tylerCorrDmr.length).toBeGreaterThan(1);
+      for (const ch of tylerCorrDmr) {
+        expect(ch.zoneName).toBe("Tyler TX");
+      }
+
+      // 3. Route Corridor BY_ROUTE_AND_CITY creates both a corridor-wide zone AND per-city zones
+      const bothCorrRes = await callApi("POST", "/api/plan/generate", {
+        mode: "ROUTE_CORRIDOR",
+        waypoints: ["Tyler, TX", "Shreveport, LA"],
+        corridor_width: 25,
+        corridor_zone_grouping: "BY_ROUTE_AND_CITY",
+        radio_id: "anytone_atd890uv",
+      });
+      expect(bothCorrRes.status).toBe(200);
+      const bothCorrPlan = JSON.parse(String(bothCorrRes.body));
+      expect(bothCorrPlan.recipe.corridor.zone_grouping).toBe("BY_ROUTE_AND_CITY");
+      const bothGroups: string[] = bothCorrPlan.zone_bank_groups.map((g: { name: string }) => g.name);
+      expect(bothGroups).toContain("Tyler-Shreveport");
+      expect(bothGroups).toContain("Tyler TX");
+      expect(bothGroups).toContain("Longview TX");
+
+      // Save and reload recipe YAML preserves corridor.zone_grouping = BY_ROUTE_AND_CITY
+      const saveRes = await callApi("POST", "/api/recipes/save", { name: "i20_route_and_city" });
+      expect(saveRes.status).toBe(200);
+      const saveBody = JSON.parse(String(saveRes.body));
+      const reloaded = ws.recipeMgr.getRecipe(saveBody.filename);
+      expect(reloaded.recipe.corridor?.zone_grouping).toBe("BY_ROUTE_AND_CITY");
+
+      // 4. Route Corridor NONE leaves channels ungrouped
+      const noneCorrRes = await callApi("POST", "/api/plan/generate", {
+        mode: "ROUTE_CORRIDOR",
+        waypoints: ["Tyler, TX", "Shreveport, LA"],
+        corridor_width: 25,
+        corridor_zone_grouping: "NONE",
+        radio_id: "anytone_atd890uv",
+      });
+      expect(noneCorrRes.status).toBe(200);
+      const noneCorrPlan = JSON.parse(String(noneCorrRes.body));
+      expect(noneCorrPlan.recipe.corridor.zone_grouping).toBe("NONE");
+      expect(noneCorrPlan.zone_bank_groups).toEqual([]);
+    });
   });
 });

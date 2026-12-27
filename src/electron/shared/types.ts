@@ -319,17 +319,23 @@ export interface AirfieldRecord {
 }
 
 /**
+ * Zone / Bank grouping strategy for Route Corridor plans on supporting radios.
+ */
+export type CorridorZoneGrouping = "BY_CITY" | "BY_ROUTE_AND_CITY" | "NONE";
+
+/**
  * Data contract and TypeScript shape for corridor config.
  */
 export interface CorridorConfig {
   waypoints: string[];
   corridor_width_miles: number;
+  zone_grouping?: CorridorZoneGrouping;
 }
 
 /**
  * Zone / Bank grouping strategy for Radial Proximity plans on supporting radios.
  */
-export type ProximityZoneGrouping = "BY_RING" | "BY_CITY";
+export type ProximityZoneGrouping = "BY_RING_AND_CITY" | "BY_RING" | "BY_CITY";
 
 /**
  * Data contract and TypeScript shape for proximity config.

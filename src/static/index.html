@@ -211,6 +211,14 @@
                               </label>
                             </div>
                           </div>
+                          <div class="field" id="corridorZoneGroupingWrap">
+                            <label for="inCorridorZoneGrouping">Zone / Bank Grouping</label>
+                            <select id="inCorridorZoneGrouping" class="select select-sm" title="Create one Zone/Bank per city along the route (combining analog &amp; digital), both Route + City zones, or none">
+                              <option value="BY_CITY" selected>By City / Location (Each City Along Route)</option>
+                              <option value="BY_ROUTE_AND_CITY">By Route + City (Both)</option>
+                              <option value="NONE">None (Manual / Default DMR Zones)</option>
+                            </select>
+                          </div>
                         </div>
 
                         <!-- Mode 2 & 3: Proximity / Aviation Center & Radius -->
@@ -237,9 +245,10 @@
                           </div>
                           <div class="field" id="radialZoneGroupingWrap">
                             <label for="inProximityZoneGrouping">Zone / Bank Grouping</label>
-                            <select id="inProximityZoneGrouping" class="select select-sm" title="Group Proximity channels into one Zone/Bank per distance ring or one Zone/Bank per city (combining analog &amp; digital channels)">
-                              <option value="BY_RING">By Distance Ring (Ring 1, Ring 2, ...)</option>
-                              <option value="BY_CITY">By City / Location (All Analog + Digital per City)</option>
+                            <select id="inProximityZoneGrouping" class="select select-sm" title="Group Proximity channels into both Distance Ring + City zones, Distance Ring only, or City only (combining analog &amp; digital channels)">
+                              <option value="BY_RING_AND_CITY" selected>By Distance Ring + City (Both)</option>
+                              <option value="BY_RING">By Distance Ring Only (Ring 1, Ring 2, ...)</option>
+                              <option value="BY_CITY">By City / Location Only (All Analog + Digital per City)</option>
                             </select>
                           </div>
                         </div>

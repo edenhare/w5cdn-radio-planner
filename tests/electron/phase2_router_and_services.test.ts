@@ -258,7 +258,7 @@ describe("Phase 2: ApiRouter Full Parity, Hand-Edit YAML & Backup/Restore", () =
     expect(ic9700RtExp.status).toBe(200);
     const ic9700RtBody = String(ic9700RtExp.body);
     expect(ic9700RtBody.split("\n")[0]).toBe(
-      "Channel Number,Receive Frequency,Transmit Frequency,Offset Frequency,Offset Direction,Operating Mode,Data Mode,Filter,Name,Tone Mode,CTCSS,Rx CTCSS,DCS,DCS Polarity,Scan Select,Digital Squelch,Digital Code,Your Callsign,Rpt-1 CallSign,Rpt-2 CallSign,Comment",
+      "Channel Number,Receive Frequency,Transmit Frequency,Offset Frequency,Offset Direction,Operating Mode,Data Mode,Filter,Name,Tone Mode,CTCSS,Rx CTCSS,DCS,DCS Polarity,Scan Select,Digital Squelch,Digital Code,Your Callsign,Rpt-1 CallSign,Rpt-2 CallSign,Comment,Bank",
     );
     expect(ic9700RtBody).toContain(",Off,0,CQCQCQ,W5ETX  B,W5ETX  G,W5ETX - Tyler Texas");
     expect(ic9700RtBody).not.toContain('"W5ETX - Tyler, Texas"');
