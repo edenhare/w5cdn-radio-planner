@@ -218,14 +218,25 @@ export function identifyStatesForRoute(
   corridorMiles: number,
   waypointNames: string[] = [],
 ): string[] {
-  const found = new Set<string>();
+  const ordered: string[] = [];
+  const seen = new Set<string>();
+  const addState = (st: string | null) => {
+    if (st && !seen.has(st)) {
+      seen.add(st);
+      ordered.push(st);
+    }
+  };
+
+  // Prioritize explicit waypoint states first in route order so multi-state and cross-border
+  // routes (e.g. US -> Canada/Ontario) always fetch user-named regions ahead of peripheral overlaps.
   for (const name of waypointNames) {
-    const st = extractStateFromText(name);
-    if (st) found.add(st);
+    addState(extractStateFromText(name));
   }
+
+  const overlapFound = new Set<string>();
   for (const [lat, lon] of routePoints) {
     for (const st of identifyStatesForPointAndRadius(lat, lon, Math.max(15, corridorMiles))) {
-      found.add(st);
+      overlapFound.add(st);
     }
   }
   // Interpolate midpoints for long highway segments
@@ -238,11 +249,14 @@ export function identifyStatesForRoute(
       const mLat = aLat + f * (bLat - aLat);
       const mLon = aLon + f * (bLon - aLon);
       for (const st of identifyStatesForPointAndRadius(mLat, mLon, Math.max(15, corridorMiles))) {
-        found.add(st);
+        overlapFound.add(st);
       }
     }
   }
-  return Array.from(found).sort();
+  for (const st of Array.from(overlapFound).sort()) {
+    addState(st);
+  }
+  return ordered;
 }
 
 export function identifyStatesForProximity(
@@ -520,6 +534,33 @@ export interface RepeaterBookKeyTestResult {
   diagnostic?: ServiceFailureDiagnostic;
 }
 
+export const DEFAULT_RB_REQUEST_DELAY_MS = 1200;
+export const DEFAULT_RB_RETRY_BASE_MS = 2000;
+export const DEFAULT_RB_MAX_RETRIES = 3;
+
+/**
+ * Parses an HTTP `Retry-After` header (delta seconds or HTTP date) into milliseconds,
+ * bounded to `[250, maxMs]`. Returns `null` if absent or invalid.
+ */
+export function parseRetryAfterMs(headerVal: string | null | undefined, maxMs = 30_000): number | null {
+  const raw = String(headerVal ?? "").trim();
+  if (!raw) return null;
+  if (/^\d+(?:\.\d+)?$/.test(raw)) {
+    const secs = Number(raw);
+    if (Number.isFinite(secs) && secs >= 0) {
+      return Math.min(maxMs, Math.max(250, Math.round(secs * 1000)));
+    }
+  }
+  const dateMs = Date.parse(raw);
+  if (Number.isFinite(dateMs)) {
+    const delta = dateMs - Date.now();
+    if (delta > 0) {
+      return Math.min(maxMs, Math.max(250, Math.round(delta)));
+    }
+  }
+  return null;
+}
+
 /**
  * Encapsulates repeater book provider state, persistence, and domain operations.
  */
@@ -530,6 +571,10 @@ export class RepeaterBookProvider {
   lastStatus: string;
   private maxAgeDays: number;
   private offlineOnly: boolean;
+  private requestDelayMs: number;
+  private retryBaseDelayMs: number;
+  private maxRetries: number;
+  private sleepFn: (ms: number) => Promise<void>;
 
   constructor(opts?: {
     cacheDir?: string;
@@ -537,6 +582,10 @@ export class RepeaterBookProvider {
     userAgent?: string | null;
     maxAgeDays?: number;
     offlineOnly?: boolean;
+    requestDelayMs?: number;
+    retryBaseDelayMs?: number;
+    maxRetries?: number;
+    sleep?: (ms: number) => Promise<void>;
   }) {
     this.cacheDir = opts?.cacheDir ?? getSourceCacheDir("repeaterbook", undefined, undefined, !opts?.offlineOnly);
     this.apiKey = opts?.apiKey ?? null;
@@ -544,6 +593,10 @@ export class RepeaterBookProvider {
     this.lastStatus = this.apiKey ? "CONFIGURED" : "NO_KEY";
     this.maxAgeDays = opts?.maxAgeDays ?? 1;
     this.offlineOnly = opts?.offlineOnly ?? false;
+    this.requestDelayMs = Math.max(0, opts?.requestDelayMs ?? DEFAULT_RB_REQUEST_DELAY_MS);
+    this.retryBaseDelayMs = Math.max(0, opts?.retryBaseDelayMs ?? DEFAULT_RB_RETRY_BASE_MS);
+    this.maxRetries = Math.max(0, opts?.maxRetries ?? DEFAULT_RB_MAX_RETRIES);
+    this.sleepFn = opts?.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
   }
 
   /**
@@ -820,7 +873,7 @@ export class RepeaterBookProvider {
    */
   private async downloadStateRepeaters(
     stateAbbr: string,
-  ): Promise<{ records: RawRepeaterRecord[] | null; error?: string }> {
+  ): Promise<{ records: RawRepeaterRecord[] | null; error?: string; gotHttpResponse?: boolean }> {
     if (this.offlineOnly) return { records: null };
     const geo = loadStateGeo();
     const fips = geo.STATE_TO_FIPS[stateAbbr.toUpperCase()];
@@ -834,35 +887,53 @@ export class RepeaterBookProvider {
       headers["X-RB-App-Token"] = this.apiKey;
     }
 
-    try {
-      const url = fips.startsWith("CA")
-        ? `https://www.repeaterbook.com/api/export.php?state_id=${encodeURIComponent(fips)}&country=Canada`
-        : `https://www.repeaterbook.com/api/export.php?state_id=${encodeURIComponent(fips)}`;
-      const res = await fetch(url, { headers, signal: AbortSignal.timeout(20000) });
-      if (!res.ok) {
-        const errText = await res.text().catch(() => "");
-        const parsedErr = extractHttpErrorDetails(errText);
-        const detail =
-          parsedErr.errorCode && parsedErr.detail
-            ? `[${parsedErr.errorCode}] ${parsedErr.detail}`
-            : parsedErr.errorCode
-              ? `[${parsedErr.errorCode}]`
-              : parsedErr.detail || res.statusText || "request rejected";
-        return { records: null, error: `HTTP ${res.status} (${detail})` };
-      }
-      const body = (await res.json()) as { results?: RawRepeaterRecord[] };
-      if (!body || !Array.isArray(body.results)) {
-        return { records: null, error: "unexpected response format" };
-      }
+    const url = fips.startsWith("CA")
+      ? `https://www.repeaterbook.com/api/export.php?state_id=${encodeURIComponent(fips)}&country=Canada`
+      : `https://www.repeaterbook.com/api/export.php?state_id=${encodeURIComponent(fips)}`;
 
-      fs.mkdirSync(this.cacheDir, { recursive: true });
-      const dateStr = new Date().toISOString().slice(0, 10);
-      const outPath = path.join(this.cacheDir, `rb_${stateAbbr.toUpperCase()}_${dateStr}.json`);
-      fs.writeFileSync(outPath, JSON.stringify(body.results), "utf-8");
-      return { records: body.results };
-    } catch (err) {
-      return { records: null, error: err instanceof Error ? err.message : "network error" };
+    let lastError = "request rejected";
+    for (let attempt = 0; attempt <= this.maxRetries; attempt += 1) {
+      try {
+        const res = await fetchWithTransientRetry(url, { headers, signal: AbortSignal.timeout(20000) });
+        if (!res.ok) {
+          const errText = await res.text().catch(() => "");
+          const parsedErr = extractHttpErrorDetails(errText);
+          const detail =
+            parsedErr.errorCode && parsedErr.detail
+              ? `[${parsedErr.errorCode}] ${parsedErr.detail}`
+              : parsedErr.errorCode
+                ? `[${parsedErr.errorCode}]`
+                : parsedErr.detail || res.statusText || "request rejected";
+          lastError = `HTTP ${res.status} (${detail})`;
+
+          // Retry on HTTP 429 Too Many Requests / 503 Service Unavailable with Retry-After or exponential backoff
+          if ((res.status === 429 || res.status === 503) && attempt < this.maxRetries) {
+            const retryAfter = parseRetryAfterMs(res.headers?.get?.("retry-after"));
+            const backoffMs = retryAfter ?? Math.min(30_000, this.retryBaseDelayMs * 2 ** attempt);
+            if (backoffMs > 0) {
+              await this.sleepFn(backoffMs);
+            }
+            continue;
+          }
+          return { records: null, error: lastError, gotHttpResponse: true };
+        }
+        const body = (await res.json()) as { results?: RawRepeaterRecord[] };
+        if (!body || !Array.isArray(body.results)) {
+          return { records: null, error: "unexpected response format", gotHttpResponse: true };
+        }
+
+        fs.mkdirSync(this.cacheDir, { recursive: true });
+        const dateStr = new Date().toISOString().slice(0, 10);
+        const outPath = path.join(this.cacheDir, `rb_${stateAbbr.toUpperCase()}_${dateStr}.json`);
+        fs.writeFileSync(outPath, JSON.stringify(body.results), "utf-8");
+        return { records: body.results, gotHttpResponse: true };
+      } catch (err) {
+        // Transient network/DNS errors are already retried by fetchWithTransientRetry;
+        // return immediately so offline fallback stays responsive without extra backoff.
+        return { records: null, error: err instanceof Error ? err.message : "network error", gotHttpResponse: false };
+      }
     }
+    return { records: null, error: lastError, gotHttpResponse: true };
   }
 
   async getRepeatersForStates(
@@ -881,6 +952,7 @@ export class RepeaterBookProvider {
     );
 
     let gotLiveOrCache = false;
+    let prevLiveGotHttp = false;
     const failedStates: string[] = [];
     for (const st of normalizedStates) {
       const cacheFile = this.findCacheFile(st, false);
@@ -898,7 +970,12 @@ export class RepeaterBookProvider {
         }
       }
 
+      if (!this.offlineOnly && prevLiveGotHttp && this.requestDelayMs > 0) {
+        await this.sleepFn(this.requestDelayMs);
+      }
+
       const live = await this.downloadStateRepeaters(st);
+      prevLiveGotHttp = Boolean(live.gotHttpResponse);
       if (live.records && live.records.length > 0) {
         rawRecords.push(...live.records);
         sources.push(`live:${st}`);

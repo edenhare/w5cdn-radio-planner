@@ -36,7 +36,11 @@ import { CallsignLookupService } from "../../src/electron/main/providers/callsig
 import { GeocodingProvider } from "../../src/electron/main/providers/geocoding";
 import { NwsAlertsService } from "../../src/electron/main/providers/nws";
 import { RadioIdProvider } from "../../src/electron/main/providers/radioId";
-import { RepeaterBookProvider } from "../../src/electron/main/providers/repeaterbook";
+import {
+  RepeaterBookProvider,
+  identifyStatesForRoute,
+  parseRetryAfterMs,
+} from "../../src/electron/main/providers/repeaterbook";
 import { ApiRouter } from "../../src/electron/main/router";
 import {
   isNewerVersion,
@@ -251,6 +255,96 @@ describe("Phase 3: Online Providers (Mocked Fetch), Session Persistence & Router
       const cachedHit = await rb.getRepeatersForStates(["TX"], { allowedUse: ["OPEN"], includeGmrs: true });
       expect(cachedHit.sources).toContain("cache:TX");
       expect(cachedHit.channels.length).toBeGreaterThan(1);
+
+      // Verify US -> Canada route prioritization, HTTP 429 retry/backoff, inter-request pacing, and CA08/CA13 URLs
+      const caRouteStates = identifyStatesForRoute(
+        [
+          [42.3314, -83.0458], // Detroit, MI
+          [42.9837, -81.2496], // London, ON
+          [45.4215, -75.6972], // Ottawa, ON
+        ],
+        25,
+        ["Detroit, MI", "London, ON", "Ottawa, ON"],
+      );
+      expect(caRouteStates.slice(0, 2)).toEqual(["MI", "ON"]);
+      expect(caRouteStates).toContain("QC");
+
+      expect(parseRetryAfterMs("3")).toBe(3000);
+      expect(parseRetryAfterMs("0")).toBe(250);
+      expect(parseRetryAfterMs("999")).toBe(30000);
+      expect(parseRetryAfterMs("")).toBeNull();
+
+      const sleepCalls: number[] = [];
+      const pacedRb = new RepeaterBookProvider({
+        cacheDir: tmpCache,
+        apiKey: "test-key",
+        offlineOnly: false,
+        requestDelayMs: 1200,
+        retryBaseDelayMs: 500,
+        maxRetries: 2,
+        sleep: async (ms: number) => {
+          sleepCalls.push(ms);
+        },
+      });
+      // First state (ON) hits HTTP 429 with Retry-After: 2 then succeeds; second state (NT) triggers 1200ms pacing and queries CA13
+      fetchMock
+        .mockResolvedValueOnce(
+          new Response("Rate limit exceeded", { status: 429, headers: { "Retry-After": "2" } }),
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              results: [
+                {
+                  Frequency: "146.9400",
+                  "Input Freq": "146.3400",
+                  Callsign: "VE3TWO",
+                  "Nearest City": "Ottawa",
+                  State: "Ontario",
+                  Lat: "45.4215",
+                  Long: "-75.6972",
+                  PL: "100.0",
+                  Use: "OPEN",
+                },
+              ],
+            }),
+            { status: 200 },
+          ),
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              results: [
+                {
+                  Frequency: "146.9400",
+                  "Input Freq": "146.3400",
+                  Callsign: "VE8YK",
+                  "Nearest City": "Yellowknife",
+                  State: "Northwest Territories",
+                  Lat: "62.4540",
+                  Long: "-114.3718",
+                  PL: "100.0",
+                  Use: "OPEN",
+                },
+              ],
+            }),
+            { status: 200 },
+          ),
+        );
+
+      const caRes = await pacedRb.getRepeatersForStates(["TX", "ON", "NT"], {
+        allowedUse: ["OPEN"],
+        includeGmrs: false,
+      });
+      expect(caRes.sources).toEqual(["cache:TX", "live:ON", "live:NT"]);
+      expect(caRes.channels.some((c) => c.callsign === "VE3TWO" && c.city === "Ottawa")).toBe(true);
+      expect(caRes.channels.some((c) => c.callsign === "VE8YK" && c.city === "Yellowknife")).toBe(true);
+      // Verify Retry-After (2000ms) for 429 on ON and polite pacing (1200ms) before NT (zero delay for cache:TX)
+      expect(sleepCalls).toEqual([2000, 1200]);
+      const recentUrls = fetchMock.mock.calls.slice(-3).map((call) => String(call[0]));
+      expect(recentUrls[0]).toContain("state_id=CA08&country=Canada");
+      expect(recentUrls[1]).toContain("state_id=CA08&country=Canada");
+      expect(recentUrls[2]).toContain("state_id=CA13&country=Canada");
 
       expect((await rb.testApiKey("")).ok).toBe(false);
       fetchMock.mockResolvedValueOnce(
