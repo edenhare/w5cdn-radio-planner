@@ -53,6 +53,8 @@ const desktopApi = {
   platform: process.platform,
   saveTextFile: (filename: string, content: string): Promise<SaveFileResult> =>
     ipcRenderer.invoke("desktop:saveTextFile", filename, content),
+  saveBinaryFile: (filename: string, base64Content: string): Promise<SaveFileResult> =>
+    ipcRenderer.invoke("desktop:saveBinaryFile", filename, base64Content),
   saveTextFilesToFolder: (
     files: Array<{ filename: string; content: string }>,
     defaultDir?: string,

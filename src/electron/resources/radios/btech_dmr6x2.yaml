@@ -1,7 +1,7 @@
 id: "btech_dmr6x2"
 brand: "BTECH"
 model: "DMR-6X2"
-description: "BTECH DMR-6X2 Dual Band DMR / Analog Handheld (Factory CPS)"
+description: "BTECH DMR-6X2 Dual Band DMR / Analog Handheld"
 startChannel: 1
 maxChannels: 4000
 maxNameLength: 16

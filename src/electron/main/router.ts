@@ -87,7 +87,10 @@ import {
   buildDmrFallbackNotice,
   buildFallbackHotspotChannels,
   expandDmrChannelsWithArtifacts,
+  isExplicitCustomDmrChannel,
+  isHotspotChannel,
   matchesDmrOverrideEntry,
+  resolveTalkgroupCallType,
   syncHotspotChannels,
 } from "./engines/dmrPlanner";
 import {
@@ -941,6 +944,8 @@ export class ApiRouter {
         else if (ch.rxFreq - txF > 0.0001) effDir = "-";
         const effTone =
           ch.toneMode === "DCS" ? ch.dcs : ch.toneMode === "Tone" || ch.toneMode === "TSQL" ? ch.ctcss : "None";
+        const modeUp = (ch.mode || "FM").toUpperCase();
+        const defaultBw = modeUp === "DMR" || modeUp === "NFM" ? "12.5KHz" : "25KHz";
         const row: Record<string, unknown> = {
           name: ch.name,
           rxFreq: ch.rxFreq,
@@ -949,6 +954,7 @@ export class ApiRouter {
           offset: Number((effDir !== "off" ? calcOff : 0.0).toFixed(5)),
           mode: ch.mode,
           power: ch.power,
+          bandwidth: ch.bandwidth || defaultBw,
           toneMode: ch.toneMode,
           toneVal: effTone,
           comment: ch.comment,
@@ -962,6 +968,11 @@ export class ApiRouter {
         if (ch.timeSlot !== null && ch.timeSlot !== undefined) row.timeSlot = ch.timeSlot;
         if (ch.dmrId) row.dmrId = ch.dmrId;
         if (ch.contact) row.contact = ch.contact;
+        if (ch.dmrRepeaterId) row.dmrRepeaterId = ch.dmrRepeaterId;
+        if (ch.dmrCallType) row.dmrCallType = ch.dmrCallType;
+        if (ch.dmrNetwork) row.dmrNetwork = ch.dmrNetwork;
+        if (ch.rxGroupList) row.rxGroupList = ch.rxGroupList;
+        if (ch.zoneName) row.zoneName = ch.zoneName;
         if (ch.urcall) row.urcall = ch.urcall;
         if (ch.rpt1Call) row.rpt1Call = ch.rpt1Call;
         if (ch.rpt2Call) row.rpt2Call = ch.rpt2Call;
@@ -2667,7 +2678,9 @@ export class ApiRouter {
 
     if (
       this.workspace.prefsMgr.preferences.autoExpandDmr === true &&
-      codeplug.channels.some((ch) => (ch.mode || "").toUpperCase() === "DMR")
+      codeplug.channels.some(
+        (ch) => (ch.mode || "").toUpperCase() === "DMR" && !isHotspotChannel(ch) && !isExplicitCustomDmrChannel(ch),
+      )
     ) {
       return await this.handleExpandDmr({ skip_undo: true });
     }
@@ -3466,7 +3479,10 @@ export class ApiRouter {
         (sess.recipe.mode === "ROUTE_CORRIDOR" && sess.recipe.corridor?.zone_grouping !== "NONE"),
     });
 
-    let msg = "No DMR channels present in current codeplug.";
+    const hasAnyDmr = sess.codeplug.channels.some((c) => (c.mode || "").toUpperCase() === "DMR");
+    let msg = hasAnyDmr
+      ? "All DMR channels in this codeplug already have explicit talkgroups configured."
+      : "No DMR channels present in current codeplug.";
     if (result.expandedRepeaterCount > 0) {
       if (body.skip_undo !== true) {
         sess.pushUndo(`Expand ${result.expandedRepeaterCount} DMR repeater(s)`);
@@ -4103,13 +4119,25 @@ export class ApiRouter {
       else offVal = 0;
 
       const modeVal = cleanSingleLine(item.mode ?? "FM", 16).toUpperCase() || "FM";
+      const isDmr = modeVal === "DMR";
+      const isDv = modeVal === "DV";
       const pRaw = cleanSingleLine(item.power ?? "High", 16);
       const pCap = pRaw ? pRaw[0].toUpperCase() + pRaw.slice(1).toLowerCase() : "High";
       const powerVal = pCap === "High" || pCap === "Mid" || pCap === "Low" ? pCap : "High";
 
+      const rawBw = cleanSingleLine(item.bandwidth ?? "", 16);
+      const defaultBw = isDmr || modeVal === "NFM" ? "12.5KHz" : "25KHz";
+      const bandwidthVal = rawBw
+        ? /^12\.?5/i.test(rawBw)
+          ? "12.5KHz"
+          : /^25/i.test(rawBw)
+            ? "25KHz"
+            : rawBw
+        : defaultBw;
+
       const tModeRaw = String(item.toneMode ?? "None").trim();
-      const tMode = ["None", "Tone", "TSQL", "DCS"].includes(tModeRaw) ? tModeRaw : "None";
-      const tVal = cleanSingleLine(item.toneVal ?? "None", 16) || "None";
+      const tMode = isDmr || isDv ? "None" : ["None", "Tone", "TSQL", "DCS"].includes(tModeRaw) ? tModeRaw : "None";
+      const tVal = isDmr || isDv ? "None" : cleanSingleLine(item.toneVal ?? "None", 16) || "None";
 
       let ctcss = "None";
       let rxCtcss = "None";
@@ -4137,12 +4165,15 @@ export class ApiRouter {
         dcs,
         rxDcs,
         dcsPolarity: "NN",
-        bandwidth: "25KHz",
+        bandwidth: bandwidthVal,
         specialType: null,
         comment: cleanSingleLine(item.comment ?? "", 240),
       };
       if (typeof item.callsign === "string" && item.callsign.trim()) {
         tplCh.callsign = cleanSingleLine(item.callsign, 16).toUpperCase();
+      }
+      if (typeof item.zoneName === "string" && item.zoneName.trim()) {
+        tplCh.zoneName = cleanSingleLine(item.zoneName, 120);
       }
       if (typeof item.city === "string" && item.city.trim()) {
         tplCh.city = cleanSingleLine(item.city, 64);
@@ -4156,18 +4187,57 @@ export class ApiRouter {
         tplCh.lat = Number(latNum.toFixed(5));
         tplCh.lon = Number(lonNum.toFixed(5));
       }
-      const ccNum = item.colorCode !== undefined && item.colorCode !== null && item.colorCode !== "" ? Number(item.colorCode) : NaN;
-      if (Number.isFinite(ccNum)) tplCh.colorCode = Math.round(ccNum);
-      const tsNum = item.timeSlot !== undefined && item.timeSlot !== null && item.timeSlot !== "" ? Number(item.timeSlot) : NaN;
-      if (Number.isFinite(tsNum)) tplCh.timeSlot = Math.round(tsNum);
-      if (typeof item.dmrId === "string" && item.dmrId.trim()) tplCh.dmrId = cleanSingleLine(item.dmrId, 32);
-      if (typeof item.contact === "string" && item.contact.trim()) tplCh.contact = cleanSingleLine(item.contact, 64);
-      if (typeof item.urcall === "string" && item.urcall.trim()) tplCh.urcall = formatDstarUrcall(item.urcall);
-      if (typeof item.rpt1Call === "string" && item.rpt1Call.trim()) tplCh.rpt1Call = formatDstarCall8(item.rpt1Call);
-      if (typeof item.rpt2Call === "string" && item.rpt2Call.trim()) tplCh.rpt2Call = formatDstarCall8(item.rpt2Call);
-      if (typeof item.dvSquelch === "string" && item.dvSquelch.trim()) tplCh.dvSquelch = cleanSingleLine(item.dvSquelch, 16);
-      const dvCodeNum = item.dvCode !== undefined && item.dvCode !== null && item.dvCode !== "" ? Number(item.dvCode) : NaN;
-      if (Number.isFinite(dvCodeNum)) tplCh.dvCode = Math.max(0, Math.min(99, Math.round(dvCodeNum)));
+      if (isDmr) {
+        const hasCc = item.colorCode !== undefined && item.colorCode !== null && String(item.colorCode).trim() !== "";
+        const ccNum = hasCc ? Number(item.colorCode) : 1;
+        if (!Number.isFinite(ccNum) || ccNum < 0 || ccNum > 15) {
+          throw new ApiError(400, `Channel #${idx + 1} has an invalid DMR Color Code (must be 0-15).`);
+        }
+        tplCh.colorCode = Math.round(ccNum);
+
+        const hasTs = item.timeSlot !== undefined && item.timeSlot !== null && String(item.timeSlot).trim() !== "";
+        const tsNum = hasTs ? Number(item.timeSlot) : 1;
+        if (!Number.isFinite(tsNum) || (Math.round(tsNum) !== 1 && Math.round(tsNum) !== 2)) {
+          throw new ApiError(400, `Channel #${idx + 1} has an invalid DMR Time Slot (must be 1 or 2).`);
+        }
+        tplCh.timeSlot = Math.round(tsNum);
+
+        const cleanDmrId =
+          item.dmrId !== undefined && item.dmrId !== null ? cleanSingleLine(String(item.dmrId), 32) : "";
+        if (cleanDmrId) tplCh.dmrId = cleanDmrId;
+
+        if (typeof item.contact === "string" && item.contact.trim()) {
+          tplCh.contact = cleanSingleLine(item.contact, 64);
+        }
+        const rawCallType = typeof item.dmrCallType === "string" ? item.dmrCallType.trim() : "";
+        const explicitCallType = rawCallType.toLowerCase().startsWith("priv")
+          ? "Private"
+          : rawCallType.toLowerCase().startsWith("group") || rawCallType.toLowerCase().startsWith("grp")
+            ? "Group"
+            : null;
+        const parsedTg = cleanDmrId ? Number(cleanDmrId) : NaN;
+        tplCh.dmrCallType = Number.isFinite(parsedTg)
+          ? resolveTalkgroupCallType(parsedTg, explicitCallType)
+          : explicitCallType ?? "Group";
+
+        if (typeof item.dmrRepeaterId === "string" && item.dmrRepeaterId.trim()) {
+          tplCh.dmrRepeaterId = cleanSingleLine(item.dmrRepeaterId, 16);
+        }
+        if (typeof item.dmrNetwork === "string" && item.dmrNetwork.trim()) {
+          tplCh.dmrNetwork = cleanSingleLine(item.dmrNetwork, 48);
+        }
+        if (typeof item.rxGroupList === "string" && item.rxGroupList.trim()) {
+          tplCh.rxGroupList = cleanSingleLine(item.rxGroupList, 32);
+        }
+      }
+      if (isDv) {
+        if (typeof item.urcall === "string" && item.urcall.trim()) tplCh.urcall = formatDstarUrcall(item.urcall);
+        if (typeof item.rpt1Call === "string" && item.rpt1Call.trim()) tplCh.rpt1Call = formatDstarCall8(item.rpt1Call);
+        if (typeof item.rpt2Call === "string" && item.rpt2Call.trim()) tplCh.rpt2Call = formatDstarCall8(item.rpt2Call);
+        if (typeof item.dvSquelch === "string" && item.dvSquelch.trim()) tplCh.dvSquelch = cleanSingleLine(item.dvSquelch, 16);
+        const dvCodeNum = item.dvCode !== undefined && item.dvCode !== null && item.dvCode !== "" ? Number(item.dvCode) : NaN;
+        if (Number.isFinite(dvCodeNum)) tplCh.dvCode = Math.max(0, Math.min(99, Math.round(dvCodeNum)));
+      }
       return tplCh;
     });
 

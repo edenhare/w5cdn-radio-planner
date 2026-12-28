@@ -34,6 +34,7 @@ import {
   CsvLineEnding,
   CustomColumnMapping,
   DEFAULT_PANEL_LAYOUT,
+  DmrCallType,
   PresetTemplateFile,
   RadioPlannerRecipe,
   RecipeMode,
@@ -529,13 +530,34 @@ function parseLegacyRawCsv(rawCsv: string): TemplateChannelItem[] {
     const rx = Number(rxStr);
     const tx = Number(txStr);
     if (!Number.isFinite(rx) || !Number.isFinite(tx)) continue;
-    out.push({
+    const rawMode = row["Mode"] || row["Operating Mode"] || "";
+    const chType = (row["Channel Type"] || "").trim().toLowerCase();
+    const mode = rawMode || (chType.includes("digital") ? "DMR" : "FM");
+    const isDmr = mode.toUpperCase() === "DMR" || chType.includes("digital");
+    const ccRaw = row["Color Code"] || row["CC"] || row["TX ColorCode"] || "";
+    const ccNum = ccRaw !== "" ? asNumber(ccRaw) : null;
+    const tsRaw = (row["Time Slot"] || row["Slot"] || row["TS"] || "").replace(/[^\d]/g, "");
+    const tsNum = tsRaw ? asNumber(tsRaw) : null;
+    const dmrIdVal = (row["Talkgroup"] || row["TG"] || row["DMR ID"] || row["Contact TG/DMR ID"] || "").trim();
+    const contactVal = (row["Contact"] || row["Talkgroup Name"] || "").trim();
+    const callTypeRaw = (row["Call Type"] || row["Contact Call Type"] || "").trim().toLowerCase();
+    const dmrCallType: DmrCallType | null = callTypeRaw.includes("private")
+      ? "Private"
+      : callTypeRaw.includes("group")
+        ? "Group"
+        : null;
+    const rxGroupList = (row["RX Group List"] || row["Rx Group List"] || "").trim();
+    const zoneName = (row["Zone"] || row["Zone Name"] || row["Bank"] || "").trim();
+    const dmrRepeaterId = (row["DMR Repeater ID"] || row["Repeater ID"] || "").trim();
+    const callsign = (row["Callsign"] || "").trim().toUpperCase();
+    const bw = (row["Bandwidth"] || row["Band Width"] || "").trim() || (isDmr ? "12.5KHz" : "25KHz");
+    const item: TemplateChannelItem = {
       name,
       rxFreq: rx,
       txFreq: tx,
       offset: Math.abs(rx - tx),
       offsetDir: Math.abs(rx - tx) > 1e-5 ? (tx > rx ? "+" : "-") : "off",
-      mode: row["Mode"] || row["Operating Mode"] || "FM",
+      mode: isDmr && !rawMode ? "DMR" : mode,
       power: row["Power"] || row["Tx Power"] || "High",
       toneMode: "None",
       ctcss: "None",
@@ -543,10 +565,20 @@ function parseLegacyRawCsv(rawCsv: string): TemplateChannelItem[] {
       dcs: "None",
       rxDcs: "None",
       dcsPolarity: "NN",
-      bandwidth: "25KHz",
+      bandwidth: bw,
       specialType: null,
       comment: row["Comment"] || "",
-    });
+    };
+    if (callsign) item.callsign = callsign;
+    if (isDmr && ccNum !== null && ccNum >= 0 && ccNum <= 15) item.colorCode = Math.round(ccNum);
+    if (isDmr && (tsNum === 1 || tsNum === 2)) item.timeSlot = tsNum;
+    if (isDmr && dmrIdVal) item.dmrId = dmrIdVal;
+    if (isDmr && contactVal) item.contact = contactVal;
+    if (isDmr && dmrCallType) item.dmrCallType = dmrCallType;
+    if (isDmr && dmrRepeaterId) item.dmrRepeaterId = dmrRepeaterId;
+    if (isDmr && rxGroupList && rxGroupList.toLowerCase() !== "none") item.rxGroupList = rxGroupList;
+    if (zoneName) item.zoneName = zoneName;
+    out.push(item);
   }
   return out;
 }
@@ -608,9 +640,31 @@ export function validateTemplateFile(raw: Record<string, unknown>, sourceLabel?:
         issues.push(`channels[${idx}].lon must be between -180 and 180.`);
       }
       const colorCode = ch.colorCode !== undefined && ch.colorCode !== null ? asNumber(ch.colorCode) : null;
+      if (colorCode !== null && (!Number.isFinite(colorCode) || colorCode < 0 || colorCode > 15)) {
+        issues.push(`channels[${idx}].colorCode must be an integer between 0 and 15 (got '${String(ch.colorCode)}').`);
+      }
       const timeSlot = ch.timeSlot !== undefined && ch.timeSlot !== null ? asNumber(ch.timeSlot) : null;
+      if (timeSlot !== null && Math.round(timeSlot) !== 1 && Math.round(timeSlot) !== 2) {
+        issues.push(`channels[${idx}].timeSlot must be 1 or 2 (got '${String(ch.timeSlot)}').`);
+      }
       const dmrId = ch.dmrId !== undefined && ch.dmrId !== null ? asString(ch.dmrId) : "";
       const contact = ch.contact !== undefined && ch.contact !== null ? asString(ch.contact) : "";
+      const dmrRepeaterId =
+        ch.dmrRepeaterId !== undefined && ch.dmrRepeaterId !== null ? asString(ch.dmrRepeaterId) : "";
+      const rawCallType = ch.dmrCallType !== undefined && ch.dmrCallType !== null ? asString(ch.dmrCallType) : "";
+      const dmrCallType: DmrCallType | null = rawCallType
+        ? rawCallType.toLowerCase().startsWith("priv")
+          ? "Private"
+          : rawCallType.toLowerCase().startsWith("grp") || rawCallType.toLowerCase().startsWith("group")
+            ? "Group"
+            : null
+        : null;
+      if (rawCallType && !dmrCallType) {
+        issues.push(`channels[${idx}].dmrCallType must be 'Group' or 'Private' (got '${rawCallType}').`);
+      }
+      const dmrNetwork = ch.dmrNetwork !== undefined && ch.dmrNetwork !== null ? asString(ch.dmrNetwork) : "";
+      const rxGroupList = ch.rxGroupList !== undefined && ch.rxGroupList !== null ? asString(ch.rxGroupList) : "";
+      const zoneName = ch.zoneName !== undefined && ch.zoneName !== null ? asString(ch.zoneName) : "";
       const urcall =
         ch.urcall !== undefined && ch.urcall !== null && String(ch.urcall).trim()
           ? String(ch.urcall).toUpperCase().slice(0, 8)
@@ -626,13 +680,17 @@ export function validateTemplateFile(raw: Record<string, unknown>, sourceLabel?:
       const dvSquelch = ch.dvSquelch !== undefined && ch.dvSquelch !== null ? asString(ch.dvSquelch) : "";
       const dvCode = asNumber(ch.dvCode);
 
+      const modeVal = asString(ch.mode || "FM") || "FM";
+      const modeUp = modeVal.toUpperCase();
+      const defaultBw = modeUp === "DMR" || modeUp === "NFM" ? "12.5KHz" : "25KHz";
+
       const tplItem: TemplateChannelItem = {
         name: chName || `CH ${idx + 1}`,
         rxFreq,
         txFreq,
         offset,
         offsetDir: offsetDir || "off",
-        mode: asString(ch.mode || "FM") || "FM",
+        mode: modeVal,
         power: asString(ch.power || "High") || "High",
         toneMode: asString(ch.toneMode || "None") || "None",
         ctcss: asString(ch.ctcss || "None") || "None",
@@ -640,7 +698,7 @@ export function validateTemplateFile(raw: Record<string, unknown>, sourceLabel?:
         dcs: asString(ch.dcs || "None") || "None",
         rxDcs: asString(ch.rxDcs || "None") || "None",
         dcsPolarity: asString(ch.dcsPolarity || "NN") || "NN",
-        bandwidth: asString(ch.bandwidth || "25KHz") || "25KHz",
+        bandwidth: asString(ch.bandwidth || defaultBw) || defaultBw,
         specialType: ch.specialType ? asString(ch.specialType) : null,
         comment: asString(ch.comment),
       };
@@ -651,10 +709,17 @@ export function validateTemplateFile(raw: Record<string, unknown>, sourceLabel?:
         tplItem.lat = lat;
         tplItem.lon = lon;
       }
-      if (colorCode !== null) tplItem.colorCode = Math.round(colorCode);
-      if (timeSlot !== null) tplItem.timeSlot = Math.round(timeSlot);
+      if (colorCode !== null && colorCode >= 0 && colorCode <= 15) tplItem.colorCode = Math.round(colorCode);
+      if (timeSlot !== null && (Math.round(timeSlot) === 1 || Math.round(timeSlot) === 2)) {
+        tplItem.timeSlot = Math.round(timeSlot);
+      }
       if (dmrId) tplItem.dmrId = dmrId;
       if (contact) tplItem.contact = contact;
+      if (dmrRepeaterId) tplItem.dmrRepeaterId = dmrRepeaterId;
+      if (dmrCallType) tplItem.dmrCallType = dmrCallType;
+      if (dmrNetwork) tplItem.dmrNetwork = dmrNetwork;
+      if (rxGroupList) tplItem.rxGroupList = rxGroupList;
+      if (zoneName) tplItem.zoneName = zoneName;
       if (urcall) tplItem.urcall = urcall;
       if (rpt1Call) tplItem.rpt1Call = rpt1Call;
       if (rpt2Call) tplItem.rpt2Call = rpt2Call;

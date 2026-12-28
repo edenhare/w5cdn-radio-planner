@@ -274,6 +274,11 @@ export interface TemplateChannelItem {
   timeSlot?: number | null;
   dmrId?: string | null;
   contact?: string | null;
+  dmrRepeaterId?: string | null;
+  dmrCallType?: DmrCallType | null;
+  dmrNetwork?: string | null;
+  rxGroupList?: string | null;
+  zoneName?: string | null;
   urcall?: string | null;
   rpt1Call?: string | null;
   rpt2Call?: string | null;
@@ -763,6 +768,9 @@ export function templateItemToRadioChannel(
   if (tag && !commentStr.includes(`[${tag}]`)) {
     commentStr = `[${tag}] ${commentStr}`.trim();
   }
+  const modeStr = item.mode || "FM";
+  const modeUp = modeStr.toUpperCase();
+  const defaultBandwidth = modeUp === "DMR" || modeUp === "NFM" ? "12.5KHz" : "25KHz";
   return createRadioChannel({
     number,
     name: item.name,
@@ -771,7 +779,7 @@ export function templateItemToRadioChannel(
     txFreq,
     offset,
     offsetDir,
-    mode: item.mode || "FM",
+    mode: modeStr,
     power: item.power || "High",
     toneMode: item.toneMode || "None",
     ctcss: item.ctcss || "None",
@@ -779,7 +787,7 @@ export function templateItemToRadioChannel(
     dcs: item.dcs || "None",
     rxDcs: item.rxDcs || "None",
     dcsPolarity: item.dcsPolarity || "NN",
-    bandwidth: item.bandwidth || "25KHz",
+    bandwidth: item.bandwidth || defaultBandwidth,
     city: item.city ?? null,
     state: item.state ?? null,
     lat: item.lat ?? null,
@@ -789,6 +797,11 @@ export function templateItemToRadioChannel(
     timeSlot: item.timeSlot ?? null,
     dmrId: item.dmrId ?? null,
     contact: item.contact ?? null,
+    dmrRepeaterId: item.dmrRepeaterId ?? null,
+    dmrCallType: item.dmrCallType ?? null,
+    dmrNetwork: item.dmrNetwork ?? null,
+    rxGroupList: item.rxGroupList ?? null,
+    zoneName: item.zoneName ?? null,
     urcall: item.urcall ?? null,
     rpt1Call: item.rpt1Call ?? null,
     rpt2Call: item.rpt2Call ?? null,
@@ -852,6 +865,11 @@ export function radioChannelToTemplateItem(
   }
   if (ch.dmrId) item.dmrId = ch.dmrId;
   if (ch.contact) item.contact = ch.contact;
+  if (ch.dmrRepeaterId) item.dmrRepeaterId = ch.dmrRepeaterId;
+  if (ch.dmrCallType === "Group" || ch.dmrCallType === "Private") item.dmrCallType = ch.dmrCallType;
+  if (ch.dmrNetwork) item.dmrNetwork = ch.dmrNetwork;
+  if (ch.rxGroupList) item.rxGroupList = ch.rxGroupList;
+  if (ch.zoneName) item.zoneName = ch.zoneName;
   if (ch.urcall) item.urcall = ch.urcall;
   if (ch.rpt1Call) item.rpt1Call = ch.rpt1Call;
   if (ch.rpt2Call) item.rpt2Call = ch.rpt2Call;

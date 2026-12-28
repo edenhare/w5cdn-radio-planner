@@ -192,6 +192,7 @@ export function resolveProximityRingGroupName(
 
   const band = channelBand(ch.rxFreq);
   const special = String(ch.specialType || "").trim().toUpperCase();
+  if (special === "CUSTOM" && existing.length > 0) return existing.join(", ");
   if (special === "CALLING") return "Calling";
   if (special === "WX" || band === "WX") return "Weather";
   if (band === "GMRS" && (ch.lat === null || ch.lon === null)) return "GMRS";
@@ -318,6 +319,7 @@ export function resolveChannelGroupName(
     case "BY_LOCATION": {
       const existing = parseChannelZones(ch.zoneName, maxLen);
       if (existing.some((z) => z.toLowerCase() === "my hotspot")) return "My Hotspot";
+      if (special === "CUSTOM" && existing.length > 0) return existing.join(", ");
       if (special === "CALLING") return "Calling";
       if (special === "WX" || band === "WX") return "Weather";
       if (band === "GMRS" && (ch.lat === null || ch.lon === null)) return "GMRS";

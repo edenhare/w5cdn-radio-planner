@@ -363,13 +363,13 @@
                   <div class="target-bands-row" id="targetModesRow"></div>
                   <div class="target-export-row">
                     <div class="export-inline-group">
-                      <select id="exportProgrammerSelect" class="select select-sm export-prog-select" aria-label="Export CSV Format">
+                      <label class="export-format-label" for="exportProgrammerSelect">Export Format</label>
+                      <select id="exportProgrammerSelect" class="select select-sm export-prog-select" aria-label="Export Format">
                         <option value="CHIRP">CHIRP CSV</option>
                         <option value="RT_SYSTEMS">RT Systems CSV</option>
                         <option value="VENDOR_CPS">Factory / Vendor CPS</option>
                         <option value="GENERIC_CSV">Generic CSV</option>
                       </select>
-                      <input type="text" id="exportFilenameInput" class="input input-sm mono export-file-input" aria-label="Export CSV filename" />
                       <label class="export-split-toggle" id="exportSplitBandWrap" title="Export one consecutively numbered (1..N) CSV per RF band for radios with separate per-band memory tabs (e.g. Icom IC-9700 144/430/1200 MHz)">
                         <input type="checkbox" id="chkExportSplitByBand" />
                         <span>Split by Band</span>
@@ -1582,6 +1582,7 @@
               </div>
               <div class="plan-actions">
                 <button type="button" class="btn btn-xs" id="btnTplAddRow">+ Add Channel Row</button>
+                <button type="button" class="btn btn-violet btn-xs" id="btnTplAddDmrRow" title="Add a DMR digital channel row with Color Code, Time Slot, Talkgroup, and Zone fields">+ Add DMR Channel</button>
               </div>
             </div>
             <div class="manager-editor-body">
@@ -1606,11 +1607,12 @@
                 <label for="tplEditDesc">Description</label>
                 <input type="text" id="tplEditDesc" class="input" placeholder="Purpose or region of this template" />
               </div>
+              <div class="mgr-card-sub">Select <strong>DMR</strong> or <strong>DV</strong> in Mode (or click <strong>+ Add DMR Channel</strong>) to enter Color Code, Time Slot, Talkgroup, Contact, Repeater ID, RX Group, and Zone fields. Use <strong>⋯</strong> on any row for Callsign, Zone, and Bandwidth.</div>
               <div class="tpl-sheet-wrap">
                 <table class="tpl-sheet-table">
                   <thead>
                     <tr>
-                      <th style="width:66px;">Order</th>
+                      <th style="width:94px;">Order</th>
                       <th style="width:125px;">Name</th>
                       <th style="width:105px;">RX (MHz)</th>
                       <th style="width:86px;">Duplex</th>

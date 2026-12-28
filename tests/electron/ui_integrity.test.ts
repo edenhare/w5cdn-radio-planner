@@ -208,6 +208,7 @@ describe("UI Integrity & Offline Assets", () => {
     expect(html).toContain('id="prefTabDmr"');
     expect(html).toContain('id="prefTabDstar"');
     expect(html).toContain('id="templateEditorBackdrop"');
+    expect(html).toContain('id="btnTplAddDmrRow"');
     expect(html).toContain('id="radioEditorBackdrop"');
     expect(html).not.toContain('id="panelTemplates"');
     expect(html).not.toContain('id="panelRadios"');
@@ -333,15 +334,19 @@ describe("UI Integrity & Offline Assets", () => {
     expect(targetModesIdx).toBeGreaterThan(-1);
     expect(exportSelectIdx).toBeGreaterThan(targetModesIdx);
     expect(exportSelectIdx).toBeLessThan(logToolbarIdx);
+    expect(html).toContain('<label class="export-format-label" for="exportProgrammerSelect">Export Format</label>');
+    expect(html).not.toContain('id="exportFilenameInput"');
     expect(html).not.toContain('value="DMR_BUNDLE_BTECH"');
     expect(html).not.toContain('value="DMR_BUNDLE_RT_SYSTEMS"');
     expect(html).not.toContain('value="DMR_BUNDLE_OPENGD77"');
     expect(css).toContain(".bulk-selection-bar");
     expect(css).toContain(".target-collapsed-summary");
     expect(css).toContain(".target-export-row");
+    expect(css).toContain(".export-format-label");
     expect(css).toContain(".pref-details-card");
     expect(appJs).toContain("function updateTargetBarCollapsedSummary");
     expect(appJs).toContain("const isVendorMultiFile =");
+    expect(appJs).not.toContain("lastExportRadioId");
     expect(appJs).toContain('expandDmrBtn.classList.toggle("hidden", !hasDmrChannels)');
   });
 
@@ -431,7 +436,7 @@ describe("UI Integrity & Offline Assets", () => {
     expect(appJs).toContain("function createRadCpsFileRowHtml");
     expect(appJs).toContain("function readRadCpsFilesFromDom");
     expect(appJs).toContain("const isVendorMultiFile =");
-    expect(appJs).toContain("hasMultiFileCps");
+    expect(appJs).toContain("const isRtMultiFile =");
     expect(appJs).toContain("radCsvLineEnding");
     expect(appJs).toContain("prefCsvLineEnding");
     expect(html).toContain('id="inProximityZoneGrouping"');

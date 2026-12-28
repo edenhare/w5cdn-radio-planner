@@ -1,7 +1,7 @@
 id: "anytone_atd890uv"
 brand: "AnyTone"
 model: "AT-D890UV"
-description: "AnyTone AT-D890UV Dual Band DMR / Analog / Airband Handheld (Factory CPS)"
+description: "AnyTone AT-D890UV Dual Band DMR / Analog / Airband Handheld"
 startChannel: 1
 maxChannels: 4000
 maxNameLength: 16

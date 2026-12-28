@@ -1832,16 +1832,20 @@ textarea.mono,
   min-width: 0;
 }
 
-.export-prog-select {
-  width: auto;
-  min-width: 8.5em;
-  flex: 1 1 8.5em;
+.export-format-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  margin-right: 4px;
 }
 
-.export-file-input {
+.export-prog-select {
   width: auto;
   min-width: 11em;
-  flex: 1 1 12em;
+  flex: 0 1 14em;
 }
 
 .export-split-toggle {
@@ -2438,6 +2442,118 @@ table.tpl-sheet-table td {
   padding: 4px 5px;
   font-size: 1rem;
   border-bottom: 1px solid var(--row-border);
+}
+
+tr.tpl-sheet-row.tpl-row-has-detail td {
+  border-bottom-color: transparent;
+}
+
+tr.tpl-sheet-detail-row.hidden {
+  display: none;
+}
+
+tr.tpl-sheet-detail-row td {
+  padding: 0 6px 8px 6px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border-strong);
+}
+
+.tpl-detail-strip {
+  margin-top: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tpl-detail-strip-dmr {
+  border-left-color: var(--accent-violet);
+}
+
+.tpl-detail-strip-dv {
+  border-left-color: var(--accent-cyan);
+}
+
+.tpl-detail-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.tpl-detail-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  background: var(--bg-app);
+  color: var(--text-secondary);
+}
+
+.tpl-detail-strip-dmr .tpl-detail-badge {
+  background: var(--accent-violet-bg);
+  color: var(--accent-violet-text);
+}
+
+.tpl-detail-strip-dv .tpl-detail-badge {
+  background: var(--accent-cyan-bg);
+  color: var(--accent-cyan-text);
+}
+
+.tpl-detail-hint {
+  font-size: 0.75rem;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.tpl-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px 8px;
+}
+
+.tpl-detail-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.tpl-detail-field label {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tpl-row-toggle-btn {
+  min-width: 30px;
+  padding-left: 4px;
+  padding-right: 4px;
+  font-size: 0.72rem;
+}
+
+.tpl-row-toggle-btn.active {
+  background: var(--accent-violet-bg);
+  color: var(--accent-violet-text);
+  border-color: var(--accent-violet);
+}
+
+.tpl-row-toggle-btn.active-dv {
+  background: var(--accent-cyan-bg);
+  color: var(--accent-cyan-text);
+  border-color: var(--accent-cyan);
 }
 
 /* Footer Telemetry Strip */

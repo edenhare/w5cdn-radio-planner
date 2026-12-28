@@ -113,6 +113,16 @@ function mergeBuiltinRadioDefaults(userSpec: TargetRadioSpec, builtin: TargetRad
 }
 
 /**
+ * Maps legacy programmer-variant radio IDs (removed in favor of one hardware profile
+ * per radio model + independent Export Format selection) to their canonical hardware ID.
+ */
+export const LEGACY_RADIO_ID_ALIASES: Record<string, string> = {
+  anytone_atd890uv_rt_systems: "anytone_atd890uv",
+  btech_dmr6x2_rt_systems: "btech_dmr6x2",
+  icom_ic9700_chirp: "icom_ic9700",
+};
+
+/**
  * Encapsulates radio manager state, persistence, and domain operations.
  */
 export class RadioManager {
@@ -211,11 +221,22 @@ export class RadioManager {
   }
 
   /**
+   * Resolves legacy programmer-variant radio IDs to their canonical hardware profile ID
+   * when no explicit user profile exists with the legacy ID.
+   */
+  resolveRadioId(id: string): string {
+    if (this.radios.has(id)) return id;
+    const aliased = LEGACY_RADIO_ID_ALIASES[id];
+    if (aliased && this.radios.has(aliased)) return aliased;
+    return id;
+  }
+
+  /**
    * Handles has radio.
    * @param id — ID input parameter.
    */
   hasRadio(id: string): boolean {
-    return this.radios.has(id);
+    return this.radios.has(this.resolveRadioId(id));
   }
 
   /**
@@ -223,7 +244,7 @@ export class RadioManager {
    * @param id — ID input parameter.
    */
   isUserRadio(id: string): boolean {
-    return this.userIds.has(id);
+    return this.userIds.has(this.resolveRadioId(id));
   }
 
   /**
@@ -231,7 +252,8 @@ export class RadioManager {
    * @param id — ID input parameter.
    */
   getRadio(id: string): TargetRadioSpec {
-    const spec = this.radios.get(id);
+    const resolvedId = this.resolveRadioId(id);
+    const spec = this.radios.get(resolvedId);
     if (!spec) {
       throw new Error(`Radio specification '${id}' not found.`);
     }

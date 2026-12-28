@@ -299,6 +299,7 @@
     editingDmrOverrideKey: null,
     dmrStudioTab: "overrides",
     dmrArtifacts: null,
+    selectedExportFormat: null,
     lastExportSplitRadioId: null,
     skippedServices: new Set(),
   };
@@ -1560,23 +1561,17 @@
       expandDstarBtn.classList.toggle("hidden", !hasDvChannels);
     }
 
-    // Export controls: radios declaring multi-file dmr.cpsFiles automatically default to their zipped CPS bundle
+    // Export format selection is independent from Target Radio Hardware:
+    // initialize once if unset, and never overwrite the user's selected Export Format on radio switch.
     const expSel = $("exportProgrammerSelect");
-    const hasMultiFileCps = Boolean(spec.dmr?.cpsFiles && Object.keys(spec.dmr.cpsFiles).length > 1);
-    const hasExpandedDmr = planChannels.some(
-      (c) => String(c.mode || "").toUpperCase() === "DMR" && (c.dmrId || c.dmrResolutionSource),
-    );
-    const radioSwitched = state.lastExportRadioId !== spec.id;
-    state.lastExportRadioId = spec.id;
-    if (radioSwitched || !expSel.value) {
-      expSel.value = recipe.radio_target.programmer_format || spec.programmerType || "CHIRP";
+    if (expSel) {
+      if (state.selectedExportFormat) {
+        expSel.value = state.selectedExportFormat;
+      } else if (!expSel.value) {
+        expSel.value = recipe.radio_target.programmer_format || spec.programmerType || "CHIRP";
+      }
+      state.selectedExportFormat = expSel.value;
     }
-    if (hasMultiFileCps || (hasExpandedDmr && spec.dmr?.limits)) {
-      const isRt = String(spec.programmerType || "").toUpperCase() === "RT_SYSTEMS";
-      const studioSel = $("dmrBundleFormatSelect");
-      if (studioSel) studioSel.value = isRt ? "RT_SYSTEMS" : "BTECH_CPS";
-    }
-    $("exportFilenameInput").value = state.activePlan.default_export_filename || "codeplug.csv";
     const hasBandBanks = Boolean(spec.bandMemoryBanks && Object.keys(spec.bandMemoryBanks).length > 0);
     if (state.lastExportSplitRadioId !== spec.id) {
       state.lastExportSplitRadioId = spec.id;
@@ -2348,16 +2343,6 @@
       });
       state.dmrArtifacts = updated.dmr_artifacts || updated.active_plan?.dmr_artifacts || null;
       renderActivePlan(updated);
-      // Sync Export format to the target radio's programmer (multi-file CPS radios auto-export ZIP)
-      const spec = state.activePlan?.radio_spec || {};
-      const expSel = $("exportProgrammerSelect");
-      if (expSel && spec.dmr?.limits) {
-        const isRt = String(spec.programmerType || "").toUpperCase() === "RT_SYSTEMS";
-        expSel.value = spec.programmerType || (isRt ? "RT_SYSTEMS" : "VENDOR_CPS");
-        const studioSel = $("dmrBundleFormatSelect");
-        if (studioSel) studioSel.value = isRt ? "RT_SYSTEMS" : "BTECH_CPS";
-        syncExportSplitByBandUi();
-      }
       if (!$("dmrStudioBackdrop")?.classList.contains("hidden")) {
         renderDmrArtifactsView();
       }
@@ -2388,6 +2373,18 @@
   }
 
   /**
+   * Builds a default suggested export filename for the Save File dialog based on the active
+   * plan, radio model, and currently selected export format (user can edit it in the Save dialog).
+   * @param programmer — selected export format key (CHIRP, RT_SYSTEMS, VENDOR_CPS, GENERIC_CSV, etc.).
+   */
+  function getDefaultExportFilename(programmer) {
+    const raw = (state.activePlan?.default_export_filename || `${state.activePlan?.codeplug?.name || "codeplug"}.csv`).trim();
+    const progSlug = String(programmer || "csv").trim().toLowerCase().replace(/[^a-z0-9_]+/g, "_");
+    const replaced = raw.replace(/-(?:chirp|rt_systems|vendor_cps|generic_csv|btech_cps|opengd77)(?=-\d{6}\.csv$)/i, `-${progSlug}`);
+    return replaced || "codeplug.csv";
+  }
+
+  /**
    * Syncs Export button label/tooltip with the selected export format and Split by Band toggle.
    */
   function syncExportSplitByBandUi() {
@@ -2398,20 +2395,10 @@
     if (!btn) return;
     const activeSpec = state.activePlan?.radio_spec || null;
     const cpsFileCount = activeSpec?.dmr?.cpsFiles ? Object.keys(activeSpec.dmr.cpsFiles).length : 0;
-    const isVendorMultiFile =
-      prog === "VENDOR_CPS" &&
-      String(activeSpec?.programmerType || "").toUpperCase() === "VENDOR_CPS" &&
-      cpsFileCount > 1;
+    const isVendorMultiFile = prog === "VENDOR_CPS" && cpsFileCount > 1;
     const isRtMultiFile = prog === "RT_SYSTEMS" && cpsFileCount > 1;
     const isMultiFileZip = isVendorMultiFile || isRtMultiFile;
     if (splitWrap) splitWrap.classList.toggle("hidden", isMultiFileZip);
-    const fnameInput = $("exportFilenameInput");
-    if (fnameInput && fnameInput.value.trim()) {
-      const stem = fnameInput.value.trim().replace(/(?:_(?:btech_cps|rt_systems|opengd77|cps))?\.(csv|zip)$/i, "");
-      if (isRtMultiFile) fnameInput.value = `${stem}_rt_systems.zip`;
-      else if (isVendorMultiFile) fnameInput.value = `${stem}_cps.zip`;
-      else fnameInput.value = `${stem}.csv`;
-    }
     if (isMultiFileZip) {
       const countLabel = `${isRtMultiFile ? 5 : cpsFileCount} CSVs`;
       const radioLabel = activeSpec ? `${activeSpec.brand || ""} ${activeSpec.model || ""}`.trim() : "Factory";
@@ -2436,16 +2423,13 @@
     const programmer = $("exportProgrammerSelect").value;
     const activeSpec = state.activePlan?.radio_spec || null;
     const cpsFileCount = activeSpec?.dmr?.cpsFiles ? Object.keys(activeSpec.dmr.cpsFiles).length : 0;
-    const isVendorMultiFile =
-      programmer === "VENDOR_CPS" &&
-      String(activeSpec?.programmerType || "").toUpperCase() === "VENDOR_CPS" &&
-      cpsFileCount > 1;
+    const isVendorMultiFile = programmer === "VENDOR_CPS" && cpsFileCount > 1;
     const isRtMultiFile = programmer === "RT_SYSTEMS" && cpsFileCount > 1;
     if (isVendorMultiFile || isRtMultiFile) {
       await exportDmrCpsBundleZip(isRtMultiFile ? "RT_SYSTEMS" : "BTECH_CPS");
       return;
     }
-    const filename = $("exportFilenameInput").value.trim() || "codeplug.csv";
+    const filename = getDefaultExportFilename(programmer);
     const splitByBand = Boolean($("chkExportSplitByBand")?.checked);
 
     try {
@@ -3279,43 +3263,167 @@
   }
 
   /**
-   * Creates tpl sheet row HTML.
+   * Returns the paired detail sub-row for a template spreadsheet channel row, if present.
+   * @param tr — main channel row element.
+   */
+  function getTplDetailRow(tr) {
+    if (!tr) return null;
+    const next = tr.nextElementSibling;
+    return next && next.classList.contains("tpl-sheet-detail-row") ? next : null;
+  }
+
+  /**
+   * Synchronizes analog tone lockouts and the inline DMR / D-STAR / optional detail strip
+   * when a template row's Mode or details toggle changes.
+   * @param tr — main channel row element.
+   * @param opts — optional behavior flags ({ modeChanged?: boolean }).
+   */
+  function syncTplRowModeUi(tr, opts = {}) {
+    const modeSel = tr?.querySelector('[data-f="mode"]');
+    if (!modeSel) return;
+    const modeUp = String(modeSel.value || "FM").toUpperCase();
+    const isDmr = modeUp === "DMR";
+    const isDv = modeUp === "DV";
+    const isDigital = isDmr || isDv;
+
+    const tmEl = tr.querySelector('[data-f="toneMode"]');
+    const tvEl = tr.querySelector('[data-f="toneVal"]');
+    if (tmEl && tvEl) {
+      if (isDigital) {
+        tmEl.value = "None";
+        tmEl.disabled = true;
+        tvEl.value = "None";
+        tvEl.readOnly = true;
+      } else {
+        tmEl.disabled = false;
+        if (tmEl.value === "None") {
+          tvEl.value = "None";
+          tvEl.readOnly = true;
+        } else {
+          tvEl.readOnly = false;
+        }
+      }
+    }
+
+    const detailTr = getTplDetailRow(tr);
+    const toggleBtn = tr.querySelector('[data-tpl-row="details"]');
+    if (!detailTr) return;
+
+    const strip = detailTr.querySelector(".tpl-detail-strip");
+    const badge = detailTr.querySelector(".tpl-detail-badge");
+    const hint = detailTr.querySelector(".tpl-detail-hint");
+    const dmrFields = detailTr.querySelectorAll(".tpl-detail-dmr-only");
+    const dvFields = detailTr.querySelectorAll(".tpl-detail-dv-only");
+
+    if (strip) {
+      strip.classList.toggle("tpl-detail-strip-dmr", isDmr);
+      strip.classList.toggle("tpl-detail-strip-dv", isDv);
+    }
+    if (badge) {
+      badge.textContent = isDmr ? "DMR Channel Settings" : isDv ? "D-STAR (DV) Settings" : "Channel Details";
+    }
+    if (hint) {
+      hint.textContent = isDmr
+        ? "Set Color Code, Time Slot, and Talkgroup for explicit DMR channels (leave TG blank to auto-expand repeaters)"
+        : isDv
+          ? "Configure D-STAR URCALL, RPT1/RPT2, and optional Digital Squelch"
+          : "Optional callsign, Zone / Bank assignment, and channel bandwidth";
+    }
+    dmrFields.forEach((el) => el.classList.toggle("hidden", !isDmr));
+    dvFields.forEach((el) => el.classList.toggle("hidden", !isDv));
+
+    if (opts.modeChanged) {
+      const bwEl = detailTr.querySelector('[data-f="bandwidth"]');
+      if (isDmr) {
+        const ccEl = detailTr.querySelector('[data-f="colorCode"]');
+        const tsEl = detailTr.querySelector('[data-f="timeSlot"]');
+        const ctEl = detailTr.querySelector('[data-f="dmrCallType"]');
+        if (ccEl && ccEl.value === "") ccEl.value = "1";
+        if (tsEl && !tsEl.value) tsEl.value = "1";
+        if (ctEl && !ctEl.value) ctEl.value = "Group";
+        if (bwEl) bwEl.value = "12.5KHz";
+        detailTr.classList.remove("hidden");
+      } else if (isDv) {
+        const urEl = detailTr.querySelector('[data-f="urcall"]');
+        if (urEl && !urEl.value.trim()) {
+          urEl.value = (state.prefs && state.prefs.defaultDstarUrcall) || "CQCQCQ";
+        }
+        detailTr.classList.remove("hidden");
+      } else {
+        if (bwEl) bwEl.value = modeUp === "NFM" ? "12.5KHz" : "25KHz";
+        const hasExtra = Boolean(
+          detailTr.querySelector('[data-f="callsign"]')?.value.trim() ||
+            detailTr.querySelector('[data-f="zoneName"]')?.value.trim(),
+        );
+        if (!hasExtra) {
+          detailTr.classList.add("hidden");
+        }
+      }
+    }
+
+    const isExpanded = !detailTr.classList.contains("hidden");
+    tr.classList.toggle("tpl-row-has-detail", isExpanded);
+    if (toggleBtn) {
+      toggleBtn.textContent = isDmr ? "DMR" : isDv ? "DV" : "⋯";
+      toggleBtn.classList.toggle("active", isExpanded && !isDv);
+      toggleBtn.classList.toggle("active-dv", isExpanded && isDv);
+      toggleBtn.setAttribute("aria-expanded", isExpanded ? "true" : "false");
+    }
+  }
+
+  /**
+   * Creates tpl sheet row HTML (main channel row + linked DMR / D-STAR / optional detail sub-row).
    * @param ch — ch input parameter.
    */
   function createTplSheetRowHtml(ch = {}) {
     const offDir = ch.offsetDir || "off";
-    const toneMode = ch.toneMode || "None";
+    const modeVal = String(ch.mode || "FM").toUpperCase();
+    const isDmr = modeVal === "DMR";
+    const isDv = modeVal === "DV";
+    const isDigital = isDmr || isDv;
+    const toneMode = isDigital ? "None" : ch.toneMode || "None";
+    const toneVal = isDigital ? "None" : ch.toneVal || "None";
     const modes = ["FM", "NFM", "AM", "DMR", "DV", "USB", "LSB", "CW"];
     const powers = ["High", "Mid", "Low"];
     const toneModes = ["None", "Tone", "TSQL", "DCS"];
+    const bandwidthVal = ch.bandwidth || (isDmr || modeVal === "NFM" ? "12.5KHz" : "25KHz");
+    const ccVal = ch.colorCode !== undefined && ch.colorCode !== null && ch.colorCode !== "" ? String(ch.colorCode) : "1";
+    const tsVal = Number(ch.timeSlot) === 2 ? "2" : "1";
+    const dmrIdVal = ch.dmrId !== undefined && ch.dmrId !== null ? String(ch.dmrId) : "";
+    const inferredCallType =
+      ch.dmrCallType === "Private" || ch.dmrCallType === "Group"
+        ? ch.dmrCallType
+        : dmrIdVal === "9990" || dmrIdVal === "4000"
+          ? "Private"
+          : "Group";
+    const dvSquelchVal = ch.dvSquelch === "Code" ? "Code" : "Off";
+    const dvCodeVal = ch.dvCode !== undefined && ch.dvCode !== null && ch.dvCode !== "" ? String(ch.dvCode) : "0";
+    const showDetail = isDmr || isDv;
+
     const extraMeta = {};
-    for (const k of [
-      "callsign",
-      "city",
-      "state",
-      "lat",
-      "lon",
-      "colorCode",
-      "timeSlot",
-      "dmrId",
-      "contact",
-      "urcall",
-      "rpt1Call",
-      "rpt2Call",
-      "dvSquelch",
-      "dvCode",
-    ]) {
+    for (const k of ["city", "state", "lat", "lon", "dmrNetwork"]) {
       if (ch[k] !== undefined && ch[k] !== null && ch[k] !== "") {
         extraMeta[k] = ch[k];
       }
     }
     const metaAttr = Object.keys(extraMeta).length ? ` data-tpl-meta="${escHtml(JSON.stringify(extraMeta))}"` : "";
+    const toggleLabel = isDmr ? "DMR" : isDv ? "DV" : "⋯";
+    const toggleActiveClass = showDetail ? (isDv ? " active-dv" : " active") : "";
+    const stripModeClass = isDmr ? " tpl-detail-strip-dmr" : isDv ? " tpl-detail-strip-dv" : "";
+    const detailBadge = isDmr ? "DMR Channel Settings" : isDv ? "D-STAR (DV) Settings" : "Channel Details";
+    const detailHint = isDmr
+      ? "Set Color Code, Time Slot, and Talkgroup for explicit DMR channels (leave TG blank to auto-expand repeaters)"
+      : isDv
+        ? "Configure D-STAR URCALL, RPT1/RPT2, and optional Digital Squelch"
+        : "Optional callsign, Zone / Bank assignment, and channel bandwidth";
+
     return `
-      <tr class="tpl-sheet-row"${metaAttr}>
+      <tr class="tpl-sheet-row${showDetail ? " tpl-row-has-detail" : ""}"${metaAttr}>
         <td>
           <div class="row-actions">
             <button type="button" class="btn btn-ghost btn-xs" data-tpl-row="up" title="Move Up">▲</button>
             <button type="button" class="btn btn-ghost btn-xs" data-tpl-row="down" title="Move Down">▼</button>
+            <button type="button" class="btn btn-ghost btn-xs mono tpl-row-toggle-btn${toggleActiveClass}" data-tpl-row="details" aria-expanded="${showDetail ? "true" : "false"}" title="Toggle DMR / D-STAR / Zone &amp; Callsign fields">${toggleLabel}</button>
           </div>
         </td>
         <td><input type="text" class="input input-sm mono" data-f="name" value="${escHtml(ch.name || "CH")}" required /></td>
@@ -3330,7 +3438,7 @@
         <td><input type="number" class="input input-sm mono" data-f="offset" step="0.005" value="${Number(ch.offset ?? 0).toFixed(3)}" ${offDir === "off" ? "readonly" : ""} /></td>
         <td>
           <select class="select select-sm" data-f="mode">
-            ${modes.map((m) => `<option value="${m}" ${(ch.mode || "FM") === m ? "selected" : ""}>${m}</option>`).join("")}
+            ${modes.map((m) => `<option value="${m}" ${modeVal === m ? "selected" : ""}>${m}</option>`).join("")}
           </select>
         </td>
         <td>
@@ -3339,13 +3447,97 @@
           </select>
         </td>
         <td>
-          <select class="select select-sm" data-f="toneMode">
+          <select class="select select-sm" data-f="toneMode" ${isDigital ? "disabled" : ""}>
             ${toneModes.map((tm) => `<option value="${tm}" ${toneMode === tm ? "selected" : ""}>${tm}</option>`).join("")}
           </select>
         </td>
-        <td><input type="text" class="input input-sm mono" data-f="toneVal" list="standardTonesList" value="${escHtml(ch.toneVal || "None")}" ${toneMode === "None" ? "readonly" : ""} /></td>
+        <td><input type="text" class="input input-sm mono" data-f="toneVal" list="standardTonesList" value="${escHtml(toneVal)}" ${isDigital || toneMode === "None" ? "readonly" : ""} /></td>
         <td><input type="text" class="input input-sm" data-f="comment" value="${escHtml(ch.comment || "")}" /></td>
         <td><button type="button" class="btn btn-danger btn-xs" data-tpl-row="del" title="Remove row">✕</button></td>
+      </tr>
+      <tr class="tpl-sheet-detail-row${showDetail ? "" : " hidden"}">
+        <td colspan="11">
+          <div class="tpl-detail-strip${stripModeClass}">
+            <div class="tpl-detail-header">
+              <span class="tpl-detail-badge mono">${detailBadge}</span>
+              <span class="tpl-detail-hint">${detailHint}</span>
+            </div>
+            <div class="tpl-detail-grid">
+              <div class="tpl-detail-field tpl-detail-dmr-only${isDmr ? "" : " hidden"}">
+                <label>Color Code (0–15)</label>
+                <input type="number" class="input input-sm mono" data-f="colorCode" min="0" max="15" value="${escHtml(ccVal)}" />
+              </div>
+              <div class="tpl-detail-field tpl-detail-dmr-only${isDmr ? "" : " hidden"}">
+                <label>Time Slot</label>
+                <select class="select select-sm mono" data-f="timeSlot">
+                  <option value="1" ${tsVal === "1" ? "selected" : ""}>TS1</option>
+                  <option value="2" ${tsVal === "2" ? "selected" : ""}>TS2</option>
+                </select>
+              </div>
+              <div class="tpl-detail-field tpl-detail-dmr-only${isDmr ? "" : " hidden"}">
+                <label>TG / Contact ID</label>
+                <input type="text" class="input input-sm mono" data-f="dmrId" value="${escHtml(dmrIdVal)}" placeholder="e.g. 3148" />
+              </div>
+              <div class="tpl-detail-field tpl-detail-dmr-only${isDmr ? "" : " hidden"}">
+                <label>Contact Name</label>
+                <input type="text" class="input input-sm" data-f="contact" value="${escHtml(ch.contact || "")}" placeholder="e.g. Texas Statewide" />
+              </div>
+              <div class="tpl-detail-field tpl-detail-dmr-only${isDmr ? "" : " hidden"}">
+                <label>Call Type</label>
+                <select class="select select-sm" data-f="dmrCallType">
+                  <option value="Group" ${inferredCallType === "Group" ? "selected" : ""}>Group</option>
+                  <option value="Private" ${inferredCallType === "Private" ? "selected" : ""}>Private</option>
+                </select>
+              </div>
+              <div class="tpl-detail-field tpl-detail-dmr-only${isDmr ? "" : " hidden"}">
+                <label>Repeater ID (Optional)</label>
+                <input type="text" class="input input-sm mono" data-f="dmrRepeaterId" value="${escHtml(ch.dmrRepeaterId || "")}" placeholder="e.g. 314801" />
+              </div>
+              <div class="tpl-detail-field tpl-detail-dmr-only${isDmr ? "" : " hidden"}">
+                <label>RX Group List</label>
+                <input type="text" class="input input-sm" data-f="rxGroupList" value="${escHtml(ch.rxGroupList || "")}" placeholder="e.g. W5ETX TS1" />
+              </div>
+              <div class="tpl-detail-field tpl-detail-dv-only${isDv ? "" : " hidden"}">
+                <label>D-STAR URCALL</label>
+                <input type="text" class="input input-sm mono" data-f="urcall" maxlength="8" value="${escHtml(ch.urcall || "")}" placeholder="CQCQCQ" style="text-transform:uppercase;" />
+              </div>
+              <div class="tpl-detail-field tpl-detail-dv-only${isDv ? "" : " hidden"}">
+                <label>D-STAR RPT1</label>
+                <input type="text" class="input input-sm mono" data-f="rpt1Call" maxlength="8" value="${escHtml(ch.rpt1Call || "")}" placeholder="W5ETX  C" style="text-transform:uppercase;" />
+              </div>
+              <div class="tpl-detail-field tpl-detail-dv-only${isDv ? "" : " hidden"}">
+                <label>D-STAR RPT2</label>
+                <input type="text" class="input input-sm mono" data-f="rpt2Call" maxlength="8" value="${escHtml(ch.rpt2Call || "")}" placeholder="W5ETX  G" style="text-transform:uppercase;" />
+              </div>
+              <div class="tpl-detail-field tpl-detail-dv-only${isDv ? "" : " hidden"}">
+                <label>Digital Squelch</label>
+                <select class="select select-sm" data-f="dvSquelch">
+                  <option value="Off" ${dvSquelchVal === "Off" ? "selected" : ""}>Off</option>
+                  <option value="Code" ${dvSquelchVal === "Code" ? "selected" : ""}>Code</option>
+                </select>
+              </div>
+              <div class="tpl-detail-field tpl-detail-dv-only${isDv ? "" : " hidden"}">
+                <label>DV Code (0–99)</label>
+                <input type="number" class="input input-sm mono" data-f="dvCode" min="0" max="99" value="${escHtml(dvCodeVal)}" />
+              </div>
+              <div class="tpl-detail-field">
+                <label>Zone / Bank</label>
+                <input type="text" class="input input-sm" data-f="zoneName" value="${escHtml(ch.zoneName || "")}" placeholder="e.g. East TX DMR" />
+              </div>
+              <div class="tpl-detail-field">
+                <label>Callsign</label>
+                <input type="text" class="input input-sm mono" data-f="callsign" value="${escHtml(ch.callsign || "")}" placeholder="e.g. W5ETX" style="text-transform:uppercase;" />
+              </div>
+              <div class="tpl-detail-field">
+                <label>Bandwidth</label>
+                <select class="select select-sm mono" data-f="bandwidth">
+                  <option value="12.5KHz" ${bandwidthVal === "12.5KHz" ? "selected" : ""}>12.5KHz</option>
+                  <option value="25KHz" ${bandwidthVal === "25KHz" ? "selected" : ""}>25KHz</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        </td>
       </tr>`;
   }
 
@@ -5228,7 +5420,7 @@
       typeof formatOverride === "string" && formatOverride.trim()
         ? formatOverride.trim()
         : $("dmrBundleFormatSelect")?.value || "RT_SYSTEMS";
-    const baseName = ($("exportFilenameInput")?.value || state.activePlan.codeplug?.name || "dmr_codeplug").trim();
+    const baseName = getDefaultExportFilename(format).trim() || state.activePlan.codeplug?.name || "dmr_codeplug";
     try {
       const resp = await fetch("/api/codeplug/export-dmr-bundle", {
         method: "POST",
@@ -5244,6 +5436,22 @@
       const cleanStem = leafName.replace(/(?:_(?:btech_cps|rt_systems|opengd77|cps))?\.(csv|zip)$/i, "") || "dmr_codeplug";
       const zipSuffix = format === "RT_SYSTEMS" ? "rt_systems" : format === "OPENGD77" ? "opengd77" : "cps";
       const zipName = `${cleanStem}_${zipSuffix}.zip`;
+      if (window.desktopApi && typeof window.desktopApi.saveBinaryFile === "function") {
+        const arr = new Uint8Array(await blob.arrayBuffer());
+        let binary = "";
+        for (let i = 0; i < arr.length; i += 0x8000) {
+          binary += String.fromCharCode(...arr.subarray(i, i + 0x8000));
+        }
+        const saveRes = await window.desktopApi.saveBinaryFile(zipName, btoa(binary));
+        if (saveRes && saveRes.saved) {
+          toast(`Exported linked ${format} DMR CPS bundle → ${saveRes.path}`, "success");
+        } else if (saveRes && saveRes.cancelled) {
+          toast("DMR CPS ZIP export cancelled", "info");
+        } else {
+          throw new Error(saveRes?.error || "Failed to save DMR CPS ZIP bundle");
+        }
+        return;
+      }
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -5847,7 +6055,10 @@
       renderChannelsTable();
     });
     $("btnOpenZonesBanks")?.addEventListener("click", () => openZonesBanksModal(false));
-    $("exportProgrammerSelect")?.addEventListener("change", syncExportSplitByBandUi);
+    $("exportProgrammerSelect")?.addEventListener("change", () => {
+      state.selectedExportFormat = $("exportProgrammerSelect")?.value || null;
+      syncExportSplitByBandUi();
+    });
     $("btnUndoDelete").addEventListener("click", undoLastChannelChange);
 
     // Radio-Aware Zones / Banks Organizer Modal Events
@@ -6226,19 +6437,79 @@
       const idx = $("tplEditorTbody").querySelectorAll("tr.tpl-sheet-row").length + 1;
       $("tplEditorTbody").insertAdjacentHTML("beforeend", createTplSheetRowHtml({ name: `CH ${idx}` }));
     });
+    $("btnTplAddDmrRow")?.addEventListener("click", () => {
+      const tbody = $("tplEditorTbody");
+      const idx = tbody.querySelectorAll("tr.tpl-sheet-row").length + 1;
+      tbody.insertAdjacentHTML(
+        "beforeend",
+        createTplSheetRowHtml({
+          name: `DMR ${idx}`,
+          rxFreq: 444.0,
+          offsetDir: "+",
+          offset: 5.0,
+          mode: "DMR",
+          power: "High",
+          bandwidth: "12.5KHz",
+          colorCode: 1,
+          timeSlot: 1,
+          dmrCallType: "Group",
+        }),
+      );
+      const rows = tbody.querySelectorAll("tr.tpl-sheet-row");
+      const newRow = rows[rows.length - 1];
+      const nameInput = newRow?.querySelector('[data-f="name"]');
+      if (nameInput) {
+        nameInput.scrollIntoView({ block: "nearest" });
+        nameInput.focus();
+        nameInput.select();
+      }
+    });
     $("tplEditorTbody").addEventListener("click", (e) => {
       const btn = e.target.closest("[data-tpl-row]");
       if (!btn) return;
       const tr = btn.closest("tr.tpl-sheet-row");
+      if (!tr) return;
+      const detailTr = getTplDetailRow(tr);
       const tbody = $("tplEditorTbody");
       const act = btn.dataset.tplRow;
-      if (act === "del") tr.remove();
-      else if (act === "up" && tr.previousElementSibling) tbody.insertBefore(tr, tr.previousElementSibling);
-      else if (act === "down" && tr.nextElementSibling) tbody.insertBefore(tr.nextElementSibling, tr);
+      if (act === "del") {
+        detailTr?.remove();
+        tr.remove();
+      } else if (act === "details") {
+        if (detailTr) {
+          detailTr.classList.toggle("hidden");
+          syncTplRowModeUi(tr);
+        }
+      } else if (act === "up") {
+        let prev = tr.previousElementSibling;
+        while (prev && !prev.classList.contains("tpl-sheet-row")) {
+          prev = prev.previousElementSibling;
+        }
+        if (prev) {
+          tbody.insertBefore(tr, prev);
+          if (detailTr) tbody.insertBefore(detailTr, prev);
+        }
+      } else if (act === "down") {
+        let next = (detailTr || tr).nextElementSibling;
+        while (next && !next.classList.contains("tpl-sheet-row")) {
+          next = next.nextElementSibling;
+        }
+        if (next) {
+          const nextDetail = getTplDetailRow(next);
+          const anchor = (nextDetail || next).nextElementSibling;
+          tbody.insertBefore(tr, anchor);
+          if (detailTr) tbody.insertBefore(detailTr, anchor);
+        }
+      }
     });
     $("tplEditorTbody").addEventListener("change", (e) => {
       const el = e.target;
-      const tr = el.closest("tr.tpl-sheet-row");
+      const detailRow = el.closest("tr.tpl-sheet-detail-row");
+      const tr = detailRow
+        ? detailRow.previousElementSibling?.classList.contains("tpl-sheet-row")
+          ? detailRow.previousElementSibling
+          : null
+        : el.closest("tr.tpl-sheet-row");
       if (!tr) return;
       if (el.dataset.f === "offsetDir") {
         const off = tr.querySelector('[data-f="offset"]');
@@ -6261,11 +6532,24 @@
           tv.readOnly = false;
           if (!tv.value || tv.value === "None") tv.value = el.value === "DCS" ? "023" : "100.0";
         }
+      } else if (el.dataset.f === "mode") {
+        syncTplRowModeUi(tr, { modeChanged: true });
+      } else if (el.dataset.f === "dmrId" && detailRow) {
+        const tg = el.value.trim();
+        const ctEl = detailRow.querySelector('[data-f="dmrCallType"]');
+        const contactEl = detailRow.querySelector('[data-f="contact"]');
+        if (tg === "9990" || tg === "4000") {
+          if (ctEl) ctEl.value = "Private";
+          if (contactEl && !contactEl.value.trim()) {
+            contactEl.value = tg === "9990" ? "Parrot" : "Disconnect";
+          }
+        }
       }
     });
     $("templateEditorForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const rows = Array.from($("tplEditorTbody").querySelectorAll("tr.tpl-sheet-row")).map((tr) => {
+        const detailTr = getTplDetailRow(tr);
         let extraMeta = {};
         if (tr.dataset.tplMeta) {
           try {
@@ -6274,18 +6558,61 @@
             extraMeta = {};
           }
         }
-        return {
+        const mode = tr.querySelector('[data-f="mode"]').value;
+        const modeUp = String(mode || "FM").toUpperCase();
+        const isDmr = modeUp === "DMR";
+        const isDv = modeUp === "DV";
+        const callsign = detailTr?.querySelector('[data-f="callsign"]')?.value.trim().toUpperCase() || "";
+        const zoneName = detailTr?.querySelector('[data-f="zoneName"]')?.value.trim() || "";
+        const bandwidth =
+          detailTr?.querySelector('[data-f="bandwidth"]')?.value || (isDmr || modeUp === "NFM" ? "12.5KHz" : "25KHz");
+
+        const row = {
           ...extraMeta,
           name: tr.querySelector('[data-f="name"]').value.trim(),
           rxFreq: Number(tr.querySelector('[data-f="rxFreq"]').value),
           offsetDir: tr.querySelector('[data-f="offsetDir"]').value,
           offset: Number(tr.querySelector('[data-f="offset"]').value || 0),
-          mode: tr.querySelector('[data-f="mode"]').value,
+          mode,
           power: tr.querySelector('[data-f="power"]').value,
-          toneMode: tr.querySelector('[data-f="toneMode"]').value,
-          toneVal: tr.querySelector('[data-f="toneVal"]').value.trim() || "None",
+          bandwidth,
+          toneMode: isDmr || isDv ? "None" : tr.querySelector('[data-f="toneMode"]').value,
+          toneVal: isDmr || isDv ? "None" : tr.querySelector('[data-f="toneVal"]').value.trim() || "None",
           comment: tr.querySelector('[data-f="comment"]').value.trim(),
         };
+        if (callsign) row.callsign = callsign;
+        if (zoneName) row.zoneName = zoneName;
+        if (isDmr && detailTr) {
+          const rawCc = detailTr.querySelector('[data-f="colorCode"]')?.value;
+          const rawTs = detailTr.querySelector('[data-f="timeSlot"]')?.value;
+          const dmrId = detailTr.querySelector('[data-f="dmrId"]')?.value.trim() || "";
+          const contact = detailTr.querySelector('[data-f="contact"]')?.value.trim() || "";
+          const dmrCallType = detailTr.querySelector('[data-f="dmrCallType"]')?.value || "Group";
+          const dmrRepeaterId = detailTr.querySelector('[data-f="dmrRepeaterId"]')?.value.trim() || "";
+          const rxGroupList = detailTr.querySelector('[data-f="rxGroupList"]')?.value.trim() || "";
+          row.colorCode = rawCc !== undefined && rawCc !== "" ? Number(rawCc) : 1;
+          row.timeSlot = rawTs !== undefined && rawTs !== "" ? Number(rawTs) : 1;
+          row.dmrCallType = dmrCallType;
+          if (dmrId) row.dmrId = dmrId;
+          if (contact) row.contact = contact;
+          if (dmrRepeaterId) row.dmrRepeaterId = dmrRepeaterId;
+          if (rxGroupList) row.rxGroupList = rxGroupList;
+        } else {
+          delete row.dmrNetwork;
+        }
+        if (isDv && detailTr) {
+          const urcall = detailTr.querySelector('[data-f="urcall"]')?.value.toUpperCase() || "";
+          const rpt1Call = detailTr.querySelector('[data-f="rpt1Call"]')?.value.toUpperCase() || "";
+          const rpt2Call = detailTr.querySelector('[data-f="rpt2Call"]')?.value.toUpperCase() || "";
+          const dvSquelch = detailTr.querySelector('[data-f="dvSquelch"]')?.value || "Off";
+          const rawDvCode = detailTr.querySelector('[data-f="dvCode"]')?.value;
+          if (urcall.trim()) row.urcall = urcall;
+          if (rpt1Call.trim()) row.rpt1Call = rpt1Call;
+          if (rpt2Call.trim()) row.rpt2Call = rpt2Call;
+          row.dvSquelch = dvSquelch;
+          if (rawDvCode !== undefined && rawDvCode !== "") row.dvCode = Number(rawDvCode);
+        }
+        return row;
       });
       try {
         const savedId = $("tplEditId").value.trim();
