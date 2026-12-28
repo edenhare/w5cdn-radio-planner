@@ -38,7 +38,7 @@
           <span class="brand-call">W5CDN</span>
           <span class="brand-title">RADIO PLANNER</span>
         </div>
-        <button type="button" class="app-version-pill mono" id="rpVersionPill" title="W5CDN RadioPlanner version — click to check for updates">v0.8.5</button>
+        <button type="button" class="app-version-pill mono" id="rpVersionPill" title="W5CDN RadioPlanner version — click to check for updates">v0.8.6</button>
         <button type="button" class="lookup-source-pill config-required hidden" id="lookupSourcePill" title="Click to configure QRZ XML credentials in Preferences">Configuration Required</button>
         <button type="button" class="lookup-source-pill update-available hidden" id="btnUpdateBanner" title="A newer version of W5CDN RadioPlanner is available — click to review and update">Update available</button>
       </div>
@@ -373,6 +373,10 @@
                       <label class="export-split-toggle" id="exportSplitBandWrap" title="Export one consecutively numbered (1..N) CSV per RF band for radios with separate per-band memory tabs (e.g. Icom IC-9700 144/430/1200 MHz)">
                         <input type="checkbox" id="chkExportSplitByBand" />
                         <span>Split by Band</span>
+                      </label>
+                      <label class="export-split-toggle hidden" id="exportChirpModeWrap" title="Tailor CHIRP CSV power levels, tuning steps, RX-only duplex, narrowband mode, and columns to the selected Target Radio. Uncheck for a universal 21-column generic CHIRP CSV.">
+                        <input type="checkbox" id="chkExportChirpDeviceSpecific" checked />
+                        <span>Radio-Specific CHIRP</span>
                       </label>
                       <button type="button" class="btn btn-success btn-sm" id="btnPlanExportCsv" title="Download CSV &amp; save to ./exports/">⬇ Export CSV</button>
                     </div>
@@ -910,6 +914,14 @@
                 </div>
               </div>
               <div class="field">
+                <label for="prefChirpExportMode">Default CHIRP CSV Export Mode</label>
+                <select id="prefChirpExportMode" class="select">
+                  <option value="DEVICE_SPECIFIC">Device-Specific (Tailor power, tuning steps, RX-only duplex &amp; columns to Target Radio)</option>
+                  <option value="GENERIC">Generic (Device-Independent 21-column universal CHIRP CSV)</option>
+                </select>
+                <div class="mgr-card-sub">Sets the default state of the "Radio-Specific CHIRP" option in the Planner export bar (overrideable per export).</div>
+              </div>
+              <div class="field">
                 <label for="prefCacheDir">API Cache Directory Override (Optional)</label>
                 <div class="notice-banner" id="prefCacheDirWarning" role="note" style="margin:2px 0 4px;">
                   <span>⚠ <strong>Change with caution:</strong> Overriding the cache path redirects where downloaded RepeaterBook, RadioID.net, and BrandMeister files are stored. Avoid cloud-synced folders (OneDrive/Dropbox/iCloud) or Git repositories, and ensure the folder is writable. Existing cached files in the previous folder are not moved automatically.</span>
@@ -1318,7 +1330,7 @@
             <div class="system-card" id="updateSectionCard">
               <div class="plan-header-row">
                 <div class="plan-actions">
-                  <span class="pill pill-blue mono" id="updateVersionPill">v0.8.5</span>
+                  <span class="pill pill-blue mono" id="updateVersionPill">v0.8.6</span>
                 </div>
                 <div class="plan-actions">
                   <button type="button" class="btn btn-sm" id="btnCheckUpdate">Check for Updates</button>

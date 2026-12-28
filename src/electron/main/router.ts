@@ -879,6 +879,7 @@ export class ApiRouter {
       dstarPresets: parseDstarPresets(prefs.defaultDstarPresets),
       defaultExportsDir: prefs.defaultExportsDir || "",
       csvLineEnding: prefs.csvLineEnding || "AUTO",
+      chirpExportMode: prefs.chirpExportMode || "DEVICE_SPECIFIC",
       cacheDir: prefs.cacheDir || "",
       effectiveCacheDir: getCacheDir(this.workspace.baseDir, prefs.cacheDir),
       channelTableColumns: sanitizeChannelTableColumns(prefs.channelTableColumns),
@@ -1325,6 +1326,11 @@ export class ApiRouter {
         if (lineEndingInput !== undefined && lineEndingInput !== null) {
           const leUp = cleanSingleLine(lineEndingInput, 16).toUpperCase();
           nextPrefs.csvLineEnding = leUp === "CRLF" ? "CRLF" : leUp === "LF" ? "LF" : "AUTO";
+        }
+        const chirpModeInput = body.chirpExportMode ?? body.chirp_export_mode;
+        if (chirpModeInput !== undefined && chirpModeInput !== null) {
+          const cmUp = cleanSingleLine(chirpModeInput, 24).toUpperCase();
+          nextPrefs.chirpExportMode = cmUp === "GENERIC" ? "GENERIC" : "DEVICE_SPECIFIC";
         }
         const cacheDirInput = body.cacheDir ?? body.cache_dir;
         if (cacheDirInput !== undefined && cacheDirInput !== null) {
@@ -4032,9 +4038,15 @@ export class ApiRouter {
       lineEndingOverride === "CRLF" || lineEndingOverride === "LF" || lineEndingOverride === "AUTO"
         ? lineEndingOverride
         : prefs.csvLineEnding || "AUTO";
+    const chirpModeOverride = cleanSingleLine(body.chirp_mode ?? body.chirpMode ?? "", 24).toUpperCase();
+    const effectiveChirpMode =
+      chirpModeOverride === "GENERIC" || chirpModeOverride === "DEVICE_SPECIFIC"
+        ? chirpModeOverride
+        : prefs.chirpExportMode || "DEVICE_SPECIFIC";
     const csvContent = exportCodeplugCsv(sess.codeplug.channels, sess.radio_spec, programmer, {
       radioIdName: prefs.callsign || "My Radio",
       lineEnding: effectiveLineEnding,
+      chirpMode: effectiveChirpMode,
     });
 
     // Best-effort archive copy into configured or local exports/ dir
@@ -4071,9 +4083,15 @@ export class ApiRouter {
       lineEndingOverride === "CRLF" || lineEndingOverride === "LF" || lineEndingOverride === "AUTO"
         ? lineEndingOverride
         : prefs.csvLineEnding || "AUTO";
+    const chirpModeOverride = cleanSingleLine(body.chirp_mode ?? body.chirpMode ?? "", 24).toUpperCase();
+    const effectiveChirpMode =
+      chirpModeOverride === "GENERIC" || chirpModeOverride === "DEVICE_SPECIFIC"
+        ? chirpModeOverride
+        : prefs.chirpExportMode || "DEVICE_SPECIFIC";
     const files = exportCodeplugCsvByBand(sess.codeplug.channels, sess.radio_spec, programmer, safeName, {
       radioIdName: prefs.callsign || "My Radio",
       lineEnding: effectiveLineEnding,
+      chirpMode: effectiveChirpMode,
     });
     if (files.length === 0) {
       throw new ApiError(400, "Active codeplug has no channels to export.");
@@ -4737,6 +4755,7 @@ export class ApiRouter {
       ...(existingRadio?.bandMemoryBanks && body.bandMemoryBanks === undefined
         ? { bandMemoryBanks: existingRadio.bandMemoryBanks }
         : {}),
+      ...(existingRadio?.chirp ? { chirp: existingRadio.chirp } : {}),
       ...(dmrConfig ? { dmr: dmrConfig } : {}),
     };
 

@@ -220,6 +220,12 @@ async function run() {
 
     // Choose CHIRP export format, switch Target Radio Hardware to a DMR radio, and confirm Export Format stays decoupled
     await page.selectOption("#exportProgrammerSelect", "CHIRP");
+    await page.waitForSelector("#exportChirpModeWrap:not(.hidden)");
+    assert.equal(
+      await page.locator("#chkExportChirpDeviceSpecific").isChecked(),
+      true,
+      "Radio-Specific CHIRP toggle should default to checked",
+    );
     await page.selectOption("#targetRadioSelect", "btech_dmr6x2");
     await page.waitForTimeout(400);
     assert.equal(
@@ -227,6 +233,10 @@ async function run() {
       "CHIRP",
       "Switching Target Radio Hardware must NOT overwrite the user's selected Export Format",
     );
+    await page.selectOption("#exportProgrammerSelect", "RT_SYSTEMS");
+    await page.waitForSelector("#exportChirpModeWrap.hidden", { state: "attached" });
+    await page.selectOption("#exportProgrammerSelect", "CHIRP");
+    await page.waitForSelector("#exportChirpModeWrap:not(.hidden)");
 
     // 3. Open Channel Listing & Pocket Reference Card modal and switch between Full and Compact views
     assert.equal(

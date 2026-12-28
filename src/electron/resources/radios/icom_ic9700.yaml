@@ -24,6 +24,35 @@ supportedModes:
   - "CW"
   - "DV"
   - "ANALOG"
+chirp:
+  powerLevels:
+    High: "100W"
+    Mid: "50W"
+    Low: "10W"
+  tuningSteps:
+    - "5.00"
+    - "6.25"
+    - "10.00"
+    - "12.50"
+    - "15.00"
+    - "20.00"
+    - "25.00"
+    - "50.00"
+  defaultStepByBand:
+    "2m": "5.00"
+    "70cm": "12.50"
+    "23cm": "25.00"
+  validModes:
+    - "FM"
+    - "NFM"
+    - "AM"
+    - "USB"
+    - "LSB"
+    - "CW"
+    - "DV"
+  rxOnlyDuplexOff: false
+  supportsOddSplit: true
+  includeDstarColumns: true
 columns:
   - "Channel Number"
   - "Receive Frequency"
