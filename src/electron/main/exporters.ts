@@ -322,7 +322,10 @@ export function exportRtSystemsCsv(
   spec: TargetRadioSpec,
   opts?: { radioIdName?: string; lineEnding?: CsvLineEnding | null },
 ): string {
-  if (isRtSystemsDmr6x2Spec(spec)) {
+  if (
+    isRtSystemsDmr6x2Spec(spec) ||
+    (isBtechAnytoneCpsSpec(spec) && (spec.id === "btech_dmr6x2" || spec.id === "anytone_atd890uv"))
+  ) {
     return exportRtSystemsDmrMemoriesCsv(channels, spec, opts);
   }
   const prepared = prepareChannelsForExport(channels, spec);

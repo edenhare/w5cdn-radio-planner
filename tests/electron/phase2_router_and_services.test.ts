@@ -218,17 +218,17 @@ describe("Phase 2: ApiRouter Full Parity, Hand-Edit YAML & Backup/Restore", () =
     expect(dm32Header).toContain("No.,Channel Name,Channel Type,RX Frequency[MHz],TX Frequency[MHz],Power,Band Width");
     expect(dm32Header).toContain("TX Contact,RX Group List,Color Code,Time Slot");
 
-    // Verify built-in Icom IC-9700 profiles for RT Systems and CHIRP (including 23cm band support)
+    // Verify unified Icom IC-9700 hardware profile (including 23cm band support & legacy alias resolution)
     expect(workspace.radioMgr.hasRadio("icom_ic9700")).toBe(true);
     expect(workspace.radioMgr.hasRadio("icom_ic9700_chirp")).toBe(true);
+    expect(workspace.radioMgr.listRadios().map((r) => r.id)).not.toContain("icom_ic9700_chirp");
     const ic9700RtSpec = workspace.radioMgr.getRadio("icom_ic9700");
-    const ic9700ChirpSpec = workspace.radioMgr.getRadio("icom_ic9700_chirp");
-    expect(ic9700RtSpec.programmerType).toBe("RT_SYSTEMS");
-    expect(ic9700ChirpSpec.programmerType).toBe("CHIRP");
+    const ic9700AliasSpec = workspace.radioMgr.getRadio("icom_ic9700_chirp");
+    expect(ic9700AliasSpec.id).toBe("icom_ic9700");
+    expect(ic9700RtSpec.model).toBe("IC-9700");
     expect(ic9700RtSpec.maxNameLength).toBe(16);
     expect(ic9700RtSpec.supportedBands).toEqual(["2m", "70cm", "23cm"]);
     expect(ic9700RtSpec.bandMemoryBanks).toEqual({ "2m": 99, "70cm": 99, "23cm": 99 });
-    expect(ic9700ChirpSpec.supportedBands).toEqual(["2m", "70cm", "23cm"]);
 
     await apiJson("POST", "/api/codeplug/update", { radio_id: "icom_ic9700", radio_changed: true });
     // Edit slot #1 to D-STAR (DV) mode with a comma in Comment and verify WCS-9700 exact headers,

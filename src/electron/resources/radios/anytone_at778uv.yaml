@@ -1,7 +1,7 @@
 id: "anytone_at778uv"
 brand: "AnyTone"
 model: "AT-778UV"
-description: "AnyTone AT-778UV Dual Band Mobile Transceiver (CHIRP)"
+description: "AnyTone AT-778UV Dual Band Mobile Transceiver"
 programmerType: "CHIRP"
 startChannel: 0
 maxChannels: 127

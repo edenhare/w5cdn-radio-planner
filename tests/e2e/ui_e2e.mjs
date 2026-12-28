@@ -208,9 +208,25 @@ async function run() {
     await page.click("#btnCloseRecipesDrawer");
     await page.waitForSelector("#recipesDrawerBackdrop", { state: "hidden" });
 
-    // 2. Switch target radio live
+    // 2. Verify Export Format label, no filename input in planner export row, unified radio list, and decoupled Export Format selection
+    assert.equal(await page.locator("#exportFilenameInput").count(), 0, "Planner export row should not render a filename text input");
+    const exportFmtLabel = await page.locator('label[for="exportProgrammerSelect"]').textContent();
+    assert.equal(exportFmtLabel?.trim(), "Export Format", "Export Format selector must have a visible label");
+    const radioOptionTexts = await page.locator("#targetRadioSelect option").allTextContents();
+    assert.ok(
+      radioOptionTexts.every((t) => !/\((RT Systems|CHIRP)\)/i.test(t)),
+      `Target Radio Hardware list should not contain programmer-variant duplicates: ${radioOptionTexts.join(", ")}`,
+    );
+
+    // Choose CHIRP export format, switch Target Radio Hardware to a DMR radio, and confirm Export Format stays decoupled
+    await page.selectOption("#exportProgrammerSelect", "CHIRP");
     await page.selectOption("#targetRadioSelect", "btech_dmr6x2");
     await page.waitForTimeout(400);
+    assert.equal(
+      await page.locator("#exportProgrammerSelect").inputValue(),
+      "CHIRP",
+      "Switching Target Radio Hardware must NOT overwrite the user's selected Export Format",
+    );
 
     // 3. Open Channel Listing & Pocket Reference Card modal and switch between Full and Compact views
     assert.equal(
@@ -259,6 +275,62 @@ async function run() {
       tplCardCount,
       "Every template card should have a Delete button",
     );
+
+    // 4a. Verify DMR channel fields inside the Preset Template Editor (add DMR row, mode switch, save & reload)
+    await page.click("#btnNewTemplate");
+    await page.fill("#tplEditId", "e2e_dmr_template");
+    await page.fill("#tplEditName", "E2E DMR Template");
+    await page.fill("#tplEditTag", "DMR");
+    await page.fill("#tplEditDesc", "Playwright DMR template fields verification");
+
+    // Default first row is FM -> switching Mode to DMR opens DMR fields & locks analog tone
+    const firstRow = page.locator("#tplEditorTbody tr.tpl-sheet-row").first();
+    const firstDetail = page.locator("#tplEditorTbody tr.tpl-sheet-detail-row").first();
+    assert.ok(await firstDetail.evaluate((el) => el.classList.contains("hidden")), "FM row detail strip should start collapsed");
+    await firstRow.locator('[data-f="mode"]').selectOption("DMR");
+    assert.ok(!(await firstDetail.evaluate((el) => el.classList.contains("hidden"))), "Switching row mode to DMR should auto-expand DMR fields");
+    assert.ok(await firstRow.locator('[data-f="toneMode"]').isDisabled(), "Analog Tone should be disabled for DMR rows");
+    await firstRow.locator('[data-f="name"]').fill("W5ETX TX");
+    await firstRow.locator('[data-f="rxFreq"]').fill("444.85000");
+    await firstRow.locator('[data-f="offsetDir"]').selectOption("+");
+    await firstRow.locator('[data-f="offset"]').fill("5.000");
+    await firstDetail.locator('[data-f="colorCode"]').fill("3");
+    await firstDetail.locator('[data-f="timeSlot"]').selectOption("1");
+    await firstDetail.locator('[data-f="dmrId"]').fill("3148");
+    await firstDetail.locator('[data-f="contact"]').fill("Texas Statewide");
+    await firstDetail.locator('[data-f="dmrRepeaterId"]').fill("314801");
+    await firstDetail.locator('[data-f="rxGroupList"]').fill("W5ETX TS1");
+    await firstDetail.locator('[data-f="zoneName"]').fill("East TX DMR");
+    await firstDetail.locator('[data-f="callsign"]').fill("W5ETX");
+
+    // Click "+ Add DMR Channel" button and test auto-Private for Parrot 9990
+    await page.click("#btnTplAddDmrRow");
+    const secondRow = page.locator("#tplEditorTbody tr.tpl-sheet-row").nth(1);
+    const secondDetail = page.locator("#tplEditorTbody tr.tpl-sheet-detail-row").nth(1);
+    assert.equal(await secondRow.locator('[data-f="mode"]').inputValue(), "DMR");
+    assert.ok(!(await secondDetail.evaluate((el) => el.classList.contains("hidden"))), "+ Add DMR Channel should show DMR fields immediately");
+    await secondRow.locator('[data-f="name"]').fill("Parrot Test");
+    await secondDetail.locator('[data-f="timeSlot"]').selectOption("2");
+    await secondDetail.locator('[data-f="dmrId"]').fill("9990");
+    await secondDetail.locator('[data-f="dmrId"]').dispatchEvent("change");
+    assert.equal(await secondDetail.locator('[data-f="dmrCallType"]').inputValue(), "Private");
+    assert.equal(await secondDetail.locator('[data-f="contact"]').inputValue(), "Parrot");
+
+    // Save template and verify all DMR fields round-trip on reload
+    await page.click('#templateEditorForm button[type="submit"]');
+    await page.waitForSelector('#templatesList [data-tpl-id="e2e_dmr_template"]');
+    await page.click('#templatesList [data-tpl-id="e2e_dmr_template"] [data-tpl-action="edit"]');
+    const reloadedFirstDetail = page.locator("#tplEditorTbody tr.tpl-sheet-detail-row").first();
+    assert.equal(await reloadedFirstDetail.locator('[data-f="colorCode"]').inputValue(), "3");
+    assert.equal(await reloadedFirstDetail.locator('[data-f="timeSlot"]').inputValue(), "1");
+    assert.equal(await reloadedFirstDetail.locator('[data-f="dmrId"]').inputValue(), "3148");
+    assert.equal(await reloadedFirstDetail.locator('[data-f="contact"]').inputValue(), "Texas Statewide");
+    assert.equal(await reloadedFirstDetail.locator('[data-f="dmrRepeaterId"]').inputValue(), "314801");
+    assert.equal(await reloadedFirstDetail.locator('[data-f="rxGroupList"]').inputValue(), "W5ETX TS1");
+    assert.equal(await reloadedFirstDetail.locator('[data-f="zoneName"]').inputValue(), "East TX DMR");
+    assert.equal(await reloadedFirstDetail.locator('[data-f="callsign"]').inputValue(), "W5ETX");
+    assert.equal(await reloadedFirstDetail.locator('[data-f="bandwidth"]').inputValue(), "12.5KHz");
+
     await page.click('#templateEditorBackdrop .modal-header [data-close-modal="templateEditorBackdrop"]');
     await page.waitForSelector("#templateEditorBackdrop", { state: "hidden" });
 

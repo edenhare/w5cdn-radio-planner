@@ -1,7 +1,7 @@
 id: "icom_ic9700"
 brand: "Icom"
-model: "IC-9700 (RT Systems)"
-description: "Icom IC-9700 2m/70cm/23cm All-Mode Base Transceiver (RT Systems WCS-9700)"
+model: "IC-9700"
+description: "Icom IC-9700 2m/70cm/23cm All-Mode Base Transceiver"
 programmerType: "RT_SYSTEMS"
 startChannel: 1
 maxChannels: 297

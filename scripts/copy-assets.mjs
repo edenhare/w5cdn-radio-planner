@@ -38,9 +38,13 @@ function copyDirRecursive(src, dest) {
 const staticCandidates = [path.resolve("src", "static"), path.resolve("src", "web", "static")];
 const staticSrc = staticCandidates.find((p) => fs.existsSync(p));
 if (!staticSrc) throw new Error("Could not find static UI directory");
-copyDirRecursive(staticSrc, path.resolve("dist", "static"));
+const staticDest = path.resolve("dist", "static");
+fs.rmSync(staticDest, { recursive: true, force: true });
+copyDirRecursive(staticSrc, staticDest);
 
 const resSrc = path.resolve("src", "electron", "resources");
+const resDest = path.resolve("dist", "resources");
 if (fs.existsSync(resSrc)) {
-  copyDirRecursive(resSrc, path.resolve("dist", "resources"));
+  fs.rmSync(resDest, { recursive: true, force: true });
+  copyDirRecursive(resSrc, resDest);
 }

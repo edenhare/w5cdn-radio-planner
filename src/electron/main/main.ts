@@ -214,6 +214,31 @@ function registerIpcHandlers(apiRouter: ApiRouter): void {
     }
   });
 
+  ipcMain.handle("desktop:saveBinaryFile", async (event, filename: string, base64Content: string) => {
+    assertTrustedSender(event);
+    const safeName = sanitizeFilename(filename || "export.zip", "export.zip");
+    const ext = path.extname(safeName).toLowerCase();
+    const filters =
+      ext === ".zip"
+        ? [{ name: "ZIP Archive", extensions: ["zip"] }, { name: "All Files", extensions: ["*"] }]
+        : [{ name: "All Files", extensions: ["*"] }];
+
+    const result = await dialog.showSaveDialog(mainWindow ?? undefined!, {
+      defaultPath: safeName,
+      filters,
+    });
+    if (result.canceled || !result.filePath) {
+      return { saved: false, cancelled: true };
+    }
+    try {
+      const buf = Buffer.from(String(base64Content ?? ""), "base64");
+      fs.writeFileSync(result.filePath, buf);
+      return { saved: true, path: result.filePath };
+    } catch (err) {
+      return { saved: false, error: err instanceof Error ? err.message : "Write failed" };
+    }
+  });
+
   ipcMain.handle(
     "desktop:saveTextFilesToFolder",
     async (event, files: Array<{ filename: string; content: string }>, defaultDir?: string) => {

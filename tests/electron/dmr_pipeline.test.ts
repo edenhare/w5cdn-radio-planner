@@ -36,6 +36,7 @@ import {
   finalizeDmrZones,
   formatDmrResolutionSummaryTable,
   getEffectiveDmrLimits,
+  isExplicitCustomDmrChannel,
   isHotspotChannel,
   isPrivateUtilityTalkgroup,
   isSimplexHotspotChannel,
@@ -121,7 +122,13 @@ import {
 } from "../../src/electron/main/providers/serviceDiagnostics";
 import { ApiRouter, formatChannelReportToneDigital } from "../../src/electron/main/router";
 import { WebWorkspace } from "../../src/electron/main/workspace";
-import { TargetRadioSpec, createRadioChannel } from "../../src/electron/shared/types";
+import { STATE_NAME_TO_ABBR, abbreviateStateName } from "../../src/electron/shared/sanitize";
+import {
+  TargetRadioSpec,
+  createRadioChannel,
+  radioChannelToTemplateItem,
+  templateFileToRadioChannels,
+} from "../../src/electron/shared/types";
 import {
   DEFAULT_CHANNEL_TABLE_COLUMNS,
   defaultApiTokens,
@@ -131,6 +138,7 @@ import {
   sanitizeChannelTableColumns,
   validateRadioSpec,
   validateRecipe,
+  validateTemplateFile,
 } from "../../src/electron/shared/yamlDiagnostics";
 
 function makeDmrSpec(overrides?: Partial<TargetRadioSpec>): TargetRadioSpec {
@@ -4265,15 +4273,22 @@ overrides:
       expect(await zip.file("README_FIRST.txt")!.async("string")).toContain("1. Radio ID List");
     });
 
-    it("exports native 5-CSV RT Systems ATD890 (AnyTone AT-D890UV) bundle matching exact 53-col Memories and 10-col Talk Groups schemas", async () => {
+    it("exports native 5-CSV RT Systems ATD890 (AnyTone AT-D890UV) and DMR-6X2 bundles from unified hardware profiles", async () => {
       const ws = new WebWorkspace({ baseDir: tmpDir, loadPersistedSession: false, offlineOnly: true });
+      const listedIds = ws.radioMgr.listRadios().map((r) => r.id);
+      expect(listedIds).toContain("anytone_atd890uv");
+      expect(listedIds).toContain("btech_dmr6x2");
+      expect(listedIds).not.toContain("anytone_atd890uv_rt_systems");
+      expect(listedIds).not.toContain("btech_dmr6x2_rt_systems");
+      expect(listedIds).not.toContain("icom_ic9700_chirp");
+
+      // Legacy programmer-variant IDs still resolve cleanly via alias to the unified hardware profile
       const specRt = ws.radioMgr.getRadio("anytone_atd890uv_rt_systems")!;
+      expect(specRt.id).toBe("anytone_atd890uv");
       expect(specRt.brand).toBe("AnyTone");
-      expect(specRt.model).toBe("AT-D890UV (RT Systems)");
-      expect(specRt.programmerType).toBe("RT_SYSTEMS");
+      expect(specRt.model).toBe("AT-D890UV");
       expect(specRt.csvLineEnding).toBe("CRLF");
       expect(specRt.supportedBands).toEqual(["2m", "1.25m", "70cm", "Airband", "WX"]);
-      expect(specRt.columns).toHaveLength(53);
 
       const channels = [
         createRadioChannel({
@@ -4400,7 +4415,7 @@ overrides:
       expect(readme).toContain("talkgroups.csv");
       expect(readme).toContain("memories.csv");
 
-      // Switching Factory CPS anytone_atd890uv to RT_SYSTEMS format also produces exact AT-D890UV RT Systems CSVs
+      // Unified anytone_atd890uv with RT_SYSTEMS format produces exact AT-D890UV RT Systems CSVs (both bundle and single CSV)
       const specCps = ws.radioMgr.getRadio("anytone_atd890uv")!;
       const bundleFromCps = exportDmrCpsBundle(channels, specCps, {
         format: "RT_SYSTEMS",
@@ -4413,13 +4428,13 @@ overrides:
       expect(bundleFromCps.files.find((f) => f.role === "channels")!.csvContent.trim().split("\r\n")[0]).toBe(
         memLines[0],
       );
+      expect(exportCodeplugCsv(channels, specCps, "RT_SYSTEMS").trim().split("\r\n")[0]).toBe(memLines[0]);
 
-      // Dedicated BTECH DMR-6X2 (RT Systems) built-in profile exports exact 5-CSV RT Systems DMR-6X2 bundle
+      // Unified BTECH DMR-6X2 profile (and legacy alias) exports exact 5-CSV RT Systems DMR-6X2 bundle
       const spec6x2Rt = ws.radioMgr.getRadio("btech_dmr6x2_rt_systems")!;
+      expect(spec6x2Rt.id).toBe("btech_dmr6x2");
       expect(spec6x2Rt.brand).toBe("BTECH");
-      expect(spec6x2Rt.model).toBe("DMR-6X2 (RT Systems)");
-      expect(spec6x2Rt.programmerType).toBe("RT_SYSTEMS");
-      expect(spec6x2Rt.columns).toHaveLength(53);
+      expect(spec6x2Rt.model).toBe("DMR-6X2");
       const bundle6x2Rt = exportDmrCpsBundle(channels.slice(0, 2), spec6x2Rt, {
         format: "RT_SYSTEMS",
         primaryDmrId: "3224901",
@@ -4436,6 +4451,9 @@ overrides:
         "Call ID,Name,Call Type,Call Rx Tone,Callsign,City,State,Country,Remarks",
       );
       expect(bundle6x2Rt.files.find((f) => f.role === "channels")!.csvContent.trim().split("\r\n")[0]).toBe(
+        RT_SYSTEMS_DMR6X2_MEMORY_COLUMNS.join(","),
+      );
+      expect(exportCodeplugCsv(channels.slice(0, 2), spec6x2Rt, "RT_SYSTEMS").trim().split("\r\n")[0]).toBe(
         RT_SYSTEMS_DMR6X2_MEMORY_COLUMNS.join(","),
       );
     });
@@ -4553,6 +4571,289 @@ overrides:
       const noneCorrPlan = JSON.parse(String(noneCorrRes.body));
       expect(noneCorrPlan.recipe.corridor.zone_grouping).toBe("NONE");
       expect(noneCorrPlan.zone_bank_groups).toEqual([]);
+    });
+
+    it("saves, validates, round-trips, assembles, and exports DMR channels authored in Preset Templates", async () => {
+      const ws = new WebWorkspace({ baseDir: tmpDir, loadPersistedSession: false, offlineOnly: true });
+      const router = new ApiRouter(ws, "0.8.3");
+      const callApi = async (method: string, pathname: string, body?: unknown) =>
+        router.handle({
+          method,
+          pathname,
+          query: new URLSearchParams(),
+          bodyText: body ? JSON.stringify(body) : "",
+        });
+
+      // 1. Save a Preset Template containing explicit DMR channels + an analog FM channel
+      const saveRes = await callApi("POST", "/api/templates", {
+        id: "east_tx_dmr_tpl",
+        name: "East TX DMR Channels",
+        tagText: "DMR",
+        tagColorHex: "#a78bfa",
+        description: "Local DMR repeater and simplex channels",
+        channels: [
+          {
+            name: "W5ETX TX SW",
+            callsign: "W5ETX",
+            rxFreq: 444.85,
+            offsetDir: "+",
+            offset: 5.0,
+            mode: "DMR",
+            power: "High",
+            toneMode: "Tone", // should be forced to None on DMR
+            toneVal: "100.0",
+            colorCode: 2,
+            timeSlot: 1,
+            dmrId: "3148",
+            contact: "Texas Statewide",
+            dmrCallType: "Group",
+            dmrRepeaterId: "314801",
+            rxGroupList: "W5ETX TS1",
+            zoneName: "East TX DMR",
+            comment: "Primary TX Statewide",
+          },
+          {
+            name: "W5ETX Parrot",
+            callsign: "W5ETX",
+            rxFreq: 444.85,
+            offsetDir: "+",
+            offset: 5.0,
+            mode: "DMR",
+            power: "Mid",
+            colorCode: 2,
+            timeSlot: 2,
+            dmrId: "9990",
+            contact: "Parrot",
+            zoneName: "East TX DMR",
+            comment: "Echo test",
+          },
+          {
+            name: "DMR Simplex",
+            rxFreq: 441.0,
+            offsetDir: "off",
+            offset: 0,
+            mode: "DMR",
+            power: "Low",
+            colorCode: 1,
+            timeSlot: 1,
+            dmrId: "99",
+            contact: "Simplex 99",
+            dmrCallType: "Group",
+            zoneName: "DMR Simplex",
+            comment: "UHF DMR simplex",
+          },
+          {
+            name: "2m Analog",
+            rxFreq: 146.52,
+            offsetDir: "off",
+            offset: 0,
+            mode: "FM",
+            power: "High",
+            colorCode: 5, // stale DMR metadata should NOT persist onto FM rows
+            timeSlot: 2,
+            zoneName: "Calling",
+            comment: "Analog simplex",
+          },
+        ],
+      });
+      expect(saveRes.status).toBe(200);
+      const savePayload = JSON.parse(String(saveRes.body));
+      const savedTpl = savePayload.templates.find((t: { id: string }) => t.id === "east_tx_dmr_tpl");
+      expect(savedTpl).toBeDefined();
+      expect(savedTpl.channels).toHaveLength(4);
+
+      // Verify DMR fields persisted cleanly and analog tone was cleared
+      const ch0 = savedTpl.channels[0];
+      expect(ch0.mode).toBe("DMR");
+      expect(ch0.bandwidth).toBe("12.5KHz");
+      expect(ch0.toneMode).toBe("None");
+      expect(ch0.colorCode).toBe(2);
+      expect(ch0.timeSlot).toBe(1);
+      expect(ch0.dmrId).toBe("3148");
+      expect(ch0.contact).toBe("Texas Statewide");
+      expect(ch0.dmrCallType).toBe("Group");
+      expect(ch0.dmrRepeaterId).toBe("314801");
+      expect(ch0.rxGroupList).toBe("W5ETX TS1");
+      expect(ch0.zoneName).toBe("East TX DMR");
+      expect(ch0.callsign).toBe("W5ETX");
+
+      // Utility TG 9990 auto-defaults to Private call type
+      const ch1 = savedTpl.channels[1];
+      expect(ch1.dmrCallType).toBe("Private");
+      expect(ch1.timeSlot).toBe(2);
+
+      // Analog FM row must not carry stale DMR colorCode/timeSlot
+      const ch3 = savedTpl.channels[3];
+      expect(ch3.mode).toBe("FM");
+      expect(ch3.bandwidth).toBe("25KHz");
+      expect(ch3.colorCode).toBeUndefined();
+      expect(ch3.timeSlot).toBeUndefined();
+      expect(ch3.zoneName).toBe("Calling");
+
+      // 2. Reject invalid DMR Color Code (>15) and invalid Time Slot (3)
+      const badCcRes = await callApi("POST", "/api/templates", {
+        id: "bad_dmr_cc",
+        name: "Bad CC",
+        channels: [{ name: "Bad", rxFreq: 444.85, mode: "DMR", colorCode: 16, timeSlot: 1 }],
+      });
+      expect(badCcRes.status).toBe(400);
+      const badTsRes = await callApi("POST", "/api/templates", {
+        id: "bad_dmr_ts",
+        name: "Bad TS",
+        channels: [{ name: "Bad", rxFreq: 444.85, mode: "DMR", colorCode: 1, timeSlot: 3 }],
+      });
+      expect(badTsRes.status).toBe(400);
+
+      // 3. YAML export + strict validateTemplateFile + templateFileToRadioChannels + radioChannelToTemplateItem round-trip
+      const exported = ws.templateMgr.exportTemplateYaml("east_tx_dmr_tpl");
+      expect(exported.yaml).toContain("dmrRepeaterId: \"314801\"");
+      expect(exported.yaml).toContain("rxGroupList: W5ETX TS1");
+      expect(exported.yaml).toContain("zoneName: East TX DMR");
+      const loadedTpl = ws.templateMgr.getTemplate("east_tx_dmr_tpl");
+      const radioChs = templateFileToRadioChannels(loadedTpl);
+      expect(isExplicitCustomDmrChannel(radioChs[0])).toBe(true);
+      expect(radioChs[0].dmrRepeaterId).toBe("314801");
+      expect(radioChs[0].rxGroupList).toBe("W5ETX TS1");
+      expect(radioChs[0].dmrCallType).toBe("Group");
+      expect(radioChs[0].zoneName).toBe("East TX DMR");
+      expect(radioChs[1].dmrCallType).toBe("Private");
+      const roundTripItem = radioChannelToTemplateItem(radioChs[0]);
+      expect(roundTripItem.dmrRepeaterId).toBe("314801");
+      expect(roundTripItem.dmrCallType).toBe("Group");
+      expect(roundTripItem.rxGroupList).toBe("W5ETX TS1");
+      expect(roundTripItem.zoneName).toBe("East TX DMR");
+
+      // 4. CSV template import preserves DMR columns
+      const csvTpl = validateTemplateFile({
+        id: "csv_dmr_import",
+        name: "CSV DMR Import",
+        rawCsvContent: [
+          "Name,RX Frequency,TX Frequency,Mode,Power,Color Code,Time Slot,Talkgroup,Contact,Call Type,RX Group List,Zone,Callsign",
+          "Local DMR,444.85000,449.85000,DMR,High,3,Slot 2,3148,TX Statewide,Group Call,Local TS2,Local DMR,W5ETX",
+        ].join("\n"),
+      });
+      expect(csvTpl.channels).toHaveLength(1);
+      expect(csvTpl.channels[0].mode).toBe("DMR");
+      expect(csvTpl.channels[0].bandwidth).toBe("12.5KHz");
+      expect(csvTpl.channels[0].colorCode).toBe(3);
+      expect(csvTpl.channels[0].timeSlot).toBe(2);
+      expect(csvTpl.channels[0].dmrId).toBe("3148");
+      expect(csvTpl.channels[0].contact).toBe("TX Statewide");
+      expect(csvTpl.channels[0].dmrCallType).toBe("Group");
+      expect(csvTpl.channels[0].rxGroupList).toBe("Local TS2");
+      expect(csvTpl.channels[0].zoneName).toBe("Local DMR");
+
+      // 5. Assemble a plan containing the custom DMR template with autoExpandDmr enabled -> explicit custom DMR template channels stay intact & build DMR artifacts
+      await callApi("POST", "/api/preferences", { autoExpandDmr: true, primaryDmrId: "3224901" });
+      const planRes = await callApi("POST", "/api/plan/generate", {
+        mode: "PROXIMITY_SEARCH",
+        center_location: "Tyler, TX",
+        radius_miles: 25,
+        name: "My DMR Templates",
+        radio_id: "btech_dmr6x2",
+        sequence_order: ["TEMPLATE:east_tx_dmr_tpl"],
+      });
+      expect(planRes.status).toBe(200);
+      const plan = JSON.parse(String(planRes.body));
+      expect(plan.codeplug.channels).toHaveLength(4);
+      expect(plan.codeplug.channels[0].dmrId).toBe("3148");
+      expect(plan.codeplug.channels[0].colorCode).toBe(2);
+      expect(plan.codeplug.channels[0].timeSlot).toBe(1);
+      expect(plan.codeplug.channels[0].rxGroupList).toBe("W5ETX TS1");
+      expect(plan.codeplug.channels[0].zoneName).toBe("East TX DMR");
+      expect(plan.dmr_artifacts).toBeTruthy();
+      expect(plan.dmr_artifacts.contacts.some((c: { id: number }) => c.id === 3148)).toBe(true);
+      expect(plan.dmr_artifacts.contacts.some((c: { id: number }) => c.id === 99)).toBe(true);
+      expect(plan.dmr_artifacts.rxGroupLists.some((g: { name: string }) => g.name === "W5ETX TS1")).toBe(true);
+      expect(plan.dmr_artifacts.zones.some((z: { name: string }) => z.name === "East TX DMR")).toBe(true);
+
+      // Manual Expand DMR must also preserve explicit custom template DMR channels
+      const expRes = await callApi("POST", "/api/codeplug/expand-dmr", {});
+      expect(expRes.status).toBe(200);
+      const expPlan = JSON.parse(String(expRes.body));
+      expect(expPlan.codeplug.channels).toHaveLength(4);
+      expect(expPlan.codeplug.channels[0].dmrId).toBe("3148");
+    });
+
+    it("shortens full state names to 2-letter postal abbreviations in Zone/Bank grouping and exposes per-provider cache status", async () => {
+      // 1. abbreviateStateName covers all 50 US states, DC, territories & Canadian provinces
+      expect(Object.keys(STATE_NAME_TO_ABBR).length).toBeGreaterThanOrEqual(65);
+      expect(abbreviateStateName("Texas")).toBe("TX");
+      expect(abbreviateStateName("TEXAS")).toBe("TX");
+      expect(abbreviateStateName("Louisiana")).toBe("LA");
+      expect(abbreviateStateName("North Carolina")).toBe("NC");
+      expect(abbreviateStateName("District of Columbia")).toBe("DC");
+      expect(abbreviateStateName("British Columbia")).toBe("BC");
+      expect(abbreviateStateName("Puerto Rico")).toBe("PR");
+      expect(abbreviateStateName("tx")).toBe("TX");
+
+      // 2. BY_LOCATION Zone/Bank grouping & DMR zone templates shorten full state names (e.g. TEXAS -> TX)
+      const tylerTx = createRadioChannel({
+        number: 1,
+        name: "W5ETX",
+        rxFreq: 147.2,
+        city: "Tyler",
+        state: "TEXAS",
+      });
+      const shreveportLa = createRadioChannel({
+        number: 2,
+        name: "W5SHV",
+        rxFreq: 146.76,
+        city: "Shreveport",
+        state: "Louisiana",
+      });
+      const raleighNc = createRadioChannel({
+        number: 3,
+        name: "W4RAL",
+        rxFreq: 146.64,
+        city: "Raleigh",
+        state: "North Carolina",
+      });
+      expect(resolveChannelGroupName(tylerTx, "BY_LOCATION", null, 16)).toBe("Tyler TX");
+      expect(resolveChannelGroupName(shreveportLa, "BY_LOCATION", null, 16)).toBe("Shreveport LA");
+      expect(resolveChannelGroupName(raleighNc, "BY_LOCATION", null, 16)).toBe("Raleigh NC");
+      expect(renderZoneNameTemplate("{city} {state}", { city: "Tyler", state: "TEXAS" })).toBe("Tyler TX");
+      expect(renderZoneNameTemplate("{city} {state}", { city: "Austin", state: "Texas" })).toBe("Austin TX");
+
+      // 3. GET /api/cache/status reports per-provider files (RadioID, BrandMeister, RepeaterBook) and TTLs
+      const ws = new WebWorkspace({ baseDir: tmpDir, loadPersistedSession: false, offlineOnly: true });
+      const router = new ApiRouter(ws, "0.8.3");
+      const bmDir = ws.bmClient.cacheDir!;
+      fs.mkdirSync(bmDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(bmDir, "314801.json"),
+        JSON.stringify({
+          fetchedAt: Date.now() - 2 * 60 * 60 * 1000,
+          found: true,
+          talkgroups: [{ talkgroup: 3148, slot: 1, static: true, name: "Texas Statewide" }],
+        }),
+        "utf-8",
+      );
+      const statusRes = await router.handle({
+        method: "GET",
+        pathname: "/api/cache/status",
+        query: new URLSearchParams(),
+        bodyText: "",
+      });
+      expect(statusRes.status).toBe(200);
+      const status = JSON.parse(String(statusRes.body));
+      expect(Array.isArray(status.radioid_files)).toBe(true);
+      expect(status.radioid_files.map((f: { filename: string }) => f.filename)).toEqual([
+        "user.csv",
+        "rptrs.json",
+        "cbridge_rptr.csv",
+      ]);
+      expect(Array.isArray(status.brandmeister_files)).toBe(true);
+      expect(status.brandmeister_files).toHaveLength(1);
+      expect(status.brandmeister_files[0].repeaterId).toBe("314801");
+      expect(status.brandmeister_files[0].fresh).toBe(true);
+      expect(status.brandmeister_files[0].talkgroupCount).toBe(1);
+      expect(status.ttls).toEqual({
+        repeaterbook_days: ws.prefsMgr.preferences.repeaterMaxAgeDays || 30,
+        radioid_days: 7,
+        brandmeister_hours: 24,
+        callsign_lookup_days: ws.prefsMgr.preferences.lookupCacheTtlDays || 30,
+      });
     });
   });
 });

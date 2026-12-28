@@ -18,7 +18,7 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
-import { channelBand, cleanSingleLine } from "../../shared/sanitize";
+import { abbreviateStateName, channelBand, cleanSingleLine } from "../../shared/sanitize";
 import { CorridorZoneGrouping, ProximityZoneGrouping, RadioChannel, TargetRadioSpec } from "../../shared/types";
 import { haversineMiles } from "../providers/geocoding";
 
@@ -192,6 +192,7 @@ export function resolveProximityRingGroupName(
 
   const band = channelBand(ch.rxFreq);
   const special = String(ch.specialType || "").trim().toUpperCase();
+  if (special === "CUSTOM" && existing.length > 0) return existing.join(", ");
   if (special === "CALLING") return "Calling";
   if (special === "WX" || band === "WX") return "Weather";
   if (band === "GMRS" && (ch.lat === null || ch.lon === null)) return "GMRS";
@@ -318,11 +319,12 @@ export function resolveChannelGroupName(
     case "BY_LOCATION": {
       const existing = parseChannelZones(ch.zoneName, maxLen);
       if (existing.some((z) => z.toLowerCase() === "my hotspot")) return "My Hotspot";
+      if (special === "CUSTOM" && existing.length > 0) return existing.join(", ");
       if (special === "CALLING") return "Calling";
       if (special === "WX" || band === "WX") return "Weather";
       if (band === "GMRS" && (ch.lat === null || ch.lon === null)) return "GMRS";
       const city = cleanSingleLine(ch.city || "", 32);
-      const st = cleanSingleLine(ch.state || "", 8).toUpperCase();
+      const st = abbreviateStateName(ch.state);
       if (city && st) {
         const withState = `${city} ${st}`;
         return withState.length <= maxLen ? withState : city;
