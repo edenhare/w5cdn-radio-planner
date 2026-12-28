@@ -2556,6 +2556,77 @@ tr.tpl-sheet-detail-row td {
   border-color: var(--accent-cyan);
 }
 
+/* Preferences — Cached Files by Provider Service */
+.provider-cache-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.provider-cache-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.provider-cache-group {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-app);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.provider-cache-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.provider-cache-dir {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  word-break: break-all;
+}
+
+.provider-cache-items {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 150px;
+  overflow: auto;
+}
+
+.provider-cache-status {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.provider-cache-status.fresh {
+  background: var(--accent-emerald-bg);
+  color: var(--accent-emerald-text);
+}
+
+.provider-cache-status.stale {
+  background: var(--accent-amber-bg);
+  color: var(--accent-amber-text);
+}
+
+.provider-cache-status.missing {
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+}
+
 /* Footer Telemetry Strip */
 .shortcut-footer {
   display: flex;

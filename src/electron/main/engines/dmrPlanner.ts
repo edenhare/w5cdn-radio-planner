@@ -19,7 +19,7 @@
  */
 
 import { parseDmrTalkgroupsSpec } from "w5cdn-suite-core";
-import { cleanSingleLine } from "../../shared/sanitize";
+import { abbreviateStateName, cleanSingleLine } from "../../shared/sanitize";
 import {
   ApiError,
   DmrCallType,
@@ -269,7 +269,7 @@ export function renderZoneNameTemplate(
   const tpl = (template || "").trim() || "{callsign} {freq}";
   const callsign = (ctx.callsign || "").trim().toUpperCase();
   const city = (ctx.city || "").trim();
-  const state = (ctx.state || "").trim().toUpperCase();
+  const state = abbreviateStateName(ctx.state);
   const freq = ctx.freq !== undefined && Number.isFinite(ctx.freq) ? ctx.freq.toFixed(2) : "";
   const network = (ctx.network || "").trim();
 

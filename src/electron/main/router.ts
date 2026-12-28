@@ -1890,7 +1890,14 @@ export class ApiRouter {
           brandmeister_dir: this.workspace.bmClient.cacheDir,
           radioid_dir: this.workspace.radioIdProvider.cacheDir,
           radioid_files: this.workspace.radioIdProvider.getCacheStatus(),
+          brandmeister_files: this.workspace.bmClient.listCachedRepeaters(),
           repeaterbook_states: this.workspace.repeaterProvider.listCachedStateFiles(),
+          ttls: {
+            repeaterbook_days: prefs.repeaterMaxAgeDays || 30,
+            radioid_days: 7,
+            brandmeister_hours: 24,
+            callsign_lookup_days: prefs.lookupCacheTtlDays || 30,
+          },
         });
       }
 

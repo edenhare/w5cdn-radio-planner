@@ -122,6 +122,7 @@ import {
 } from "../../src/electron/main/providers/serviceDiagnostics";
 import { ApiRouter, formatChannelReportToneDigital } from "../../src/electron/main/router";
 import { WebWorkspace } from "../../src/electron/main/workspace";
+import { STATE_NAME_TO_ABBR, abbreviateStateName } from "../../src/electron/shared/sanitize";
 import {
   TargetRadioSpec,
   createRadioChannel,
@@ -4772,6 +4773,87 @@ overrides:
       const expPlan = JSON.parse(String(expRes.body));
       expect(expPlan.codeplug.channels).toHaveLength(4);
       expect(expPlan.codeplug.channels[0].dmrId).toBe("3148");
+    });
+
+    it("shortens full state names to 2-letter postal abbreviations in Zone/Bank grouping and exposes per-provider cache status", async () => {
+      // 1. abbreviateStateName covers all 50 US states, DC, territories & Canadian provinces
+      expect(Object.keys(STATE_NAME_TO_ABBR).length).toBeGreaterThanOrEqual(65);
+      expect(abbreviateStateName("Texas")).toBe("TX");
+      expect(abbreviateStateName("TEXAS")).toBe("TX");
+      expect(abbreviateStateName("Louisiana")).toBe("LA");
+      expect(abbreviateStateName("North Carolina")).toBe("NC");
+      expect(abbreviateStateName("District of Columbia")).toBe("DC");
+      expect(abbreviateStateName("British Columbia")).toBe("BC");
+      expect(abbreviateStateName("Puerto Rico")).toBe("PR");
+      expect(abbreviateStateName("tx")).toBe("TX");
+
+      // 2. BY_LOCATION Zone/Bank grouping & DMR zone templates shorten full state names (e.g. TEXAS -> TX)
+      const tylerTx = createRadioChannel({
+        number: 1,
+        name: "W5ETX",
+        rxFreq: 147.2,
+        city: "Tyler",
+        state: "TEXAS",
+      });
+      const shreveportLa = createRadioChannel({
+        number: 2,
+        name: "W5SHV",
+        rxFreq: 146.76,
+        city: "Shreveport",
+        state: "Louisiana",
+      });
+      const raleighNc = createRadioChannel({
+        number: 3,
+        name: "W4RAL",
+        rxFreq: 146.64,
+        city: "Raleigh",
+        state: "North Carolina",
+      });
+      expect(resolveChannelGroupName(tylerTx, "BY_LOCATION", null, 16)).toBe("Tyler TX");
+      expect(resolveChannelGroupName(shreveportLa, "BY_LOCATION", null, 16)).toBe("Shreveport LA");
+      expect(resolveChannelGroupName(raleighNc, "BY_LOCATION", null, 16)).toBe("Raleigh NC");
+      expect(renderZoneNameTemplate("{city} {state}", { city: "Tyler", state: "TEXAS" })).toBe("Tyler TX");
+      expect(renderZoneNameTemplate("{city} {state}", { city: "Austin", state: "Texas" })).toBe("Austin TX");
+
+      // 3. GET /api/cache/status reports per-provider files (RadioID, BrandMeister, RepeaterBook) and TTLs
+      const ws = new WebWorkspace({ baseDir: tmpDir, loadPersistedSession: false, offlineOnly: true });
+      const router = new ApiRouter(ws, "0.8.3");
+      const bmDir = ws.bmClient.cacheDir!;
+      fs.mkdirSync(bmDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(bmDir, "314801.json"),
+        JSON.stringify({
+          fetchedAt: Date.now() - 2 * 60 * 60 * 1000,
+          found: true,
+          talkgroups: [{ talkgroup: 3148, slot: 1, static: true, name: "Texas Statewide" }],
+        }),
+        "utf-8",
+      );
+      const statusRes = await router.handle({
+        method: "GET",
+        pathname: "/api/cache/status",
+        query: new URLSearchParams(),
+        bodyText: "",
+      });
+      expect(statusRes.status).toBe(200);
+      const status = JSON.parse(String(statusRes.body));
+      expect(Array.isArray(status.radioid_files)).toBe(true);
+      expect(status.radioid_files.map((f: { filename: string }) => f.filename)).toEqual([
+        "user.csv",
+        "rptrs.json",
+        "cbridge_rptr.csv",
+      ]);
+      expect(Array.isArray(status.brandmeister_files)).toBe(true);
+      expect(status.brandmeister_files).toHaveLength(1);
+      expect(status.brandmeister_files[0].repeaterId).toBe("314801");
+      expect(status.brandmeister_files[0].fresh).toBe(true);
+      expect(status.brandmeister_files[0].talkgroupCount).toBe(1);
+      expect(status.ttls).toEqual({
+        repeaterbook_days: ws.prefsMgr.preferences.repeaterMaxAgeDays || 30,
+        radioid_days: 7,
+        brandmeister_hours: 24,
+        callsign_lookup_days: ws.prefsMgr.preferences.lookupCacheTtlDays || 30,
+      });
     });
   });
 });

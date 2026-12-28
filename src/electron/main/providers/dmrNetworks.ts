@@ -186,6 +186,18 @@ interface BmCacheEntry {
   talkgroups: BrandMeisterTalkgroupRecord[] | null;
 }
 
+export interface BrandMeisterCacheFileStatus {
+  repeaterId: string;
+  filename: string;
+  path: string;
+  exists: boolean;
+  fresh: boolean;
+  ageHours: number;
+  bytes: number;
+  found: boolean;
+  talkgroupCount: number;
+}
+
 type BmCacheStore = Record<string, BmCacheEntry>;
 
 /**
@@ -305,6 +317,48 @@ export class BrandMeisterClient {
     } catch {
       // Cache write failure is non-fatal
     }
+  }
+
+  /**
+   * Lists all cached BrandMeister repeater JSON files (`cache/brandmeister/<repeater_id>.json`)
+   * with freshness (24-hour TTL), age in hours, byte size, and talkgroup count.
+   */
+  listCachedRepeaters(nowMs = Date.now()): BrandMeisterCacheFileStatus[] {
+    if (!this.cacheDir || !fs.existsSync(this.cacheDir)) return [];
+    const out: BrandMeisterCacheFileStatus[] = [];
+    try {
+      const files = fs
+        .readdirSync(this.cacheDir)
+        .filter((f) => f.toLowerCase().endsWith(".json"))
+        .sort();
+      for (const filename of files) {
+        const filePath = path.join(this.cacheDir, filename);
+        try {
+          const stat = fs.statSync(filePath);
+          if (!stat.isFile()) continue;
+          const repeaterId = filename.replace(/\.json$/i, "");
+          const entry = this.readRepeaterCache(repeaterId);
+          const fetchedAt = entry?.fetchedAt ?? stat.mtimeMs;
+          const ageMs = Math.max(0, nowMs - fetchedAt);
+          out.push({
+            repeaterId,
+            filename,
+            path: filePath,
+            exists: true,
+            fresh: ageMs < this.ttlMs,
+            ageHours: Number((ageMs / (1000 * 60 * 60)).toFixed(1)),
+            bytes: stat.size,
+            found: entry?.found ?? false,
+            talkgroupCount: Array.isArray(entry?.talkgroups) ? entry.talkgroups.length : 0,
+          });
+        } catch {
+          // Skip unreadable file
+        }
+      }
+    } catch {
+      return [];
+    }
+    return out;
   }
 
   /**

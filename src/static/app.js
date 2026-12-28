@@ -4178,6 +4178,125 @@
 
     setPrefTab(tab);
     $("prefsModalBackdrop").classList.remove("hidden");
+    refreshProviderCacheStatus();
+  }
+
+  /**
+   * Formats a byte count into a compact human-readable size string.
+   */
+  function formatCacheBytes(bytes) {
+    const n = Number(bytes || 0);
+    if (!Number.isFinite(n) || n <= 0) return "0 B";
+    if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+    if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`;
+    return `${Math.round(n)} B`;
+  }
+
+  /**
+   * Fetches `/api/cache/status` and renders cached files grouped by provider service
+   * (RadioID.net, BrandMeister, RepeaterBook) inside Preferences -> General.
+   */
+  async function refreshProviderCacheStatus() {
+    const listEl = $("prefProviderCacheList");
+    if (!listEl) return;
+    try {
+      const data = await api("/api/cache/status");
+      const ttls = data.ttls || {};
+      const radioIdFiles = Array.isArray(data.radioid_files) ? data.radioid_files : [];
+      const bmFiles = Array.isArray(data.brandmeister_files) ? data.brandmeister_files : [];
+      const rbStates = Array.isArray(data.repeaterbook_states) ? data.repeaterbook_states : [];
+      const rbMaxDays = Number(ttls.repeaterbook_days || state.prefs.repeaterMaxAgeDays || 30);
+
+      const radioIdRows = radioIdFiles.length
+        ? radioIdFiles
+            .map((f) => {
+              const statusCls = !f.exists ? "missing" : f.fresh ? "fresh" : "stale";
+              const statusLbl = !f.exists ? "Not cached" : f.fresh ? "Fresh" : "Stale";
+              const meta = f.exists
+                ? `${formatCacheBytes(f.bytes)} • ${f.ageDays !== null ? `${f.ageDays}d old` : "cached"}`
+                : "Downloads automatically when needed";
+              return `
+                <div class="summary-row-item">
+                  <span class="mono">${escHtml(f.filename)}</span>
+                  <span class="mono" style="display:flex; align-items:center; gap:6px;">
+                    <span>${escHtml(meta)}</span>
+                    <span class="provider-cache-status ${statusCls}">${statusLbl}</span>
+                  </span>
+                </div>`;
+            })
+            .join("")
+        : `<div class="mgr-card-sub">No RadioID.net files tracked.</div>`;
+
+      const bmRows = bmFiles.length
+        ? bmFiles
+            .map((f) => {
+              const statusCls = f.fresh ? "fresh" : "stale";
+              const statusLbl = f.fresh ? "Fresh" : "Stale";
+              const detail = f.found ? `${f.talkgroupCount} TGs` : "Non-BM / 404";
+              return `
+                <div class="summary-row-item">
+                  <span class="mono">${escHtml(f.filename)}</span>
+                  <span class="mono" style="display:flex; align-items:center; gap:6px;">
+                    <span>${escHtml(detail)} • ${formatCacheBytes(f.bytes)} • ${f.ageHours}h old</span>
+                    <span class="provider-cache-status ${statusCls}">${statusLbl}</span>
+                  </span>
+                </div>`;
+            })
+            .join("")
+        : `<div class="mgr-card-sub">No BrandMeister repeater files cached on disk yet.</div>`;
+
+      const rbRows = rbStates.length
+        ? rbStates
+            .map((st) => {
+              const isFresh = st.age_days === undefined || st.age_days === null || Number(st.age_days) <= rbMaxDays;
+              const statusCls = isFresh ? "fresh" : "stale";
+              const statusLbl = isFresh ? "Fresh" : "Stale";
+              return `
+                <div class="summary-row-item">
+                  <span class="mono"><strong>${escHtml(st.state)}</strong> — ${escHtml(st.filename)}</span>
+                  <span class="mono" style="display:flex; align-items:center; gap:6px;">
+                    <span>${st.count} rpt (${escHtml(st.date)})</span>
+                    <span class="provider-cache-status ${statusCls}">${statusLbl}</span>
+                  </span>
+                </div>`;
+            })
+            .join("")
+        : `<div class="mgr-card-sub">No RepeaterBook state files cached on disk yet.</div>`;
+
+      const radioIdCachedCnt = radioIdFiles.filter((f) => f.exists).length;
+      listEl.innerHTML = `
+        <div class="provider-cache-group" data-cache-provider="radioid">
+          <div class="provider-cache-head">
+            <span class="mgr-card-title">RadioID.net (${radioIdCachedCnt}/${radioIdFiles.length} cached)</span>
+            <span class="pill pill-cyan mono">${Number(ttls.radioid_days || 7)}d TTL</span>
+          </div>
+          <div class="provider-cache-dir mono">${escHtml(data.radioid_dir || "--")}</div>
+          <div class="provider-cache-items">${radioIdRows}</div>
+        </div>
+        <div class="provider-cache-group" data-cache-provider="brandmeister">
+          <div class="provider-cache-head">
+            <span class="mgr-card-title">BrandMeister (${bmFiles.length} repeater${bmFiles.length === 1 ? "" : "s"})</span>
+            <span class="pill pill-violet mono">${Number(ttls.brandmeister_hours || 24)}h TTL</span>
+          </div>
+          <div class="provider-cache-dir mono">${escHtml(data.brandmeister_dir || "--")}</div>
+          <div class="provider-cache-items">${bmRows}</div>
+        </div>
+        <div class="provider-cache-group" data-cache-provider="repeaterbook">
+          <div class="provider-cache-head">
+            <span class="mgr-card-title">RepeaterBook (${rbStates.length} state${rbStates.length === 1 ? "" : "s"})</span>
+            <span class="pill pill-emerald mono">${rbMaxDays}d TTL</span>
+          </div>
+          <div class="provider-cache-dir mono">${escHtml(data.repeaterbook_dir || "--")}</div>
+          <div class="provider-cache-items">${rbRows}</div>
+        </div>`;
+
+      if (Array.isArray(data.repeaterbook_states)) {
+        state.cachedStates = data.repeaterbook_states;
+        if ($("cachedStatesCount")) $("cachedStatesCount").textContent = String(state.cachedStates.length);
+      }
+    } catch (err) {
+      listEl.innerHTML = `<div class="mgr-card-sub">Could not load cache status: ${escHtml(err.message)}</div>`;
+    }
   }
 
   /**
@@ -7224,6 +7343,31 @@
       });
       if (res && res.selected && res.path && $("prefCacheDir")) {
         $("prefCacheDir").value = res.path;
+      }
+    });
+    $("btnRefreshProviderCaches")?.addEventListener("click", () => {
+      refreshProviderCacheStatus();
+    });
+    $("btnSyncRadioIdCache")?.addEventListener("click", async () => {
+      const btn = $("btnSyncRadioIdCache");
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api("/api/dmr/sync-users", {
+          method: "POST",
+          body: JSON.stringify({ forceRefresh: false }),
+        });
+        const dl = (res.downloaded || []).length;
+        const sk = (res.skippedFresh || []).length;
+        const errs = (res.errors || []).length;
+        toast(
+          `RadioID cache sync: ${dl} downloaded, ${sk} already fresh${errs ? `, ${errs} error(s)` : ""}`,
+          errs && !dl && !sk ? "warning" : "success",
+        );
+        await refreshProviderCacheStatus();
+      } catch (err) {
+        toast(`RadioID sync failed: ${err.message}`, "error");
+      } finally {
+        if (btn) btn.disabled = false;
       }
     });
     $("btnDownloadBackup").addEventListener("click", downloadConfigBackup);

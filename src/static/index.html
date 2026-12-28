@@ -920,6 +920,23 @@
                 </div>
                 <div class="mgr-card-sub mono" id="prefEffectiveCacheDirHint" style="word-break:break-all;">Active cache: --</div>
               </div>
+
+              <!-- Cached Files by Provider Service -->
+              <div class="provider-cache-section" id="prefProviderCacheCard">
+                <div class="plan-header-row" style="flex-wrap:wrap; gap:8px;">
+                  <div>
+                    <div class="section-label">Cached Files by Provider Service</div>
+                    <div class="mgr-card-sub">Downloaded datasets are cached locally and reused automatically until their TTL expires.</div>
+                  </div>
+                  <div class="plan-actions">
+                    <button type="button" class="btn btn-xs" id="btnRefreshProviderCaches" title="Re-scan local cache folders for RadioID.net, BrandMeister, and RepeaterBook">↻ Refresh</button>
+                    <button type="button" class="btn btn-xs" id="btnSyncRadioIdCache" title="Download/refresh RadioID.net static datasets (rptrs.json, user.csv, cbridge_rptr.csv)">↻ Sync RadioID</button>
+                  </div>
+                </div>
+                <div id="prefProviderCacheList" class="provider-cache-list">
+                  <div class="mgr-card-sub">Loading cache status…</div>
+                </div>
+              </div>
               <input type="hidden" id="prefWebPort" value="8000" />
             </div>
 
