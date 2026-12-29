@@ -439,6 +439,33 @@
     return 500;
   }
 
+  function lonToTileX(lon, zoom) {
+    return ((lon + 180) / 360) * Math.pow(2, zoom);
+  }
+
+  function latToTileY(lat, zoom) {
+    const clamped = Math.max(-85.0511, Math.min(85.0511, lat));
+    const rad = (clamped * Math.PI) / 180;
+    return ((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * Math.pow(2, zoom);
+  }
+
+  function chooseOsmZoom(minLat, maxLat, minLon, maxLon, plotW, plotH) {
+    for (let z = 13; z >= 3; z -= 1) {
+      const wxMin = lonToTileX(minLon, z) * 256;
+      const wxMax = lonToTileX(maxLon, z) * 256;
+      const wyMin = latToTileY(maxLat, z) * 256;
+      const wyMax = latToTileY(minLat, z) * 256;
+      const wxSpan = Math.max(1, wxMax - wxMin);
+      const wySpan = Math.max(1, wyMax - wyMin);
+      const txCount = Math.floor(wxMax / 256) - Math.floor(wxMin / 256) + 1;
+      const tyCount = Math.floor(wyMax / 256) - Math.floor(wyMin / 256) + 1;
+      if (wxSpan <= plotW * 1.45 && wySpan <= plotH * 1.45 && txCount * tyCount <= 28) {
+        return z;
+      }
+    }
+    return 3;
+  }
+
   /**
    * Generates a crisp, 100% offline vector SVG Coverage Map showing:
    *  - Route polyline & waypoint stops (or proximity radius rings)
@@ -451,6 +478,8 @@
     const chList = Array.isArray(channels) ? channels : [];
     const ringColorMode = opts?.ringColorMode === "band" ? "band" : "repeater";
     const showRangeRings = opts?.showRangeRings !== false;
+    const showBasemap = opts?.showBasemap !== false;
+    const tileUrlTemplate = String(opts?.tileUrlTemplate || "/api/map/tile/{z}/{x}/{y}.png");
     const distanceUnit = String(opts?.distanceUnit || "MILES").toUpperCase() === "KILOMETERS" ? "KILOMETERS" : "MILES";
     const width = Number(opts?.width) || 960;
     const height = Number(opts?.height) || 440;
@@ -575,23 +604,64 @@
     }
 
     const midLat = (minLat + maxLat) / 2;
-    const cosLat = Math.max(0.2, Math.cos((midLat * Math.PI) / 180));
-    const spanMilesY = (maxLat - minLat) * 69.0;
-    const spanMilesX = (maxLon - minLon) * 69.0 * cosLat;
-
     const plotW = width - padX * 2;
     const plotH = height - padY * 2;
-    const pxPerMile = Math.min(plotW / Math.max(1, spanMilesX), plotH / Math.max(1, spanMilesY));
 
-    const usedW = spanMilesX * pxPerMile;
-    const usedH = spanMilesY * pxPerMile;
+    // Web Mercator (EPSG:3857) projection aligned 1:1 with OpenStreetMap slippy tiles
+    const zoom = chooseOsmZoom(minLat, maxLat, minLon, maxLon, plotW, plotH);
+    const minWx = lonToTileX(minLon, zoom) * 256;
+    const maxWx = lonToTileX(maxLon, zoom) * 256;
+    const minWy = latToTileY(maxLat, zoom) * 256;
+    const maxWy = latToTileY(minLat, zoom) * 256;
+    const wxSpan = Math.max(1, maxWx - minWx);
+    const wySpan = Math.max(1, maxWy - minWy);
+
+    const scale = Math.min(plotW / wxSpan, plotH / wySpan);
+    const usedW = wxSpan * scale;
+    const usedH = wySpan * scale;
     const offsetX = padX + (plotW - usedW) / 2;
     const offsetY = padY + (plotH - usedH) / 2;
 
     const proj = (lat, lon) => ({
-      x: offsetX + (lon - minLon) * 69.0 * cosLat * pxPerMile,
-      y: offsetY + (maxLat - lat) * 69.0 * pxPerMile,
+      x: offsetX + (lonToTileX(lon, zoom) * 256 - minWx) * scale,
+      y: offsetY + (latToTileY(lat, zoom) * 256 - minWy) * scale,
     });
+
+    const metersPerWorldPx = (156543.03392 * Math.cos((midLat * Math.PI) / 180)) / Math.pow(2, zoom);
+    const pxPerMile = (1609.344 / Math.max(0.0001, metersPerWorldPx)) * scale;
+
+    // Build OpenStreetMap slippy tile layer covering the full clipped map frame
+    const tileParts = [];
+    let tileCount = 0;
+    if (showBasemap) {
+      const maxTileIdx = Math.pow(2, zoom) - 1;
+      const boxMinWx = minWx - (offsetX - padX) / scale;
+      const boxMaxWx = minWx + (padX + plotW - offsetX) / scale;
+      const boxMinWy = minWy - (offsetY - padY) / scale;
+      const boxMaxWy = minWy + (padY + plotH - offsetY) / scale;
+      const minTx = Math.max(0, Math.floor(boxMinWx / 256));
+      const maxTx = Math.min(maxTileIdx, Math.floor(boxMaxWx / 256));
+      const minTy = Math.max(0, Math.floor(boxMinWy / 256));
+      const maxTy = Math.min(maxTileIdx, Math.floor(boxMaxWy / 256));
+      const tilePx = 256 * scale;
+      // Guard pathological tile counts
+      if ((maxTx - minTx + 1) * (maxTy - minTy + 1) <= 48) {
+        for (let ty = minTy; ty <= maxTy; ty += 1) {
+          for (let tx = minTx; tx <= maxTx; tx += 1) {
+            const x = offsetX + (tx * 256 - minWx) * scale;
+            const y = offsetY + (ty * 256 - minWy) * scale;
+            const href = tileUrlTemplate
+              .replace("{z}", String(zoom))
+              .replace("{x}", String(tx))
+              .replace("{y}", String(ty));
+            tileParts.push(
+              `<image class="map-osm-tile" data-tile="${zoom}/${tx}/${ty}" href="${escHtml(href)}" x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${(tilePx + 0.75).toFixed(2)}" height="${(tilePx + 0.75).toFixed(2)}" preserveAspectRatio="none" />`
+            );
+            tileCount += 1;
+          }
+        }
+      }
+    }
 
     // Subtle coordinate grid lines (4 vertical, 3 horizontal)
     const gridParts = [];
@@ -644,7 +714,7 @@
         const pt = proj(site.lat, site.lon);
         const rPx = Math.max(8, site.rangeMiles * pxPerMile);
         rangeRingParts.push(
-          `<circle class="map-range-ring" data-site-ch="${escHtml(site.chBadge)}" cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${rPx.toFixed(1)}" fill="${site.color}" fill-opacity="0.09" stroke="${site.color}" stroke-width="2" stroke-dasharray="6 3" />`
+          `<circle class="map-range-ring" data-site-ch="${escHtml(site.chBadge)}" cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${rPx.toFixed(1)}" fill="${site.color}" fill-opacity="0.11" stroke="${site.color}" stroke-width="2.4" stroke-dasharray="6 3" />`
         );
       }
     }
@@ -665,10 +735,10 @@
       pts.push(`${lastPt.x.toFixed(1)},${lastPt.y.toFixed(1)}`);
       const ptsStr = pts.join(" ");
       routeParts.push(
-        `<polyline class="map-route-halo" points="${ptsStr}" fill="none" stroke="#ffffff" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round" />`
+        `<polyline class="map-route-halo" points="${ptsStr}" fill="none" stroke="#ffffff" stroke-width="7.2" stroke-linecap="round" stroke-linejoin="round" />`
       );
       routeParts.push(
-        `<polyline class="map-route-line" points="${ptsStr}" fill="none" stroke="#0f172a" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" />`
+        `<polyline class="map-route-line" points="${ptsStr}" fill="none" stroke="#0f172a" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />`
       );
     }
 
@@ -732,7 +802,16 @@
         <text x="${naX}" y="${naY + 13}" text-anchor="middle" font-size="8.5" font-weight="700" fill="#0f172a" font-family="sans-serif">N</text>
       </g>`;
 
-    const clipId = `mapClip_${width}_${height}`;
+    const osmAttribSvg =
+      showBasemap && tileCount > 0
+        ? `
+      <g class="map-osm-attribution">
+        <rect x="${width - padX - 146}" y="${height - padY - 19}" width="142" height="15" rx="3" fill="#ffffff" fill-opacity="0.86" stroke="#cbd5e1" stroke-width="0.8" />
+        <text x="${width - padX - 75}" y="${height - padY - 8.5}" text-anchor="middle" font-size="8.2" fill="#334155" font-family="sans-serif">© OpenStreetMap contributors</text>
+      </g>`
+        : "";
+
+    const clipId = `mapClip_${width}_${height}_${zoom}_${Math.round(Math.abs(minLat * 1000))}`;
     const svgHtml = `
       <svg class="print-coverage-svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Route and Repeater Coverage Map">
         <defs>
@@ -744,14 +823,17 @@
         <rect x="${padX}" y="${padY}" width="${plotW}" height="${plotH}" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.2" />
         ${gridParts.join("")}
         <g clip-path="url(#${clipId})">
+          ${tileParts.length > 0 ? `<g class="map-osm-tiles" opacity="0.85">${tileParts.join("")}</g>` : ""}
           ${proxRingParts.join("")}
           ${rangeRingParts.join("")}
           ${routeParts.join("")}
           ${wpParts.join("")}
           ${markerParts.join("")}
         </g>
+        <rect x="${padX}" y="${padY}" width="${plotW}" height="${plotH}" fill="none" stroke="#94a3b8" stroke-width="1.2" />
         ${scaleBarSvg}
         ${northArrowSvg}
+        ${osmAttribSvg}
       </svg>`;
 
     // Build color-coded repeater legend matching the range rings on the map
@@ -801,6 +883,8 @@
     return {
       hasGeo: true,
       siteCount: sites.length,
+      tileCount,
+      zoom,
       sites,
       svgHtml,
       legendHtml,
@@ -1161,6 +1245,7 @@
         ringColorMode: opts?.ringColorMode || "repeater",
         ringRadiusMiles: opts?.ringRadiusMiles ?? "auto",
         showRangeRings: opts?.showRangeRings !== false,
+        showBasemap: opts?.showBasemap !== false,
         distanceUnit,
         width: orientation === "portrait" ? 720 : 660,
         height: orientation === "portrait" ? 390 : 470,
@@ -1284,6 +1369,7 @@
         ringColorMode: opts?.ringColorMode || "repeater",
         ringRadiusMiles: opts?.ringRadiusMiles ?? "auto",
         showRangeRings: opts?.showRangeRings !== false,
+        showBasemap: opts?.showBasemap !== false,
         distanceUnit: opts?.distanceUnit || "MILES",
         maxRows: maxRightRows,
       });
@@ -1395,6 +1481,7 @@
           ringColorMode: opts?.ringColorMode || "repeater",
           ringRadiusMiles: opts?.ringRadiusMiles ?? "auto",
           showRangeRings: opts?.showRangeRings !== false,
+          showBasemap: opts?.showBasemap !== false,
           distanceUnit: opts?.distanceUnit || "MILES",
           width: orientation === "landscape" ? 980 : 720,
           height: orientation === "landscape" ? 430 : 440,

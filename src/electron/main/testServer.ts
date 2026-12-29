@@ -93,6 +93,9 @@ export async function startTestServer(opts?: {
       if (rawCt.startsWith("application/zip")) {
         res.setHeader("Content-Type", "application/zip");
         res.end(Buffer.isBuffer(result.body) ? result.body : Buffer.from(String(result.body)));
+      } else if (rawCt.startsWith("image/")) {
+        res.setHeader("Content-Type", result.headers["Content-Type"] || "image/png");
+        res.end(Buffer.isBuffer(result.body) ? result.body : Buffer.from(String(result.body)));
       } else if (rawCt.startsWith("text/csv")) {
         res.setHeader("Content-Type", "text/csv; charset=utf-8");
         res.end(result.body);
