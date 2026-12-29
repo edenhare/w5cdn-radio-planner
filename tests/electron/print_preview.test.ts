@@ -6,10 +6,13 @@
  * @license GPL-3.0-only
  */
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
 import { describe, expect, it } from "vitest";
 import { resolveStaticDir } from "../../src/electron/main/paths";
+import { ApiRouter } from "../../src/electron/main/router";
+import { WebWorkspace } from "../../src/electron/main/workspace";
 
 interface PrintPreviewGlobal {
   REPEATER_RING_PALETTE: string[];
@@ -35,7 +38,15 @@ interface PrintPreviewGlobal {
     mapData: Record<string, unknown>,
     channels: Array<Record<string, unknown>>,
     opts?: Record<string, unknown>,
-  ) => { hasGeo: boolean; siteCount: number; svgHtml: string; legendHtml: string; ringSummary: string };
+  ) => {
+    hasGeo: boolean;
+    siteCount: number;
+    tileCount?: number;
+    zoom?: number;
+    svgHtml: string;
+    legendHtml: string;
+    ringSummary: string;
+  };
   buildReportPrintDocument: (
     report: Record<string, unknown>,
     mapData: Record<string, unknown> | null,
@@ -132,8 +143,17 @@ describe("W5CDN Suite Print Preview, Multi-Page Numbering & Coverage Map SVG", (
 
     expect(res.hasGeo).toBe(true);
     expect(res.siteCount).toBe(6);
+    expect((res.tileCount || 0)).toBeGreaterThanOrEqual(2);
     expect(res.svgHtml).toContain("print-coverage-svg");
+    expect(res.svgHtml).toContain("map-osm-tile");
+    expect(res.svgHtml).toContain("/api/map/tile/");
+    expect(res.svgHtml).toContain("© OpenStreetMap contributors");
     expect(res.svgHtml).toContain("map-route-line");
+
+    const noBasemapRes = pp.buildCoverageMapSvg(mapData, channels, { showBasemap: false });
+    expect(noBasemapRes.tileCount).toBe(0);
+    expect(noBasemapRes.svgHtml).not.toContain("map-osm-tile");
+    expect(noBasemapRes.svgHtml).not.toContain("© OpenStreetMap contributors");
     expect(res.svgHtml).toContain("map-waypoint");
     expect(res.svgHtml).toContain("map-north-arrow");
     expect(res.svgHtml).toContain("map-scale-bar");
@@ -338,5 +358,69 @@ describe("W5CDN Suite Print Preview, Multi-Page Numbering & Coverage Map SVG", (
     expect(singleSegDoc.segmentCount).toBe(1);
     expect(singleSegDoc.previewHtml).toContain("Memphis");
     expect(singleSegDoc.previewHtml).toContain("Page 1 of 1");
+  });
+
+  it("proxies, disk-caches, and validates OpenStreetMap tiles via GET /api/map/tile/:z/:x/:y.png", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rp_osm_tiles_"));
+    const fakePng = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR42mP8z8BQz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC",
+      "base64",
+    );
+    try {
+      const wsOnline = new WebWorkspace({ baseDir: tmpDir, loadPersistedSession: false, offlineOnly: false });
+      const routerOnline = new ApiRouter(wsOnline, "0.8.9");
+      let fetchCalls = 0;
+      let seenUa = "";
+      routerOnline.tileFetchFn = async (input: string | URL | Request, init?: RequestInit) => {
+        fetchCalls += 1;
+        seenUa = String((init?.headers as Record<string, string> | undefined)?.["User-Agent"] || "");
+        expect(String(input)).toBe("https://tile.openstreetmap.org/8/60/103.png");
+        return new Response(new Uint8Array(fakePng), { status: 200, headers: { "Content-Type": "image/png" } });
+      };
+
+      // 1st request fetches from OSM and caches on disk
+      const r1 = await routerOnline.handle({
+        method: "GET",
+        pathname: "/api/map/tile/8/60/103.png",
+        query: new URLSearchParams(),
+      });
+      expect(r1.status).toBe(200);
+      expect(r1.headers["Content-Type"]).toBe("image/png");
+      expect(Buffer.isBuffer(r1.body) && r1.body.equals(fakePng)).toBe(true);
+      expect(fetchCalls).toBe(1);
+      expect(seenUa).toContain("W5CDN-RadioPlanner/");
+
+      // 2nd request hits local disk cache without re-fetching OSM
+      const r2 = await routerOnline.handle({
+        method: "GET",
+        pathname: "/api/map/tile/8/60/103.png",
+        query: new URLSearchParams(),
+      });
+      expect(r2.status).toBe(200);
+      expect(Buffer.isBuffer(r2.body) && r2.body.equals(fakePng)).toBe(true);
+      expect(fetchCalls).toBe(1);
+
+      // Invalid tile coordinates return 400
+      const rBad = await routerOnline.handle({
+        method: "GET",
+        pathname: "/api/map/tile/2/99/99.png",
+        query: new URLSearchParams(),
+      });
+      expect(rBad.status).toBe(400);
+
+      // Offline mode gracefully returns a valid PNG fallback with 200 OK
+      const wsOffline = new WebWorkspace({ baseDir: tmpDir, loadPersistedSession: false, offlineOnly: true });
+      const routerOffline = new ApiRouter(wsOffline, "0.8.9");
+      const rOff = await routerOffline.handle({
+        method: "GET",
+        pathname: "/api/map/tile/7/30/51.png",
+        query: new URLSearchParams(),
+      });
+      expect(rOff.status).toBe(200);
+      expect(rOff.headers["Content-Type"]).toBe("image/png");
+      expect(Buffer.isBuffer(rOff.body) && rOff.body[0] === 0x89 && rOff.body[1] === 0x50).toBe(true);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

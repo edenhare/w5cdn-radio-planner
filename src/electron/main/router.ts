@@ -165,6 +165,13 @@ export interface RouterResponse {
 
 const APP_TITLE = "W5CDN RadioPlanner";
 
+/** 1x1 transparent PNG returned when offline or if an OSM tile fetch fails, avoiding broken-image errors. */
+const TRANSPARENT_1X1_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+  "base64",
+);
+const OSM_TILE_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
 /**
  * Reads app version.
  */
@@ -774,6 +781,7 @@ export class ApiRouter {
   readonly workspace: WebWorkspace;
   readonly appVersion: string;
   updateFetchFn?: typeof fetch;
+  tileFetchFn?: typeof fetch;
   onUpdateRestartRequested?: () => void;
   private updateProgress: UpdateProgressEvent = {
     stage: "idle",
@@ -811,6 +819,76 @@ export class ApiRouter {
    */
   setSuiteDiscoveryOptions(patch: Partial<SuiteDiscoveryOptions>): void {
     this.suiteDiscoveryOpts = { ...this.suiteDiscoveryOpts, ...patch, currentAppId: "RadioPlanner" };
+  }
+
+  /**
+   * Fetches (and locally caches) a single OpenStreetMap slippy tile PNG for
+   * strip maps and offscreen print/PDF rendering. Returns a transparent 1x1 PNG
+   * in offline mode or on network failure so maps degrade gracefully with zero errors.
+   */
+  async getOsmTilePng(z: number, x: number, y: number): Promise<Buffer> {
+    if (!Number.isInteger(z) || z < 0 || z > 15) {
+      throw new ApiError(400, "Invalid map tile zoom level.");
+    }
+    const maxCoord = (1 << z) - 1;
+    if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x > maxCoord || y > maxCoord) {
+      throw new ApiError(400, "Invalid map tile coordinates.");
+    }
+
+    const cacheRoot = getCacheDir(this.workspace.baseDir, this.workspace.prefsMgr.preferences.cacheDir);
+    const cacheFile = path.join(cacheRoot, "osm_tiles", String(z), String(x), `${y}.png`);
+    let staleBuf: Buffer | null = null;
+    try {
+      if (fs.existsSync(cacheFile)) {
+        const stat = fs.statSync(cacheFile);
+        const buf = fs.readFileSync(cacheFile);
+        if (buf.length > 8 && buf[0] === 0x89 && buf[1] === 0x50) {
+          if (Date.now() - stat.mtimeMs < OSM_TILE_CACHE_TTL_MS) {
+            return buf;
+          }
+          staleBuf = buf;
+        }
+      }
+    } catch {
+      // ignore cache read errors
+    }
+
+    if (this.workspace.offlineOnly) {
+      return staleBuf ?? TRANSPARENT_1X1_PNG;
+    }
+
+    const fetchImpl = this.tileFetchFn ?? fetch;
+    const tileUrl = `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+    try {
+      const resp = await fetchImpl(tileUrl, {
+        headers: {
+          "User-Agent": `W5CDN-RadioPlanner/${this.appVersion} (+https://github.com/edenhare/w5cdn-radio-planner)`,
+          Accept: "image/png,image/*;q=0.8",
+        },
+        signal: controller.signal,
+      });
+      if (!resp.ok) {
+        return staleBuf ?? TRANSPARENT_1X1_PNG;
+      }
+      const arrBuf = await resp.arrayBuffer();
+      const buf = Buffer.from(arrBuf);
+      if (buf.length <= 8 || buf[0] !== 0x89 || buf[1] !== 0x50) {
+        return staleBuf ?? TRANSPARENT_1X1_PNG;
+      }
+      try {
+        fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
+        fs.writeFileSync(cacheFile, buf);
+      } catch {
+        // best-effort disk cache
+      }
+      return buf;
+    } catch {
+      return staleBuf ?? TRANSPARENT_1X1_PNG;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /**
@@ -1151,6 +1229,23 @@ export class ApiRouter {
           dmr_overrides_file: this.workspace.dmrOverridesMgr.getFilePath(),
           active_plan: this.serializeActivePlan(),
         });
+      }
+
+      // ─── Cached OpenStreetMap Basemap Tile Proxy (Strip Maps & Print/PDF) ─
+      const tileMatch = /^\/api\/map\/tile\/(\d{1,2})\/(\d{1,6})\/(\d{1,6})\.png$/.exec(p);
+      if (method === "GET" && tileMatch) {
+        const z = Number(tileMatch[1]);
+        const x = Number(tileMatch[2]);
+        const y = Number(tileMatch[3]);
+        const pngBuf = await this.getOsmTilePng(z, x, y);
+        return {
+          status: 200,
+          headers: {
+            "Content-Type": "image/png",
+            "Cache-Control": "public, max-age=86400",
+          },
+          body: pngBuf,
+        };
       }
 
       // ─── Bootstrap Config ─────────────────────────────────────────────────

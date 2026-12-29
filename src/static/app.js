@@ -2795,6 +2795,7 @@
         pageSize: overrides.pageSize || "Letter",
         density: overrides.density || "standard",
         includeMap: overrides.includeMap !== undefined ? overrides.includeMap : view === "full",
+        showBasemap: overrides.showBasemap !== undefined ? overrides.showBasemap : true,
         showRangeRings: overrides.showRangeRings !== undefined ? overrides.showRangeRings : true,
         ringColorMode: overrides.ringColorMode || "repeater",
         ringRadiusMiles: overrides.ringRadiusMiles ?? "auto",
@@ -2853,6 +2854,7 @@
     const stage = $("reportStripMapStage");
     if (!stage || !state.activeReport || !window.W5cdnPrintPreview?.computeRouteSegments) return;
     const splitMode = $("stripSplitModeSelect")?.value || "150";
+    const showBasemap = $("chkStripShowBasemap") ? Boolean($("chkStripShowBasemap").checked) : true;
     const showRangeRings = Boolean($("chkStripShowRings")?.checked);
     const ringColorMode = $("stripRingColorSelect")?.value === "band" ? "band" : "repeater";
     const ringRadiusMiles = $("stripRingRadiusSelect")?.value || "auto";
@@ -2883,6 +2885,7 @@
       .map((seg) => {
         const blk = window.W5cdnPrintPreview.buildStripSegmentBlock(seg, {
           orientation: "landscape",
+          showBasemap,
           showRangeRings,
           ringColorMode,
           ringRadiusMiles,
@@ -2916,6 +2919,7 @@
     const includeMap = isFull && Boolean(includeMapChk?.checked);
     if (mapControls) mapControls.classList.toggle("hidden", !(includeMap || isStrip));
 
+    const showBasemap = $("chkPpShowBasemap") ? Boolean($("chkPpShowBasemap").checked) : true;
     const showRangeRings = Boolean($("chkPpShowRings")?.checked);
     if ($("ppRingColorSelect")) $("ppRingColorSelect").disabled = !showRangeRings;
     if ($("ppRingRadiusSelect")) $("ppRingRadiusSelect").disabled = !showRangeRings;
@@ -2946,6 +2950,7 @@
       pageSize,
       density,
       includeMap,
+      showBasemap,
       showRangeRings,
       ringColorMode,
       ringRadiusMiles,
@@ -2984,6 +2989,9 @@
       // Carry over the user's selected Route Strip Map controls seamlessly into Print Preview
       if ($("ppStripSplitSelect") && $("stripSplitModeSelect")) {
         $("ppStripSplitSelect").value = $("stripSplitModeSelect").value;
+      }
+      if ($("chkPpShowBasemap") && $("chkStripShowBasemap")) {
+        $("chkPpShowBasemap").checked = $("chkStripShowBasemap").checked;
       }
       if ($("chkPpShowRings") && $("chkStripShowRings")) {
         $("chkPpShowRings").checked = $("chkStripShowRings").checked;
@@ -6632,6 +6640,7 @@
     [
       "stripSplitModeSelect",
       "stripSegmentSelect",
+      "chkStripShowBasemap",
       "chkStripShowRings",
       "stripRingColorSelect",
       "stripRingRadiusSelect",
@@ -6672,6 +6681,7 @@
     });
     [
       "chkPpIncludeMap",
+      "chkPpShowBasemap",
       "chkPpShowRings",
       "ppRingColorSelect",
       "ppRingRadiusSelect",
@@ -8118,7 +8128,7 @@
     try {
       await refreshSuiteAppSwitcher();
       const cfg = await api("/api/config");
-      state.appVersion = cfg.version || "0.8.9";
+      state.appVersion = cfg.version || "0.8.10";
       state.installMode = cfg.install_mode || "source";
       state.configDir = cfg.config_dir || "";
       if ($("rpVersionPill")) $("rpVersionPill").textContent = `v${state.appVersion}`;

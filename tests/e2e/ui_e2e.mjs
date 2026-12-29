@@ -348,6 +348,23 @@ async function run() {
       "Route Strip Map SVG must plot the actual route polyline from activePlan.map_data",
     );
     assert.ok(
+      (await page.locator("#reportStripMapStage .strip-map-svg-col .map-osm-tile").count()) >= 1,
+      "Route Strip Map SVG should render OpenStreetMap basemap tiles by default",
+    );
+    await page.uncheck("#chkStripShowBasemap");
+    await page.waitForTimeout(100);
+    assert.equal(
+      await page.locator("#reportStripMapStage .strip-map-svg-col .map-osm-tile").count(),
+      0,
+      "Unchecking Street Map should hide OSM basemap tiles",
+    );
+    await page.check("#chkStripShowBasemap");
+    await page.waitForTimeout(100);
+    assert.ok(
+      (await page.locator("#reportStripMapStage .strip-map-svg-col .map-osm-tile").count()) >= 1,
+      "Re-checking Street Map should restore OSM basemap tiles",
+    );
+    assert.ok(
       (await page.locator("#reportStripMapStage .strip-map-list-col .strip-map-table").count()) >= 1,
       "Route Strip Map card should render Channel # & Location table on the right",
     );

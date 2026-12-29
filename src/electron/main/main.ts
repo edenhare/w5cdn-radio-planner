@@ -326,6 +326,36 @@ function registerIpcHandlers(apiRouter: ApiRouter): void {
     platform: process.platform,
   }));
 
+  const inlineLocalMapTiles = async (rawHtml: string): Promise<string> => {
+    const htmlStr = String(rawHtml ?? "");
+    const tilePattern = /\/api\/map\/tile\/(\d{1,2})\/(\d{1,6})\/(\d{1,6})\.png/g;
+    const uniqueRefs = new Map<string, { z: number; x: number; y: number }>();
+    for (const m of htmlStr.matchAll(tilePattern)) {
+      if (!uniqueRefs.has(m[0])) {
+        uniqueRefs.set(m[0], { z: Number(m[1]), x: Number(m[2]), y: Number(m[3]) });
+      }
+    }
+    if (uniqueRefs.size === 0) return htmlStr;
+
+    const dataUriMap = new Map<string, string>();
+    const entries = Array.from(uniqueRefs.entries());
+    const batchSize = 6;
+    for (let i = 0; i < entries.length; i += batchSize) {
+      const batch = entries.slice(i, i + batchSize);
+      await Promise.all(
+        batch.map(async ([urlPath, coords]) => {
+          try {
+            const buf = await apiRouter.getOsmTilePng(coords.z, coords.x, coords.y);
+            dataUriMap.set(urlPath, `data:image/png;base64,${buf.toString("base64")}`);
+          } catch {
+            // leave unresolved on error
+          }
+        }),
+      );
+    }
+    return htmlStr.replace(tilePattern, (match) => dataUriMap.get(match) ?? match);
+  };
+
   const withOffscreenPrintWindow = async <T>(
     html: string,
     fn: (win: BrowserWindow) => Promise<T>,
@@ -337,8 +367,9 @@ function registerIpcHandlers(apiRouter: ApiRouter): void {
         return os.tmpdir();
       }
     })();
+    const inlinedHtml = await inlineLocalMapTiles(html);
     const tmpFile = path.join(tmpDir, `w5cdn-print-${crypto.randomBytes(8).toString("hex")}.html`);
-    fs.writeFileSync(tmpFile, String(html ?? ""), "utf-8");
+    fs.writeFileSync(tmpFile, inlinedHtml, "utf-8");
     const printWin = new BrowserWindow({
       show: false,
       width: 1200,
