@@ -3734,6 +3734,128 @@ tr.tpl-sheet-detail-row td {
   display: none;
 }
 
+.modal-report {
+  width: min(1160px, 95vw);
+}
+
+.report-strip-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.strip-map-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-chrome);
+  border: 1px solid var(--border);
+}
+
+.strip-seg-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.strip-map-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: 54vh;
+  overflow: auto;
+  padding: 4px 2px;
+}
+
+.strip-map-card {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--print-bg);
+  color: var(--print-fg);
+  padding: 10px 12px;
+  box-shadow: var(--card-shadow);
+}
+
+.strip-map-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  border-bottom: 1.5px solid var(--print-border);
+  padding-bottom: 5px;
+  margin-bottom: 8px;
+  font-size: 0.88em;
+  color: var(--print-fg);
+}
+
+.strip-map-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.strip-map-layout.strip-map-portrait {
+  grid-template-columns: 1fr;
+}
+
+.strip-map-svg-col,
+.strip-map-list-col {
+  min-width: 0;
+}
+
+.strip-map-list-col {
+  max-height: 430px;
+  overflow: auto;
+}
+
+.print-sheet .strip-map-list-col {
+  max-height: none;
+  overflow: visible;
+}
+
+.strip-map-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.78em;
+  color: var(--print-fg);
+}
+
+.strip-map-table th,
+.strip-map-table td {
+  border: 1px solid var(--print-border);
+  padding: 3px 5px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.strip-map-table th {
+  font-weight: 700;
+  background: color-mix(in srgb, var(--print-border) 12%, var(--print-bg));
+}
+
+.strip-ch-cell {
+  white-space: nowrap;
+  font-weight: 700;
+}
+
+.strip-ch-sub {
+  font-size: 0.88em;
+  opacity: 0.78;
+}
+
+.strip-empty-gap {
+  padding: 12px;
+  border: 1px dashed var(--print-border);
+  border-radius: var(--radius-sm);
+  font-size: 0.84em;
+  opacity: 0.82;
+}
+
 .modal-print-preview {
   width: min(1240px, 96vw);
   height: min(92vh, 920px);

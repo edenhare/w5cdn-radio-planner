@@ -14,8 +14,23 @@ import { resolveStaticDir } from "../../src/electron/main/paths";
 interface PrintPreviewGlobal {
   REPEATER_RING_PALETTE: string[];
   BAND_RING_COLORS: Record<string, string>;
+  haversineMiles: (lat1: number, lon1: number, lat2: number, lon2: number) => number;
   paginateItems: <T>(items: T[], rowsPerPage: number, firstPageRows?: number) => T[][];
   computeRowsPerPage: (opts?: Record<string, unknown>) => { perPage: number; firstPage: number };
+  computeRouteSegments: (
+    mapData: Record<string, unknown> | null,
+    channels: Array<Record<string, unknown>>,
+    opts?: Record<string, unknown>,
+  ) => Array<{
+    index: number;
+    totalSegments: number;
+    title: string;
+    shortLabel: string;
+    startMile: number;
+    endMile: number;
+    route_coords: number[][];
+    channels: Array<Record<string, unknown>>;
+  }>;
   buildCoverageMapSvg: (
     mapData: Record<string, unknown>,
     channels: Array<Record<string, unknown>>,
@@ -28,6 +43,8 @@ interface PrintPreviewGlobal {
   ) => {
     pageCount: number;
     hasMapPage: boolean;
+    segmentCount?: number;
+    totalSegments?: number;
     mapSiteCount: number;
     previewHtml: string;
     standaloneHtml: string;
@@ -235,5 +252,91 @@ describe("W5CDN Suite Print Preview, Multi-Page Numbering & Coverage Map SVG", (
     expect(genericDoc.pageCount).toBe(2);
     expect(genericDoc.previewHtml).toContain("Page 1 of 2");
     expect(genericDoc.previewHtml).toContain("Page 2 of 2");
+  });
+
+  it("slices routes into selectable distance or waypoint-leg segments and builds side-by-side Route Strip Map documents", () => {
+    const pp = loadPrintPreviewInSandbox();
+    // ~415-mile northeast route (roughly Tyler TX -> Little Rock AR -> Memphis TN)
+    const routeCoords = [
+      [32.35, -95.3],
+      [33.42, -94.04],
+      [34.74, -92.29],
+      [35.15, -90.05],
+    ];
+    const waypoints = [
+      { lat: 32.35, lon: -95.3, name: "Tyler, TX" },
+      { lat: 34.74, lon: -92.29, name: "Little Rock, AR" },
+      { lat: 35.15, lon: -90.05, name: "Memphis, TN" },
+    ];
+    const channels = [
+      { number: 1, name: "Tyler 7.20", callsign: "W5ETX", rxFreq: 147.2, txFreq: 147.8, offset: 0.6, offsetDir: "+", mode: "FM", band: "2m", toneMode: "Tone", ctcss: "136.5", city: "Tyler", state: "TX", lat: 32.36, lon: -95.28 },
+      { number: 2, name: "Texarkana", callsign: "W5TXK", rxFreq: 146.94, txFreq: 146.34, offset: 0.6, offsetDir: "-", mode: "FM", band: "2m", toneMode: "Tone", ctcss: "110.9", city: "Texarkana", state: "TX", lat: 33.43, lon: -94.05 },
+      { number: 3, name: "LitRock 444", callsign: "W5DI", rxFreq: 444.2, txFreq: 449.2, offset: 5.0, offsetDir: "+", mode: "FM", band: "70cm", toneMode: "Tone", ctcss: "114.8", city: "Little Rock", state: "AR", lat: 34.75, lon: -92.3 },
+      { number: 4, name: "Memphis 2m", callsign: "W4BS", rxFreq: 146.82, txFreq: 146.22, offset: 0.6, offsetDir: "-", mode: "FM", band: "2m", toneMode: "Tone", ctcss: "107.2", city: "Memphis", state: "TN", lat: 35.14, lon: -90.04 },
+    ];
+    const mapData = { route_coords: routeCoords, waypoints, channels };
+    const report = {
+      name: "Tyler to Memphis",
+      mode: "ROUTE_CORRIDOR",
+      scope_label: "All Channels (4)",
+      radio: "Baofeng 5RM",
+      radio_id: "baofeng_5rm",
+      operator: "W5CDN",
+      generated_at: "2026-12-29T18:00:00Z",
+      channels,
+    };
+
+    // Distance split (150 mi chunks) -> 3 segments covering ~360-400 mi
+    const distSegs = pp.computeRouteSegments(mapData, channels, { splitMode: "150", distanceUnit: "MILES" });
+    expect(distSegs.length).toBeGreaterThanOrEqual(2);
+    expect(distSegs[0].route_coords.length).toBeGreaterThanOrEqual(2);
+    expect(distSegs[0].channels.some((c) => c.number === 1)).toBe(true);
+    expect(distSegs[distSegs.length - 1].channels.some((c) => c.number === 4)).toBe(true);
+
+    // Waypoint legs split -> 2 named legs (Tyler -> Little Rock, Little Rock -> Memphis)
+    const legSegs = pp.computeRouteSegments(mapData, channels, { splitMode: "legs", distanceUnit: "MILES" });
+    expect(legSegs).toHaveLength(2);
+    expect(legSegs[0].title).toContain("Tyler");
+    expect(legSegs[0].title).toContain("Little Rock");
+    expect(legSegs[1].title).toContain("Little Rock");
+    expect(legSegs[1].title).toContain("Memphis");
+
+    // Overview split -> 1 segment containing all 4 repeaters
+    const overviewSegs = pp.computeRouteSegments(mapData, channels, { splitMode: "overview" });
+    expect(overviewSegs).toHaveLength(1);
+    expect(overviewSegs[0].channels).toHaveLength(4);
+
+    // Full Strip Map print document (all legs -> 2 pages, Map left + Channel # & Location right)
+    const allLegsDoc = pp.buildReportPrintDocument(report, mapData, {
+      view: "strip_map",
+      splitMode: "legs",
+      selectedSegment: "all",
+      orientation: "landscape",
+      pageSize: "Letter",
+      showRangeRings: true,
+      ringColorMode: "repeater",
+    });
+    expect(allLegsDoc.pageCount).toBe(2);
+    expect(allLegsDoc.segmentCount).toBe(2);
+    expect(allLegsDoc.previewHtml).toContain("strip-map-layout");
+    expect(allLegsDoc.previewHtml).toContain("strip-map-svg-col");
+    expect(allLegsDoc.previewHtml).toContain("strip-map-list-col");
+    expect(allLegsDoc.previewHtml).toContain("strip-map-table");
+    expect(allLegsDoc.previewHtml).toContain("map-range-ring");
+    expect(allLegsDoc.previewHtml).toContain("Page 1 of 2");
+    expect(allLegsDoc.previewHtml).toContain("Page 2 of 2");
+
+    // Single user-selected segment -> 1 page only
+    const singleSegDoc = pp.buildReportPrintDocument(report, mapData, {
+      view: "strip_map",
+      splitMode: "legs",
+      selectedSegment: 1,
+      orientation: "landscape",
+      pageSize: "Letter",
+    });
+    expect(singleSegDoc.pageCount).toBe(1);
+    expect(singleSegDoc.segmentCount).toBe(1);
+    expect(singleSegDoc.previewHtml).toContain("Memphis");
+    expect(singleSegDoc.previewHtml).toContain("Page 1 of 1");
   });
 });

@@ -64,6 +64,299 @@
       .replace(/'/g, "&#39;");
   }
 
+  function haversineMiles(lat1, lon1, lat2, lon2) {
+    const toRad = (d) => (d * Math.PI) / 180;
+    const dLat = toRad(lat2 - lat1);
+    const dLon = toRad(lon2 - lon1);
+    const a =
+      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    return 3958.7613 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0, 1 - a)));
+  }
+
+  function computeCumulativeMiles(coords) {
+    const cum = [0];
+    for (let i = 1; i < coords.length; i += 1) {
+      const d = haversineMiles(
+        Number(coords[i - 1][0]),
+        Number(coords[i - 1][1]),
+        Number(coords[i][0]),
+        Number(coords[i][1]),
+      );
+      cum.push(cum[i - 1] + (Number.isFinite(d) ? d : 0));
+    }
+    return cum;
+  }
+
+  function interpolatePointAtMile(coords, cumMiles, targetMi) {
+    if (!coords.length) return null;
+    if (targetMi <= 0) return [Number(coords[0][0]), Number(coords[0][1])];
+    const lastIdx = coords.length - 1;
+    if (targetMi >= cumMiles[lastIdx]) return [Number(coords[lastIdx][0]), Number(coords[lastIdx][1])];
+    for (let i = 1; i <= lastIdx; i += 1) {
+      if (cumMiles[i] >= targetMi) {
+        const segLen = cumMiles[i] - cumMiles[i - 1];
+        const t = segLen > 1e-6 ? (targetMi - cumMiles[i - 1]) / segLen : 0;
+        const lat = Number(coords[i - 1][0]) + (Number(coords[i][0]) - Number(coords[i - 1][0])) * t;
+        const lon = Number(coords[i - 1][1]) + (Number(coords[i][1]) - Number(coords[i - 1][1])) * t;
+        return [lat, lon];
+      }
+    }
+    return [Number(coords[lastIdx][0]), Number(coords[lastIdx][1])];
+  }
+
+  function slicePolylineByMiles(coords, cumMiles, startMi, endMi) {
+    if (coords.length < 2) return [];
+    const pts = [];
+    const startPt = interpolatePointAtMile(coords, cumMiles, startMi);
+    if (startPt) pts.push(startPt);
+    for (let i = 0; i < coords.length; i += 1) {
+      if (cumMiles[i] > startMi && cumMiles[i] < endMi) {
+        pts.push([Number(coords[i][0]), Number(coords[i][1])]);
+      }
+    }
+    const endPt = interpolatePointAtMile(coords, cumMiles, endMi);
+    if (endPt) pts.push(endPt);
+    return pts;
+  }
+
+  function formatDistLabel(miles, distanceUnit) {
+    if (String(distanceUnit || "MILES").toUpperCase() === "KILOMETERS") {
+      return `${Math.round(miles * 1.60934)} km`;
+    }
+    return `${Math.round(miles)} mi`;
+  }
+
+  /**
+   * Divides a route (or coverage area) into user-selectable strip-map segments and assigns
+   * serving geolocated repeaters/channels to each segment in travel order.
+   */
+  function computeRouteSegments(mapData, channels, opts) {
+    const md = mapData && typeof mapData === "object" ? mapData : {};
+    const chList = Array.isArray(channels) ? channels : [];
+    const splitMode = String(opts?.splitMode || "150").toLowerCase();
+    const distanceUnit = String(opts?.distanceUnit || "MILES").toUpperCase() === "KILOMETERS" ? "KILOMETERS" : "MILES";
+    const ringRadiusMiles = opts?.ringRadiusMiles ?? "auto";
+
+    const routeCoords = Array.isArray(md.route_coords)
+      ? md.route_coords.filter((p) => Array.isArray(p) && Number.isFinite(Number(p[0])) && Number.isFinite(Number(p[1])))
+      : [];
+    const waypoints = Array.isArray(md.waypoints)
+      ? md.waypoints.filter((w) => w && Number.isFinite(Number(w.lat)) && Number.isFinite(Number(w.lon)))
+      : [];
+
+    // Attach fallback coords from mapData.channels when needed
+    const mapCoordBySlot = new Map();
+    if (Array.isArray(md.channels)) {
+      for (const mc of md.channels) {
+        if (mc && Number.isFinite(Number(mc.lat)) && Number.isFinite(Number(mc.lon))) {
+          mapCoordBySlot.set(Number(mc.number), { lat: Number(mc.lat), lon: Number(mc.lon) });
+        }
+      }
+    }
+
+    const geoChannels = chList
+      .map((ch) => {
+        let lat = ch?.lat !== null && ch?.lat !== undefined ? Number(ch.lat) : NaN;
+        let lon = ch?.lon !== null && ch?.lon !== undefined ? Number(ch.lon) : NaN;
+        if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+          const fb = mapCoordBySlot.get(Number(ch?.number));
+          if (fb) {
+            lat = fb.lat;
+            lon = fb.lon;
+          }
+        }
+        if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+        if (Math.abs(lat) < 0.001 && Math.abs(lon) < 0.001) return null;
+        return { ...ch, lat, lon, band: resolveChannelBand(ch) };
+      })
+      .filter(Boolean);
+
+    // Non-route plans (Proximity / Aviation) or explicit Full Overview mode -> single segment
+    if (routeCoords.length < 2 || splitMode === "overview") {
+      const cum = routeCoords.length >= 2 ? computeCumulativeMiles(routeCoords) : [0];
+      const totalMi = cum[cum.length - 1] || 0;
+      const title =
+        routeCoords.length >= 2
+          ? `Full Route Overview (${formatDistLabel(totalMi, distanceUnit)})`
+          : "Coverage Area Overview";
+      return [
+        {
+          index: 0,
+          totalSegments: 1,
+          title,
+          shortLabel: routeCoords.length >= 2 ? `Overview (${formatDistLabel(totalMi, distanceUnit)})` : "Coverage Overview",
+          startMile: 0,
+          endMile: totalMi,
+          totalRouteMiles: totalMi,
+          route_coords: routeCoords,
+          waypoints,
+          rings: md.rings || [],
+          center: md.center || null,
+          channels: geoChannels.map((ch) => ({ ...ch, routeMile: null })),
+        },
+      ];
+    }
+
+    const cumMiles = computeCumulativeMiles(routeCoords);
+    const totalMiles = cumMiles[cumMiles.length - 1] || 0;
+
+    // Sample route points for fast nearest-mile projection (max ~240 samples)
+    const sampleStep = routeCoords.length > 240 ? Math.ceil(routeCoords.length / 240) : 1;
+    const sampledRoute = [];
+    for (let i = 0; i < routeCoords.length; i += sampleStep) {
+      sampledRoute.push({ lat: Number(routeCoords[i][0]), lon: Number(routeCoords[i][1]), mile: cumMiles[i] });
+    }
+    const lastPt = routeCoords[routeCoords.length - 1];
+    if (sampledRoute[sampledRoute.length - 1]?.mile !== totalMiles) {
+      sampledRoute.push({ lat: Number(lastPt[0]), lon: Number(lastPt[1]), mile: totalMiles });
+    }
+
+    // Project each geolocated channel to its nearest milepost along the route
+    const projectedChannels = geoChannels.map((ch) => {
+      let bestDist = Infinity;
+      let bestMile = 0;
+      for (const sp of sampledRoute) {
+        const d = haversineMiles(ch.lat, ch.lon, sp.lat, sp.lon);
+        if (d < bestDist) {
+          bestDist = d;
+          bestMile = sp.mile;
+        }
+      }
+      return {
+        ...ch,
+        routeMile: Math.round(bestMile),
+        distToRouteMi: bestDist,
+        rangeMiles: resolveSiteRangeMiles(ch.band, ringRadiusMiles),
+      };
+    });
+
+    // Build segment mile ranges: either by Waypoint Legs or by Distance chunks
+    const rawRanges = [];
+    if (splitMode === "legs" && waypoints.length >= 2) {
+      const wpMiles = [];
+      let searchStartIdx = 0;
+      for (let wIdx = 0; wIdx < waypoints.length; wIdx += 1) {
+        const wp = waypoints[wIdx];
+        if (wIdx === 0) {
+          wpMiles.push({ name: wp.name || "Start", mile: 0, lat: Number(wp.lat), lon: Number(wp.lon) });
+          continue;
+        }
+        if (wIdx === waypoints.length - 1) {
+          wpMiles.push({ name: wp.name || "End", mile: totalMiles, lat: Number(wp.lat), lon: Number(wp.lon) });
+          continue;
+        }
+        let bestIdx = searchStartIdx;
+        let bestD = Infinity;
+        for (let i = searchStartIdx; i < routeCoords.length; i += 1) {
+          const d = haversineMiles(Number(wp.lat), Number(wp.lon), Number(routeCoords[i][0]), Number(routeCoords[i][1]));
+          if (d < bestD) {
+            bestD = d;
+            bestIdx = i;
+          }
+        }
+        searchStartIdx = bestIdx;
+        wpMiles.push({
+          name: wp.name || `Stop ${wIdx + 1}`,
+          mile: cumMiles[bestIdx],
+          lat: Number(wp.lat),
+          lon: Number(wp.lon),
+        });
+      }
+      for (let i = 0; i < wpMiles.length - 1; i += 1) {
+        const a = wpMiles[i];
+        const b = wpMiles[i + 1];
+        if (b.mile - a.mile < 1 && rawRanges.length > 0) continue;
+        const fromName = String(a.name).split(",")[0].slice(0, 20);
+        const toName = String(b.name).split(",")[0].slice(0, 20);
+        rawRanges.push({
+          startMile: a.mile,
+          endMile: b.mile,
+          legLabel: `${fromName} → ${toName}`,
+        });
+      }
+    }
+
+    if (rawRanges.length === 0) {
+      const chunkMi = Math.max(25, Math.min(600, Number(splitMode) || 150));
+      if (totalMiles <= chunkMi * 1.15) {
+        rawRanges.push({ startMile: 0, endMile: totalMiles, legLabel: "" });
+      } else {
+        let cur = 0;
+        while (cur < totalMiles - 1) {
+          let next = Math.min(totalMiles, cur + chunkMi);
+          // Merge tiny trailing stub (<25% of chunk size) into current segment
+          if (totalMiles - next > 0 && totalMiles - next < chunkMi * 0.25) {
+            next = totalMiles;
+          }
+          rawRanges.push({ startMile: cur, endMile: next, legLabel: "" });
+          cur = next;
+        }
+      }
+    }
+
+    const totalSegs = rawRanges.length;
+    return rawRanges.map((rng, idx) => {
+      const segCoords = slicePolylineByMiles(routeCoords, cumMiles, rng.startMile, rng.endMile);
+      const startPt = segCoords[0];
+      const endPt = segCoords[segCoords.length - 1];
+
+      // Include waypoints that fall within this segment (plus synthetic segment start/end mile markers)
+      const segWaypoints = [];
+      for (const wp of waypoints) {
+        // Check if waypoint is close to segment polyline
+        let minD = Infinity;
+        for (let i = 0; i < segCoords.length; i += Math.max(1, Math.floor(segCoords.length / 40))) {
+          const d = haversineMiles(Number(wp.lat), Number(wp.lon), segCoords[i][0], segCoords[i][1]);
+          if (d < minD) minD = d;
+        }
+        if (minD <= 15) {
+          segWaypoints.push(wp);
+        }
+      }
+      if (segWaypoints.length === 0 && startPt && endPt) {
+        segWaypoints.push(
+          { lat: startPt[0], lon: startPt[1], name: formatDistLabel(rng.startMile, distanceUnit) },
+          { lat: endPt[0], lon: endPt[1], name: formatDistLabel(rng.endMile, distanceUnit) },
+        );
+      }
+
+      // Select channels serving this segment (allowing ring-overlap handoffs across boundaries)
+      const segChannels = projectedChannels
+        .filter((ch) => {
+          const overlapMi = Math.min(25, Math.max(12, ch.rangeMiles * 0.6));
+          return ch.routeMile >= rng.startMile - overlapMi && ch.routeMile <= rng.endMile + overlapMi;
+        })
+        .sort((a, b) => {
+          if (a.routeMile !== b.routeMile) return a.routeMile - b.routeMile;
+          return Number(a.number) - Number(b.number);
+        });
+
+      const rangeText = `${formatDistLabel(rng.startMile, distanceUnit)} – ${formatDistLabel(rng.endMile, distanceUnit)}`;
+      const title = rng.legLabel
+        ? `Segment ${idx + 1} of ${totalSegs}: ${rng.legLabel} (${rangeText})`
+        : `Segment ${idx + 1} of ${totalSegs} (${rangeText})`;
+      const shortLabel = rng.legLabel
+        ? `Seg ${idx + 1}: ${rng.legLabel} (${rangeText})`
+        : `Segment ${idx + 1} (${rangeText})`;
+
+      return {
+        index: idx,
+        totalSegments: totalSegs,
+        title,
+        shortLabel,
+        startMile: rng.startMile,
+        endMile: rng.endMile,
+        totalRouteMiles: totalMiles,
+        route_coords: segCoords,
+        waypoints: segWaypoints,
+        rings: [],
+        center: null,
+        channels: segChannels,
+      };
+    });
+  }
+
   /**
    * Splits an array of items into deterministic page chunks.
    * Supports an optional smaller first-page capacity (e.g. when Page 1 includes a larger header block).
@@ -508,6 +801,7 @@
     return {
       hasGeo: true,
       siteCount: sites.length,
+      sites,
       svgHtml,
       legendHtml,
       ringSummary,
@@ -777,13 +1071,317 @@
       .print-card-pocket .print-card-table td {
         padding: 2px 4px;
       }
+      .strip-map-layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+        gap: 10px;
+        align-items: start;
+      }
+      .strip-map-layout.strip-map-portrait {
+        grid-template-columns: 1fr;
+      }
+      .strip-map-svg-col {
+        min-width: 0;
+      }
+      .strip-map-svg-col .print-coverage-svg {
+        max-height: ${orientation === "landscape" ? "6.2in" : "4.2in"};
+      }
+      .strip-map-list-col {
+        min-width: 0;
+      }
+      .strip-map-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: ${density === "compact" ? "7.2pt" : density === "large" ? "8.8pt" : "7.9pt"};
+      }
+      .strip-map-table th,
+      .strip-map-table td {
+        border: 1px solid #64748b;
+        padding: ${density === "compact" ? "2px 4px" : density === "large" ? "3.5px 5px" : "2.5px 4px"};
+        text-align: left;
+        vertical-align: top;
+      }
+      .strip-map-table th {
+        background: #f1f5f9;
+        color: #0f172a;
+        font-weight: 700;
+      }
+      .strip-map-table tbody tr:nth-child(even) {
+        background: #f8fafc;
+      }
+      .strip-ch-cell {
+        white-space: nowrap;
+        font-weight: 700;
+      }
+      .strip-ch-sub {
+        font-size: 0.88em;
+        color: #475569;
+      }
+      .strip-empty-gap {
+        padding: 12px;
+        border: 1px dashed #94a3b8;
+        border-radius: 4px;
+        color: #475569;
+        font-size: 8.5pt;
+        background: #f8fafc;
+      }
     `;
+  }
+
+  function formatChannelToneBrief(ch) {
+    const modeUp = String(ch?.mode || "FM").toUpperCase();
+    if (modeUp === "DMR") {
+      const cc = ch.colorCode !== null && ch.colorCode !== undefined ? `CC${ch.colorCode}` : "DMR";
+      const ts = ch.timeSlot ? ` TS${ch.timeSlot}` : "";
+      return `${cc}${ts}`;
+    }
+    if (modeUp === "DV" || modeUp === "D-STAR" || modeUp === "DSTAR") return "D-STAR";
+    if (["Tone", "TSQL"].includes(ch.toneMode) && ch.ctcss && ch.ctcss !== "None") return `${ch.ctcss}`;
+    if (["DCS", "DTCS"].includes(ch.toneMode) && ch.dcs && ch.dcs !== "None") return `D${ch.dcs}`;
+    return modeUp === "AM" ? "AM" : "CSQ";
+  }
+
+  /**
+   * Renders a single Route Strip Map block (Map on left, Channel # & Location table on right)
+   * used both inside the interactive Channel Listing modal and inside Print Preview / PDF pages.
+   */
+  function buildStripSegmentBlock(segment, opts) {
+    const distanceUnit = String(opts?.distanceUnit || "MILES").toUpperCase() === "KILOMETERS" ? "KILOMETERS" : "MILES";
+    const orientation = opts?.orientation === "portrait" ? "portrait" : "landscape";
+    const mapRes = buildCoverageMapSvg(
+      {
+        route_coords: segment.route_coords,
+        waypoints: segment.waypoints,
+        rings: segment.rings,
+        center: segment.center,
+        channels: segment.channels,
+      },
+      segment.channels,
+      {
+        ringColorMode: opts?.ringColorMode || "repeater",
+        ringRadiusMiles: opts?.ringRadiusMiles ?? "auto",
+        showRangeRings: opts?.showRangeRings !== false,
+        distanceUnit,
+        width: orientation === "portrait" ? 720 : 660,
+        height: orientation === "portrait" ? 390 : 470,
+      },
+    );
+
+    // Map each channel slot number to its exact plotted site color so table dots match map rings 1:1
+    const colorBySlot = new Map();
+    if (Array.isArray(mapRes.sites)) {
+      for (const s of mapRes.sites) {
+        for (const sc of s.channels || []) {
+          colorBySlot.set(Number(sc.number), s.color);
+        }
+      }
+    }
+
+    const rowLimit = opts?.maxRows ? Number(opts.maxRows) : Infinity;
+    const rowsToRender = (segment.channels || []).slice(0, rowLimit);
+    const overflowRows = (segment.channels || []).slice(rowLimit);
+
+    const renderStripRow = (ch) => {
+      const col = colorBySlot.get(Number(ch.number)) || "#0284c7";
+      const locText = formatPocketLocation(ch);
+      const mileBadge =
+        typeof ch.routeMile === "number" && Number.isFinite(ch.routeMile) && segment.totalRouteMiles > 0
+          ? ` <span class="strip-ch-sub mono">(~${escHtml(formatDistLabel(ch.routeMile, distanceUnit))})</span>`
+          : "";
+      const freqTone = `${Number(ch.rxFreq).toFixed(3)} ${formatChannelToneBrief(ch)}`;
+      const callPart = ch.callsign ? ` · ${ch.callsign}` : "";
+      return `
+        <tr>
+          <td class="strip-ch-cell mono">
+            <span class="print-map-swatch" style="background:${col}; border-color:${col};"></span>
+            ${ch.number}
+          </td>
+          <td>
+            <div class="mono"><strong>${escHtml(ch.name)}</strong><span class="strip-ch-sub">${escHtml(callPart)}</span></div>
+            <div class="strip-ch-sub mono">${escHtml(freqTone)}</div>
+          </td>
+          <td>${escHtml(locText)}${mileBadge}</td>
+        </tr>`;
+    };
+
+    const tableHtml =
+      rowsToRender.length > 0
+        ? `
+          <table class="strip-map-table">
+            <thead>
+              <tr>
+                <th>Ch</th>
+                <th>Channel / Freq</th>
+                <th>Location</th>
+              </tr>
+            </thead>
+            <tbody>${rowsToRender.map(renderStripRow).join("")}</tbody>
+          </table>`
+        : `<div class="strip-empty-gap">No geolocated repeaters serving this route segment (potential simplex / coverage gap).</div>`;
+
+    const layoutCls = orientation === "portrait" ? "strip-map-layout strip-map-portrait" : "strip-map-layout";
+    const bodyHtml = `
+      <div class="${layoutCls}" data-segment-index="${segment.index}">
+        <div class="strip-map-svg-col">
+          ${mapRes.hasGeo ? mapRes.svgHtml : '<div class="strip-empty-gap">No geographic route or repeater coordinates available for this plan.</div>'}
+        </div>
+        <div class="strip-map-list-col">
+          ${tableHtml}
+        </div>
+      </div>`;
+
+    return {
+      segment,
+      bodyHtml,
+      mapSiteCount: mapRes.siteCount || 0,
+      hasGeo: mapRes.hasGeo,
+      overflowRows,
+      renderStripRow,
+    };
+  }
+
+  /**
+   * Builds a multi-page Route Strip Map print/PDF document (Map on left, Channel # & Location on right,
+   * one segment per page with exact Page X of Y footers).
+   */
+  function buildStripMapPrintDocument(report, mapData, opts) {
+    const orientation = opts?.orientation === "portrait" ? "portrait" : "landscape";
+    const pageSize = opts?.pageSize === "A4" ? "A4" : "Letter";
+    const density = opts?.density === "compact" ? "compact" : opts?.density === "large" ? "large" : "standard";
+    const splitMode = opts?.splitMode || "150";
+    const channels = Array.isArray(report?.channels) ? report.channels : [];
+
+    const allSegments = computeRouteSegments(mapData, channels, {
+      splitMode,
+      ringRadiusMiles: opts?.ringRadiusMiles ?? "auto",
+      distanceUnit: opts?.distanceUnit || "MILES",
+    });
+
+    const segSel = opts?.selectedSegment;
+    const chosenSegments =
+      segSel !== undefined && segSel !== null && segSel !== "all" && Number.isFinite(Number(segSel))
+        ? allSegments.filter((s) => s.index === Number(segSel))
+        : allSegments;
+    const targetSegments = chosenSegments.length > 0 ? chosenSegments : allSegments;
+
+    const maxRightRows =
+      orientation === "portrait"
+        ? density === "compact"
+          ? 20
+          : density === "large"
+            ? 12
+            : 16
+        : density === "compact"
+          ? 26
+          : density === "large"
+            ? 15
+            : 20;
+
+    const builtEntries = [];
+    for (const seg of targetSegments) {
+      const blk = buildStripSegmentBlock(seg, {
+        orientation,
+        ringColorMode: opts?.ringColorMode || "repeater",
+        ringRadiusMiles: opts?.ringRadiusMiles ?? "auto",
+        showRangeRings: opts?.showRangeRings !== false,
+        distanceUnit: opts?.distanceUnit || "MILES",
+        maxRows: maxRightRows,
+      });
+      builtEntries.push({ kind: "segment", seg, blk });
+      if (blk.overflowRows.length > 0) {
+        const contPerPage = density === "compact" ? 32 : density === "large" ? 18 : 24;
+        const contChunks = paginateItems(blk.overflowRows, contPerPage, contPerPage);
+        contChunks.forEach((chunk) => {
+          builtEntries.push({ kind: "overflow", seg, blk, chunk });
+        });
+      }
+    }
+
+    const totalPages = builtEntries.length;
+    const sheetClass = `print-sheet print-sheet-${pageSize.toLowerCase()} print-sheet-${orientation} print-density-${density}`;
+    const footerLeft = `${report?.name || "Codeplug"} · ${report?.radio || ""} · ${report?.operator || ""}`;
+    const metaLine = `Target: ${report?.radio || ""} | Mode: ${report?.mode || ""}${
+      report?.scope_label ? ` | ${report.scope_label}` : ""
+    } | Operator: ${report?.operator || ""} | Generated: ${report?.generated_at || ""}`;
+
+    const sheets = builtEntries.map((entry, idx) => {
+      const pageNum = idx + 1;
+      const seg = entry.seg;
+      const chWord = seg.channels.length === 1 ? "channel" : "channels";
+      if (entry.kind === "segment") {
+        return `
+          <section class="${sheetClass} print-sheet-strip" data-page-number="${pageNum}" data-page-total="${totalPages}" data-segment-index="${seg.index}">
+            <div class="print-sheet-body">
+              <div class="print-card-header">
+                <h2>Route Strip Map — ${escHtml(report?.name || "Codeplug")} · ${escHtml(seg.title)}</h2>
+                <div class="mono print-card-meta">${escHtml(metaLine)} | ${seg.channels.length} ${chWord} on segment</div>
+              </div>
+              ${entry.blk.bodyHtml}
+            </div>
+            <footer class="print-sheet-footer">
+              <span class="mono">${escHtml(footerLeft)}</span>
+              <span class="print-page-number mono">Page ${pageNum} of ${totalPages}</span>
+            </footer>
+          </section>`;
+      }
+      return `
+        <section class="${sheetClass} print-sheet-strip-cont" data-page-number="${pageNum}" data-page-total="${totalPages}" data-segment-index="${seg.index}">
+          <div class="print-sheet-body">
+            <div class="print-card-header-compact">
+              <strong>${escHtml(seg.title)} (Continued)</strong>
+              <span class="mono">${escHtml(report?.radio || "")}</span>
+            </div>
+            <table class="strip-map-table">
+              <thead>
+                <tr>
+                  <th>Ch</th>
+                  <th>Channel / Freq</th>
+                  <th>Location</th>
+                </tr>
+              </thead>
+              <tbody>${entry.chunk.map(entry.blk.renderStripRow).join("")}</tbody>
+            </table>
+          </div>
+          <footer class="print-sheet-footer">
+            <span class="mono">${escHtml(footerLeft)}</span>
+            <span class="print-page-number mono">Page ${pageNum} of ${totalPages}</span>
+          </footer>
+        </section>`;
+    });
+
+    const previewHtml = sheets.join("\n");
+    const standaloneCss = buildStandalonePrintCss({ orientation, pageSize, density });
+    const standaloneHtml = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Route Strip Map — ${escHtml(report?.name || "Codeplug")}</title>
+  <style>${standaloneCss}</style>
+</head>
+<body>${previewHtml}</body>
+</html>`;
+
+    return {
+      pageCount: totalPages,
+      hasMapPage: true,
+      segmentCount: targetSegments.length,
+      totalSegments: allSegments.length,
+      mapSiteCount: targetSegments.reduce((acc, s) => acc + s.channels.length, 0),
+      previewHtml,
+      standaloneHtml,
+      orientation,
+      pageSize,
+      density,
+    };
   }
 
   /**
    * Builds paginated multi-page HTML sheets + standalone HTML document from a RadioPlanner report & mapData.
    */
   function buildReportPrintDocument(report, mapData, opts) {
+    if (opts?.view === "strip_map") {
+      return buildStripMapPrintDocument(report, mapData, opts);
+    }
     const view = opts?.view === "pocket" ? "pocket" : "full";
     const orientation = opts?.orientation === "portrait" ? "portrait" : "landscape";
     const pageSize = opts?.pageSize === "A4" ? "A4" : "Letter";
@@ -1003,9 +1601,13 @@
     REPEATER_RING_PALETTE,
     BAND_RING_COLORS,
     DEFAULT_BAND_RANGE_MILES,
+    haversineMiles,
     paginateItems,
     computeRowsPerPage,
+    computeRouteSegments,
     buildCoverageMapSvg,
+    buildStripSegmentBlock,
+    buildStripMapPrintDocument,
     buildReportPrintDocument,
     buildGenericPaginatedDocument,
     buildStandalonePrintCss,

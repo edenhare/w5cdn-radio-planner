@@ -38,7 +38,7 @@
           <span class="brand-call">W5CDN</span>
           <span class="brand-title">RADIO PLANNER</span>
         </div>
-        <button type="button" class="app-version-pill mono" id="rpVersionPill" title="W5CDN RadioPlanner version — click to check for updates">v0.8.8</button>
+        <button type="button" class="app-version-pill mono" id="rpVersionPill" title="W5CDN RadioPlanner version — click to check for updates">v0.8.9</button>
         <button type="button" class="lookup-source-pill config-required hidden" id="lookupSourcePill" title="Click to configure QRZ XML credentials in Preferences">Configuration Required</button>
         <button type="button" class="lookup-source-pill update-available hidden" id="btnUpdateBanner" title="A newer version of W5CDN RadioPlanner is available — click to review and update">Update available</button>
       </div>
@@ -1337,7 +1337,7 @@
             <div class="system-card" id="updateSectionCard">
               <div class="plan-header-row">
                 <div class="plan-actions">
-                  <span class="pill pill-blue mono" id="updateVersionPill">v0.8.8</span>
+                  <span class="pill pill-blue mono" id="updateVersionPill">v0.8.9</span>
                 </div>
                 <div class="plan-actions">
                   <button type="button" class="btn btn-sm" id="btnCheckUpdate">Check for Updates</button>
@@ -1541,9 +1541,9 @@
     </div>
   </div>
 
-  <!-- Modal: Printable Channel Listing & Pocket Reference Card -->
+  <!-- Modal: Printable Channel Listing, Pocket Reference Card & Route Strip Map -->
   <div class="modal-backdrop hidden" id="planReportBackdrop">
-    <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="planReportTitle">
+    <div class="modal modal-xl modal-report" role="dialog" aria-modal="true" aria-labelledby="planReportTitle">
       <div class="modal-header">
         <div class="plan-title-block">
           <h2 id="planReportTitle">Channel Listing &amp; Pocket Reference Card</h2>
@@ -1558,6 +1558,7 @@
           <div class="segmented" role="tablist" aria-label="Reference Card Format">
             <button type="button" role="tab" class="seg-btn active" id="btnReportViewFull" data-report-view="full" aria-selected="true">Channel Listing (Full)</button>
             <button type="button" role="tab" class="seg-btn" id="btnReportViewPocket" data-report-view="pocket" aria-selected="false">Pocket Reference Card (Compact)</button>
+            <button type="button" role="tab" class="seg-btn" id="btnReportViewStripMap" data-report-view="strip_map" aria-selected="false">Route Strip Map (Segments)</button>
           </div>
           <div class="plan-actions">
             <select id="reportScopeSelect" class="select select-sm" aria-label="Channel Listing Scope" title="Choose whether to list selected rows, current filtered view, or all channels">
@@ -1568,11 +1569,56 @@
             <button type="button" class="btn btn-ghost btn-xs" id="btnReportRefresh">↻ Refresh</button>
           </div>
         </div>
-        <div class="field">
+        <div class="field" id="reportTextPane">
           <label for="planReportText">
             <span id="planReportTextLabel">Channel Listing (Full — Editable Before Copying or Saving)</span>
           </label>
           <textarea id="planReportText" class="textarea mono" rows="14" style="line-height:1.45; white-space:pre;"></textarea>
+        </div>
+        <div class="report-strip-pane hidden" id="reportStripMapPane">
+          <div class="strip-map-controls" id="stripMapControls">
+            <label class="pp-control">
+              <span>Split Route</span>
+              <select id="stripSplitModeSelect" class="select select-sm" aria-label="Route Segment Split">
+                <option value="50">Every 50 mi</option>
+                <option value="100">Every 100 mi</option>
+                <option value="150" selected>Every 150 mi</option>
+                <option value="200">Every 200 mi</option>
+                <option value="300">Every 300 mi</option>
+                <option value="legs">By Waypoint Legs</option>
+                <option value="overview">Full Route Overview</option>
+              </select>
+            </label>
+            <div class="strip-seg-nav">
+              <button type="button" class="btn btn-ghost btn-xs" id="btnStripSegPrev" title="Previous route segment">◀</button>
+              <select id="stripSegmentSelect" class="select select-sm" aria-label="Select Route Segment">
+                <option value="all">All Segments</option>
+              </select>
+              <button type="button" class="btn btn-ghost btn-xs" id="btnStripSegNext" title="Next route segment">▶</button>
+            </div>
+            <label class="pp-control pp-check" title="Plot repeater coverage range rings on each segment map">
+              <input type="checkbox" id="chkStripShowRings" checked />
+              <span>Range Rings</span>
+            </label>
+            <label class="pp-control">
+              <span>Ring Colors</span>
+              <select id="stripRingColorSelect" class="select select-sm" aria-label="Strip Map Ring Color Mode">
+                <option value="repeater">Distinct per Repeater</option>
+                <option value="band">By RF Band</option>
+              </select>
+            </label>
+            <label class="pp-control">
+              <span>Radius</span>
+              <select id="stripRingRadiusSelect" class="select select-sm" aria-label="Strip Map Ring Radius">
+                <option value="auto">Auto by Band</option>
+                <option value="15">15 mi</option>
+                <option value="25">25 mi</option>
+                <option value="35">35 mi</option>
+                <option value="50">50 mi</option>
+              </select>
+            </label>
+          </div>
+          <div class="strip-map-stage" id="reportStripMapStage"></div>
         </div>
       </div>
       <div class="modal-footer modal-footer-split">
@@ -1602,8 +1648,29 @@
           <select id="ppViewSelect" class="select select-sm" aria-label="Print Format">
             <option value="full">Channel Listing (Full)</option>
             <option value="pocket">Pocket Reference Card</option>
+            <option value="strip_map">Route Strip Map (Segments)</option>
           </select>
         </label>
+        <span class="pp-map-controls hidden" id="ppStripControls">
+          <label class="pp-control">
+            <span>Split Route</span>
+            <select id="ppStripSplitSelect" class="select select-sm" aria-label="Print Preview Route Split">
+              <option value="50">Every 50 mi</option>
+              <option value="100">Every 100 mi</option>
+              <option value="150" selected>Every 150 mi</option>
+              <option value="200">Every 200 mi</option>
+              <option value="300">Every 300 mi</option>
+              <option value="legs">By Waypoint Legs</option>
+              <option value="overview">Full Route Overview</option>
+            </select>
+          </label>
+          <label class="pp-control">
+            <span>Segment</span>
+            <select id="ppStripSegmentSelect" class="select select-sm" aria-label="Print Preview Segment Filter">
+              <option value="all">All Segments</option>
+            </select>
+          </label>
+        </span>
         <label class="pp-control pp-check" id="ppIncludeMapWrap" title="Add a full-page vector Route &amp; Repeater Coverage Map with colored range rings as Page 1">
           <input type="checkbox" id="chkPpIncludeMap" checked />
           <span>Coverage Map</span>

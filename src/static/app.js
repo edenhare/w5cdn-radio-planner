@@ -2788,7 +2788,7 @@
   function populatePrintCard(report, view = "full", overrides = {}) {
     if (!report) return null;
     if (window.W5cdnPrintPreview && typeof window.W5cdnPrintPreview.buildReportPrintDocument === "function") {
-      const mapData = state.activePlan?.map || null;
+      const mapData = state.activePlan?.map_data || state.activePlan?.map || null;
       const doc = window.W5cdnPrintPreview.buildReportPrintDocument(report, mapData, {
         view,
         orientation: overrides.orientation || (view === "pocket" ? "portrait" : "landscape"),
@@ -2798,6 +2798,8 @@
         showRangeRings: overrides.showRangeRings !== undefined ? overrides.showRangeRings : true,
         ringColorMode: overrides.ringColorMode || "repeater",
         ringRadiusMiles: overrides.ringRadiusMiles ?? "auto",
+        splitMode: overrides.splitMode || "150",
+        selectedSegment: overrides.selectedSegment ?? "all",
         distanceUnit: state.prefs.distanceUnit || "MILES",
       });
       $("printCardContainer").innerHTML = doc.previewHtml;
@@ -2829,16 +2831,90 @@
     pagesEl.style.transform = scale === 1 ? "" : `scale(${scale})`;
   }
 
+  function populateSegmentSelect(selectEl, segments, preserveValue) {
+    if (!selectEl) return "all";
+    const opts = [
+      `<option value="all">All Segments (${segments.length})</option>`,
+      ...segments.map(
+        (seg) =>
+          `<option value="${seg.index}">${escHtml(seg.shortLabel)} — ${seg.channels.length} ch</option>`
+      ),
+    ];
+    selectEl.innerHTML = opts.join("");
+    const valid =
+      preserveValue === "all" ||
+      (Number.isFinite(Number(preserveValue)) && segments.some((s) => s.index === Number(preserveValue)));
+    const nextVal = valid ? String(preserveValue) : "all";
+    selectEl.value = nextVal;
+    return nextVal;
+  }
+
+  function renderReportStripMap() {
+    const stage = $("reportStripMapStage");
+    if (!stage || !state.activeReport || !window.W5cdnPrintPreview?.computeRouteSegments) return;
+    const splitMode = $("stripSplitModeSelect")?.value || "150";
+    const showRangeRings = Boolean($("chkStripShowRings")?.checked);
+    const ringColorMode = $("stripRingColorSelect")?.value === "band" ? "band" : "repeater";
+    const ringRadiusMiles = $("stripRingRadiusSelect")?.value || "auto";
+    if ($("stripRingColorSelect")) $("stripRingColorSelect").disabled = !showRangeRings;
+    if ($("stripRingRadiusSelect")) $("stripRingRadiusSelect").disabled = !showRangeRings;
+
+    const segments = window.W5cdnPrintPreview.computeRouteSegments(
+      state.activePlan?.map_data || state.activePlan?.map || null,
+      state.activeReport.channels || [],
+      {
+        splitMode,
+        ringRadiusMiles,
+        distanceUnit: state.prefs.distanceUnit || "MILES",
+      }
+    );
+    const prevSel = $("stripSegmentSelect")?.value || "all";
+    const activeSel = populateSegmentSelect($("stripSegmentSelect"), segments, prevSel);
+
+    const isSingle = activeSel !== "all" && Number.isFinite(Number(activeSel));
+    const activeIdx = isSingle ? Number(activeSel) : -1;
+    if ($("btnStripSegPrev")) $("btnStripSegPrev").disabled = segments.length <= 1 || (isSingle && activeIdx <= 0);
+    if ($("btnStripSegNext")) {
+      $("btnStripSegNext").disabled = segments.length <= 1 || (isSingle && activeIdx >= segments.length - 1);
+    }
+
+    const toShow = isSingle ? segments.filter((s) => s.index === activeIdx) : segments;
+    stage.innerHTML = toShow
+      .map((seg) => {
+        const blk = window.W5cdnPrintPreview.buildStripSegmentBlock(seg, {
+          orientation: "landscape",
+          showRangeRings,
+          ringColorMode,
+          ringRadiusMiles,
+          distanceUnit: state.prefs.distanceUnit || "MILES",
+        });
+        const chWord = seg.channels.length === 1 ? "channel" : "channels";
+        return `
+          <article class="strip-map-card" data-segment-index="${seg.index}">
+            <div class="strip-map-card-header">
+              <strong>${escHtml(seg.title)}</strong>
+              <span class="mono">${seg.channels.length} ${chWord}</span>
+            </div>
+            ${blk.bodyHtml}
+          </article>`;
+      })
+      .join("");
+  }
+
   function renderPrintPreviewModal() {
     if (!state.activeReport) return;
-    const view = $("ppViewSelect")?.value === "pocket" ? "pocket" : "full";
+    const rawView = $("ppViewSelect")?.value || "full";
+    const view = rawView === "pocket" ? "pocket" : rawView === "strip_map" ? "strip_map" : "full";
     const includeMapChk = $("chkPpIncludeMap");
     const includeMapWrap = $("ppIncludeMapWrap");
     const mapControls = $("ppMapControls");
+    const stripControls = $("ppStripControls");
     const isFull = view === "full";
+    const isStrip = view === "strip_map";
     if (includeMapWrap) includeMapWrap.classList.toggle("hidden", !isFull);
+    if (stripControls) stripControls.classList.toggle("hidden", !isStrip);
     const includeMap = isFull && Boolean(includeMapChk?.checked);
-    if (mapControls) mapControls.classList.toggle("hidden", !includeMap);
+    if (mapControls) mapControls.classList.toggle("hidden", !(includeMap || isStrip));
 
     const showRangeRings = Boolean($("chkPpShowRings")?.checked);
     if ($("ppRingColorSelect")) $("ppRingColorSelect").disabled = !showRangeRings;
@@ -2849,6 +2925,21 @@
     const density = $("ppDensitySelect")?.value || "standard";
     const ringColorMode = $("ppRingColorSelect")?.value === "band" ? "band" : "repeater";
     const ringRadiusMiles = $("ppRingRadiusSelect")?.value || "auto";
+    const splitMode = $("ppStripSplitSelect")?.value || "150";
+
+    let selectedSegment = "all";
+    if (isStrip && window.W5cdnPrintPreview?.computeRouteSegments) {
+      const segs = window.W5cdnPrintPreview.computeRouteSegments(
+        state.activePlan?.map_data || state.activePlan?.map || null,
+        state.activeReport.channels || [],
+        {
+          splitMode,
+          ringRadiusMiles,
+          distanceUnit: state.prefs.distanceUnit || "MILES",
+        }
+      );
+      selectedSegment = populateSegmentSelect($("ppStripSegmentSelect"), segs, $("ppStripSegmentSelect")?.value || "all");
+    }
 
     activePrintDoc = populatePrintCard(state.activeReport, view, {
       orientation,
@@ -2858,12 +2949,18 @@
       showRangeRings,
       ringColorMode,
       ringRadiusMiles,
+      splitMode,
+      selectedSegment,
     });
 
     if (!activePrintDoc) return;
     $("printPreviewPages").innerHTML = activePrintDoc.previewHtml;
     const pageWord = activePrintDoc.pageCount === 1 ? "page" : "pages";
-    const mapTag = activePrintDoc.hasMapPage ? ` · Map (${activePrintDoc.mapSiteCount} sites)` : "";
+    const mapTag = isStrip
+      ? ` · ${activePrintDoc.segmentCount || 1} segment${(activePrintDoc.segmentCount || 1) === 1 ? "" : "s"}`
+      : activePrintDoc.hasMapPage
+        ? ` · Map (${activePrintDoc.mapSiteCount} sites)`
+        : "";
     if ($("printPreviewPageBadge")) {
       $("printPreviewPageBadge").textContent = `${activePrintDoc.pageCount} ${pageWord} · ${
         orientation === "landscape" ? "Landscape" : "Portrait"
@@ -2877,13 +2974,36 @@
       toast("Generate or load a plan first", "warning");
       return;
     }
-    const view = initialView === "pocket" || initialView === "full" ? initialView : state.reportView || "full";
+    const view =
+      initialView === "pocket" || initialView === "full" || initialView === "strip_map"
+        ? initialView
+        : state.reportView || "full";
     if ($("ppViewSelect")) $("ppViewSelect").value = view;
     if ($("ppOrientationSelect")) $("ppOrientationSelect").value = view === "pocket" ? "portrait" : "landscape";
+    if (view === "strip_map") {
+      // Carry over the user's selected Route Strip Map controls seamlessly into Print Preview
+      if ($("ppStripSplitSelect") && $("stripSplitModeSelect")) {
+        $("ppStripSplitSelect").value = $("stripSplitModeSelect").value;
+      }
+      if ($("chkPpShowRings") && $("chkStripShowRings")) {
+        $("chkPpShowRings").checked = $("chkStripShowRings").checked;
+      }
+      if ($("ppRingColorSelect") && $("stripRingColorSelect")) {
+        $("ppRingColorSelect").value = $("stripRingColorSelect").value;
+      }
+      if ($("ppRingRadiusSelect") && $("stripRingRadiusSelect")) {
+        $("ppRingRadiusSelect").value = $("stripRingRadiusSelect").value;
+      }
+      if ($("ppStripSegmentSelect") && $("stripSegmentSelect")) {
+        $("ppStripSegmentSelect").innerHTML = $("stripSegmentSelect").innerHTML;
+        $("ppStripSegmentSelect").value = $("stripSegmentSelect").value;
+      }
+    }
     if ($("chkPpIncludeMap")) {
+      const activeMapData = state.activePlan?.map_data || state.activePlan?.map || null;
       const hasAnyGeo = Boolean(
-        (state.activePlan?.map?.route_coords?.length || 0) >= 2 ||
-          (state.activePlan?.map?.waypoints?.length || 0) > 0 ||
+        (activeMapData?.route_coords?.length || 0) >= 2 ||
+          (activeMapData?.waypoints?.length || 0) > 0 ||
           (state.activeReport.channels || []).some((c) => Number.isFinite(Number(c.lat)) && Number.isFinite(Number(c.lon)))
       );
       $("chkPpIncludeMap").checked = view === "full" && hasAnyGeo;
@@ -2898,8 +3018,8 @@
    * @param preserveCurrentDraft — preserve current draft input parameter.
    */
   function setReportView(view, preserveCurrentDraft = true) {
-    const nextView = view === "pocket" ? "pocket" : "full";
-    if (preserveCurrentDraft && state.activeReport) {
+    const nextView = view === "pocket" ? "pocket" : view === "strip_map" ? "strip_map" : "full";
+    if (preserveCurrentDraft && state.activeReport && state.reportView !== "strip_map") {
       state.reportDrafts[state.reportView] = $("planReportText").value;
     }
     state.reportView = nextView;
@@ -2908,6 +3028,12 @@
       btn.classList.toggle("active", active);
       btn.setAttribute("aria-selected", active ? "true" : "false");
     });
+    const isStrip = nextView === "strip_map";
+    $("reportTextPane")?.classList.toggle("hidden", isStrip);
+    $("reportStripMapPane")?.classList.toggle("hidden", !isStrip);
+    $("btnReportCopy")?.classList.toggle("hidden", isStrip);
+    $("btnReportSaveTxt")?.classList.toggle("hidden", isStrip);
+
     const labelEl = $("planReportTextLabel");
     if (labelEl) {
       labelEl.textContent =
@@ -2917,9 +3043,18 @@
     }
     const printBtn = $("btnReportPrint");
     if (printBtn) {
-      printBtn.textContent = nextView === "pocket" ? "Print Preview (Pocket)…" : "Print Preview…";
+      printBtn.textContent =
+        nextView === "pocket"
+          ? "Print Preview (Pocket)…"
+          : nextView === "strip_map"
+            ? "Print Preview (Strip Map)…"
+            : "Print Preview…";
     }
-    $("planReportText").value = state.reportDrafts[nextView] || "";
+    if (isStrip) {
+      renderReportStripMap();
+    } else {
+      $("planReportText").value = state.reportDrafts[nextView] || "";
+    }
     populatePrintCard(state.activeReport, nextView);
   }
 
@@ -6493,6 +6628,42 @@
       openPrintPreviewModal(state.reportView);
     });
 
+    // Interactive Route Strip Map (Segments) Tab Controls inside Channel Listing Modal
+    [
+      "stripSplitModeSelect",
+      "stripSegmentSelect",
+      "chkStripShowRings",
+      "stripRingColorSelect",
+      "stripRingRadiusSelect",
+    ].forEach((id) => {
+      $(id)?.addEventListener("change", () => {
+        if (id === "stripSplitModeSelect" && $("stripSegmentSelect")) {
+          $("stripSegmentSelect").value = "all";
+        }
+        renderReportStripMap();
+      });
+    });
+    $("btnStripSegPrev")?.addEventListener("click", () => {
+      const sel = $("stripSegmentSelect");
+      if (!sel) return;
+      if (sel.value === "all") {
+        if (sel.options.length > 1) sel.selectedIndex = 1;
+      } else if (sel.selectedIndex > 1) {
+        sel.selectedIndex -= 1;
+      }
+      renderReportStripMap();
+    });
+    $("btnStripSegNext")?.addEventListener("click", () => {
+      const sel = $("stripSegmentSelect");
+      if (!sel) return;
+      if (sel.value === "all") {
+        if (sel.options.length > 1) sel.selectedIndex = 1;
+      } else if (sel.selectedIndex < sel.options.length - 1) {
+        sel.selectedIndex += 1;
+      }
+      renderReportStripMap();
+    });
+
     // Multi-Page Print Preview & PDF Export Modal Controls
     $("ppViewSelect")?.addEventListener("change", () => {
       const v = $("ppViewSelect").value;
@@ -6504,11 +6675,18 @@
       "chkPpShowRings",
       "ppRingColorSelect",
       "ppRingRadiusSelect",
+      "ppStripSplitSelect",
+      "ppStripSegmentSelect",
       "ppOrientationSelect",
       "ppPageSizeSelect",
       "ppDensitySelect",
     ].forEach((id) => {
-      $(id)?.addEventListener("change", renderPrintPreviewModal);
+      $(id)?.addEventListener("change", () => {
+        if (id === "ppStripSplitSelect" && $("ppStripSegmentSelect")) {
+          $("ppStripSegmentSelect").value = "all";
+        }
+        renderPrintPreviewModal();
+      });
     });
     $("ppZoomSelect")?.addEventListener("change", applyPrintPreviewZoom);
     window.addEventListener("resize", () => {
@@ -6543,7 +6721,9 @@
       const baseName =
         $("ppViewSelect")?.value === "pocket"
           ? (state.activeReport?.pocket_filename || "codeplug_pocket_card.txt").replace(/\.txt$/i, ".pdf")
-          : (state.activeReport?.filename || "codeplug_channel_listing.txt").replace(/\.txt$/i, ".pdf");
+          : $("ppViewSelect")?.value === "strip_map"
+            ? (state.activeReport?.filename || "codeplug_channel_listing.txt").replace(/_channel_listing\.txt$|\.txt$/i, "_route_strip_map.pdf")
+            : (state.activeReport?.filename || "codeplug_channel_listing.txt").replace(/\.txt$/i, ".pdf");
       if (window.desktopApi && typeof window.desktopApi.savePrintPdf === "function") {
         const res = await window.desktopApi.savePrintPdf(activePrintDoc.standaloneHtml, {
           filename: baseName,
@@ -7938,7 +8118,7 @@
     try {
       await refreshSuiteAppSwitcher();
       const cfg = await api("/api/config");
-      state.appVersion = cfg.version || "0.8.8";
+      state.appVersion = cfg.version || "0.8.9";
       state.installMode = cfg.install_mode || "source";
       state.configDir = cfg.config_dir || "";
       if ($("rpVersionPill")) $("rpVersionPill").textContent = `v${state.appVersion}`;
