@@ -250,6 +250,17 @@ describe("Phase 1: Core Sanitization, Paths & YAML Diagnostics", () => {
       visible: false,
       position: "top",
     });
+
+    const richLayout = sanitizePanelLayout({
+      builder: { visible: true, position: "left", order: 0, sizeRatio: 1.5 },
+      map: { visible: true, position: "right", order: 1, sizeRatio: 2.3456 },
+      summary: { visible: true, position: "right", order: 0, sizeRatio: 0.01 },
+      zoneSizes: { left: 420, right: 9999, top: 40, bottom: 260 },
+    });
+    expect(richLayout.builder).toEqual({ visible: true, position: "left", order: 0, sizeRatio: 1.5 });
+    expect(richLayout.map).toEqual({ visible: true, position: "right", order: 1, sizeRatio: 2.346 });
+    expect(richLayout.summary).toEqual({ visible: true, position: "right", order: 0, sizeRatio: 0.15 });
+    expect(richLayout.zoneSizes).toEqual({ left: 420, right: 900, top: 100, bottom: 260 });
   });
 });
 

@@ -1292,6 +1292,7 @@ textarea.mono,
    5-Zone Dockable Stage (Top / Left / Center Codeplug / Right / Bottom)
    ========================================================================= */
 .cockpit-stage {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -1357,7 +1358,8 @@ textarea.mono,
 }
 
 .dock-resizer {
-  flex: 0 0 6px;
+  position: relative;
+  flex: 0 0 8px;
   border-radius: 4px;
   background: transparent;
   transition: background 0.12s;
@@ -1365,19 +1367,238 @@ textarea.mono,
   user-select: none;
 }
 
+.dock-resizer::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  border-radius: 2px;
+  background: var(--border-strong);
+  opacity: 0.7;
+  transition: background 0.12s, opacity 0.12s;
+}
+
 .dock-resizer:hover,
 .dock-resizer.dragging {
+  background: color-mix(in srgb, var(--accent-blue) 22%, transparent);
+}
+
+.dock-resizer:hover::after,
+.dock-resizer.dragging::after {
   background: var(--accent-blue);
+  opacity: 1;
 }
 
 .dock-resizer-v {
   cursor: col-resize;
-  width: 6px;
+  width: 8px;
+}
+
+.dock-resizer-v::after {
+  width: 2px;
+  height: 36px;
 }
 
 .dock-resizer-h {
   cursor: row-resize;
-  height: 6px;
+  height: 8px;
+}
+
+.dock-resizer-h::after {
+  width: 36px;
+  height: 2px;
+}
+
+/* Intra-Zone Splitter Between Sibling Dock Panels (Level 3) */
+.dock-panel-splitter {
+  position: relative;
+  flex: 0 0 8px;
+  border-radius: 4px;
+  background: transparent;
+  transition: background 0.12s;
+  touch-action: none;
+  user-select: none;
+}
+
+.dock-panel-splitter::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  border-radius: 2px;
+  background: var(--border-strong);
+  opacity: 0.65;
+  transition: background 0.12s, opacity 0.12s;
+}
+
+.dock-panel-splitter:hover,
+.dock-panel-splitter.dragging {
+  background: color-mix(in srgb, var(--accent-blue) 22%, transparent);
+}
+
+.dock-panel-splitter:hover::after,
+.dock-panel-splitter.dragging::after {
+  background: var(--accent-blue);
+  opacity: 1;
+}
+
+.dock-panel-splitter-h {
+  cursor: row-resize;
+  height: 8px;
+  margin: -4px 0;
+}
+
+.dock-panel-splitter-h::after {
+  width: 36px;
+  height: 2px;
+}
+
+.dock-panel-splitter-v {
+  cursor: col-resize;
+  width: 8px;
+  margin: 0 -4px;
+}
+
+.dock-panel-splitter-v::after {
+  width: 2px;
+  height: 36px;
+}
+
+/* Drag-and-Drop Panel Repositioning & Drop-Zone Overlays (Level 2) */
+.dock-panel-header.dock-panel-draggable {
+  cursor: grab;
+  user-select: none;
+}
+
+.dock-panel-header.dock-panel-draggable:active {
+  cursor: grabbing;
+}
+
+.dock-drag-grip {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-muted);
+  font-size: 0.9em;
+  line-height: 1;
+  margin-right: -2px;
+  opacity: 0.7;
+}
+
+.dock-panel-header.dock-panel-draggable:hover .dock-drag-grip {
+  color: var(--accent-blue);
+  opacity: 1;
+}
+
+.dock-panel.dock-panel-dragging {
+  opacity: 0.45;
+  outline: 1px dashed var(--accent-blue);
+}
+
+.dock-panel.dock-drop-before {
+  box-shadow: inset 0 3px 0 0 var(--accent-blue), var(--card-shadow);
+}
+
+.dock-panel.dock-drop-after {
+  box-shadow: inset 0 -3px 0 0 var(--accent-blue), var(--card-shadow);
+}
+
+.dock-panel.dock-drop-before-h {
+  box-shadow: inset 3px 0 0 0 var(--accent-blue), var(--card-shadow);
+}
+
+.dock-panel.dock-drop-after-h {
+  box-shadow: inset -3px 0 0 0 var(--accent-blue), var(--card-shadow);
+}
+
+.cockpit-stage.dock-dragging-active {
+  user-select: none;
+}
+
+.dock-drop-overlay {
+  position: absolute;
+  inset: 8px;
+  z-index: 40;
+  pointer-events: none;
+}
+
+.dock-drop-target {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px dashed var(--border-strong);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--bg-panel) 55%, transparent);
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.dock-drop-target.active {
+  border-color: var(--accent-blue);
+  background: color-mix(in srgb, var(--accent-blue) 22%, transparent);
+}
+
+.dock-drop-left {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: min(140px, 18%);
+}
+
+.dock-drop-right {
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: min(140px, 18%);
+}
+
+.dock-drop-top {
+  top: 0;
+  left: min(148px, 19%);
+  right: min(148px, 19%);
+  height: min(88px, 20%);
+}
+
+.dock-drop-bottom {
+  bottom: 0;
+  left: min(148px, 19%);
+  right: min(148px, 19%);
+  height: min(88px, 20%);
+}
+
+.dock-drop-label {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.78em;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: var(--bg-chrome);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-strong);
+}
+
+.dock-drop-target.active .dock-drop-label {
+  background: var(--accent-blue);
+  color: var(--text-on-accent, var(--bg-canvas));
+  border-color: var(--accent-blue);
+}
+
+.dock-drag-ghost {
+  position: fixed;
+  z-index: 9999;
+  pointer-events: none;
+  padding: 6px 12px;
+  border-radius: var(--radius);
+  background: var(--bg-chrome);
+  color: var(--text-primary);
+  border: 1px solid var(--accent-blue);
+  box-shadow: var(--card-shadow);
+  font-size: 0.82em;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  opacity: 0.94;
 }
 
 .dock-panel {

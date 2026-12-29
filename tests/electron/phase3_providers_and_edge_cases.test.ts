@@ -1258,6 +1258,48 @@ describe("Phase 3: Online Providers (Mocked Fetch), Session Persistence & Router
       });
       expect(saveRadioRes.status).toBe(200);
       expect(ws.radioMgr.getRadio("baofeng_5rm")?.chirp?.powerLevels?.High).toBe("8.0W");
+
+      // Verify panelLayout persists zoneSizes, order, and sizeRatio and resets them cleanly when nulled
+      const dockSaveRes = await router.handle({
+        method: "PUT",
+        pathname: "/api/preferences",
+        query: new URLSearchParams(),
+        bodyText: JSON.stringify({
+          panelLayout: {
+            builder: { visible: true, position: "left", order: 0, sizeRatio: null },
+            map: { visible: true, position: "right", order: 1, sizeRatio: 1.75 },
+            summary: { visible: true, position: "right", order: 0, sizeRatio: 0.75 },
+            footer: { visible: true },
+            zoneSizes: { left: 380, right: 410 },
+          },
+        }),
+      });
+      expect(dockSaveRes.status).toBe(200);
+      const savedDock = (JSON.parse(String(dockSaveRes.body)) as Record<string, Record<string, unknown>>).preferences
+        .panel_layout as Record<string, unknown>;
+      expect(savedDock.zoneSizes).toEqual({ left: 380, right: 410 });
+      expect(savedDock.summary).toEqual({ visible: true, position: "right", order: 0, sizeRatio: 0.75 });
+      expect(savedDock.map).toEqual({ visible: true, position: "right", order: 1, sizeRatio: 1.75 });
+
+      const dockResetRes = await router.handle({
+        method: "PUT",
+        pathname: "/api/preferences",
+        query: new URLSearchParams(),
+        bodyText: JSON.stringify({
+          panelLayout: {
+            builder: { visible: true, position: "left", order: null, sizeRatio: null },
+            map: { visible: true, position: "right", order: null, sizeRatio: null },
+            summary: { visible: true, position: "right", order: null, sizeRatio: null },
+            footer: { visible: true },
+            zoneSizes: null,
+          },
+        }),
+      });
+      expect(dockResetRes.status).toBe(200);
+      const resetDock = (JSON.parse(String(dockResetRes.body)) as Record<string, Record<string, unknown>>).preferences
+        .panel_layout as Record<string, unknown>;
+      expect(resetDock.zoneSizes).toBeUndefined();
+      expect(resetDock.map).toEqual({ visible: true, position: "right" });
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

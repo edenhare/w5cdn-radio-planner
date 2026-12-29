@@ -190,10 +190,13 @@
   const $ = (id) => document.getElementById(id);
 
   /**
-   * Sanitizes panel layout.
+   * Sanitizes panel layout (delegates to shared W5cdnDockEngine when loaded).
    * @param raw — raw input parameter.
    */
   function sanitizePanelLayout(raw) {
+    if (window.W5cdnDockEngine && typeof window.W5cdnDockEngine.sanitizeLayout === "function") {
+      return window.W5cdnDockEngine.sanitizeLayout(raw, DEFAULT_PANEL_LAYOUT);
+    }
     const src = raw && typeof raw === "object" ? raw : {};
     const out = {};
     for (const key of Object.keys(DEFAULT_PANEL_LAYOUT)) {
@@ -208,6 +211,8 @@
     }
     return out;
   }
+
+  let dockEngine = null;
 
   const state = {
     prefs: {
@@ -898,33 +903,7 @@
     });
   }
 
-  /**
-   * Applys panel layout.
-   * @param layout — layout input parameter.
-   */
-  function applyPanelLayout(layout) {
-    const clean = sanitizePanelLayout(layout);
-
-    for (const [key, panelDomId] of Object.entries(DOCKABLE_PANELS)) {
-      const panelEl = $(panelDomId);
-      const cfg = clean[key];
-      if (!panelEl || !cfg) continue;
-      const zoneEl = $(DOCK_ZONES[cfg.position] || "dockRight");
-      if (zoneEl && panelEl.parentElement !== zoneEl) {
-        zoneEl.appendChild(panelEl);
-      }
-      panelEl.classList.toggle("hidden", !cfg.visible);
-    }
-
-    for (const [zoneKey, zoneDomId] of Object.entries(DOCK_ZONES)) {
-      const zoneEl = $(zoneDomId);
-      if (!zoneEl) continue;
-      const hasVisible = Boolean(zoneEl.querySelector(".dock-panel:not(.hidden)"));
-      zoneEl.classList.toggle("hidden", !hasVisible);
-      const resizerEl = $(DOCK_RESIZERS[zoneKey]);
-      if (resizerEl) resizerEl.classList.toggle("hidden", !hasVisible);
-    }
-
+  function syncAfterPanelLayout(clean) {
     document.querySelectorAll("[data-panel-dock]").forEach((btn) => {
       const [key, pos] = (btn.dataset.panelDock || "").split(":");
       if (clean[key]) btn.classList.toggle("active", clean[key].position === pos);
@@ -941,6 +920,59 @@
 
     syncPanelsModalControls(clean);
     if (clean.map.visible) invalidateMapSoon();
+  }
+
+  function ensureDockEngine() {
+    if (dockEngine) return dockEngine;
+    if (!window.W5cdnDockEngine || typeof window.W5cdnDockEngine.create !== "function") return null;
+    dockEngine = window.W5cdnDockEngine.create({
+      stageEl: $("cockpitStage"),
+      panels: DOCKABLE_PANELS,
+      zones: DOCK_ZONES,
+      resizers: DOCK_RESIZERS,
+      defaults: DEFAULT_PANEL_LAYOUT,
+      getLayout: () => state.prefs.panel_layout,
+      onCommitLayout: (nextLayout, opts) => {
+        savePanelLayout(nextLayout, opts?.quiet ?? true);
+      },
+      onAfterLayout: (clean) => {
+        syncAfterPanelLayout(clean);
+      },
+      onResizeTick: () => invalidateMapSoon(),
+    });
+    return dockEngine;
+  }
+
+  /**
+   * Applys panel layout.
+   * @param layout — layout input parameter.
+   */
+  function applyPanelLayout(layout) {
+    const engine = ensureDockEngine();
+    if (engine) {
+      engine.applyLayout(layout);
+      return;
+    }
+    const clean = sanitizePanelLayout(layout);
+    for (const [key, panelDomId] of Object.entries(DOCKABLE_PANELS)) {
+      const panelEl = $(panelDomId);
+      const cfg = clean[key];
+      if (!panelEl || !cfg) continue;
+      const zoneEl = $(DOCK_ZONES[cfg.position] || "dockRight");
+      if (zoneEl && panelEl.parentElement !== zoneEl) {
+        zoneEl.appendChild(panelEl);
+      }
+      panelEl.classList.toggle("hidden", !cfg.visible);
+    }
+    for (const [zoneKey, zoneDomId] of Object.entries(DOCK_ZONES)) {
+      const zoneEl = $(zoneDomId);
+      if (!zoneEl) continue;
+      const hasVisible = Boolean(zoneEl.querySelector(".dock-panel:not(.hidden)"));
+      zoneEl.classList.toggle("hidden", !hasVisible);
+      const resizerEl = $(DOCK_RESIZERS[zoneKey]);
+      if (resizerEl) resizerEl.classList.toggle("hidden", !hasVisible);
+    }
+    syncAfterPanelLayout(clean);
   }
 
   /**
@@ -961,10 +993,15 @@
       // ignore storage errors
     }
 
+    const persistPayload =
+      window.W5cdnDockEngine && typeof window.W5cdnDockEngine.toPersistPayload === "function"
+        ? window.W5cdnDockEngine.toPersistPayload(clean, DEFAULT_PANEL_LAYOUT)
+        : clean;
+
     try {
       const resp = await api("/api/preferences", {
         method: "PUT",
-        body: JSON.stringify({ panelLayout: clean }),
+        body: JSON.stringify({ panelLayout: persistPayload }),
       });
       if (resp && resp.preferences) {
         state.prefs = { ...state.prefs, ...resp.preferences };
@@ -5659,48 +5696,11 @@
   }
 
   // -------------------------------------------------------------------------
-  // Dock Resizers (Drag-to-Resize 5-Zone Stage)
+  // Dock Engine Initialization (Levels 1+2+3 via reusable W5cdnDockEngine)
   // -------------------------------------------------------------------------
   function initDockResizers() {
-    const stage = $("cockpitStage");
-    document.querySelectorAll("[data-resize-zone]").forEach((handle) => {
-      const zone = handle.dataset.resizeZone;
-      let dragging = false;
-
-      handle.addEventListener("pointerdown", (e) => {
-        dragging = true;
-        handle.classList.add("dragging");
-        handle.setPointerCapture(e.pointerId);
-      });
-
-      handle.addEventListener("pointermove", (e) => {
-        if (!dragging) return;
-        const rect = stage.getBoundingClientRect();
-        const root = document.documentElement;
-        if (zone === "left") {
-          const w = Math.max(220, Math.min(rect.width - 320, e.clientX - rect.left - 8));
-          root.style.setProperty("--dock-left-w", `${Math.round(w)}px`);
-        } else if (zone === "right") {
-          const w = Math.max(220, Math.min(rect.width - 320, rect.right - e.clientX - 8));
-          root.style.setProperty("--dock-right-w", `${Math.round(w)}px`);
-        } else if (zone === "top") {
-          const h = Math.max(120, Math.min(rect.height - 200, e.clientY - rect.top - 8));
-          root.style.setProperty("--dock-top-h", `${Math.round(h)}px`);
-        } else if (zone === "bottom") {
-          const h = Math.max(120, Math.min(rect.height - 200, rect.bottom - e.clientY - 8));
-          root.style.setProperty("--dock-bottom-h", `${Math.round(h)}px`);
-        }
-      });
-
-      const stop = () => {
-        if (!dragging) return;
-        dragging = false;
-        handle.classList.remove("dragging");
-        invalidateMapSoon();
-      };
-      handle.addEventListener("pointerup", stop);
-      handle.addEventListener("pointercancel", stop);
-    });
+    const engine = ensureDockEngine();
+    if (engine) engine.init();
   }
 
   // -------------------------------------------------------------------------
@@ -5784,6 +5784,7 @@
         panelEl.classList.toggle("pane-collapsed", collapsed);
         btn.setAttribute("aria-expanded", collapsed ? "false" : "true");
         btn.textContent = collapsed ? "▸" : "▾";
+        if (dockEngine) dockEngine.refreshSplitters();
         invalidateMapSoon();
       };
       if (savedCollapsed[`dock:${panelId}`] === true) {
@@ -5849,6 +5850,10 @@
     // Panels & Layout Modal
     document.querySelectorAll("[data-layout-preset]").forEach((btn) => {
       btn.addEventListener("click", () => applyLayoutPreset(btn.dataset.layoutPreset));
+    });
+    $("btnResetDockSizes")?.addEventListener("click", () => {
+      const engine = ensureDockEngine();
+      if (engine) engine.resetSizes();
     });
     document.querySelectorAll("[data-panel-vis]").forEach((chk) => {
       chk.addEventListener("change", () => togglePanel(chk.dataset.panelVis, chk.checked));
@@ -7862,7 +7867,7 @@
     try {
       await refreshSuiteAppSwitcher();
       const cfg = await api("/api/config");
-      state.appVersion = cfg.version || "0.8.6";
+      state.appVersion = cfg.version || "0.8.7";
       state.installMode = cfg.install_mode || "source";
       state.configDir = cfg.config_dir || "";
       if ($("rpVersionPill")) $("rpVersionPill").textContent = `v${state.appVersion}`;
