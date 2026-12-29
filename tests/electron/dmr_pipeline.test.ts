@@ -26,6 +26,7 @@ import {
   HOTSPOT_RX_GROUP_NAME,
   HOTSPOT_ZONE_NAME,
   applyDmrGatewayPrefix,
+  buildCustomHotspotChannels,
   buildDmrArtifactsFromChannels,
   buildDmrFallbackNotice,
   buildFallbackHotspotChannels,
@@ -42,6 +43,7 @@ import {
   isSimplexHotspotChannel,
   matchesDmrOverrideEntry,
   normalizeSimplexHotspotSlot,
+  parseBulkHotspotTalkgroupsText,
   parseFallbackDmrTalkgroups,
   renderZoneNameTemplate,
   resolveDmrRepeater,
@@ -4854,6 +4856,146 @@ overrides:
         brandmeister_hours: 24,
         callsign_lookup_days: ws.prefsMgr.preferences.lookupCacheTtlDays || 30,
       });
+    });
+
+    it("supports full Hotspot Talkgroup Builder: bulk parsing, DMRGateway prefixes, BM/TGIF pull+merge, standalone & active-plan builds, and auto-include", async () => {
+      // 1. Bulk parser handles CSV, =, :, and space-separated syntax with auto-Private on 9990/4000
+      const parsed = parseBulkHotspotTalkgroupsText(
+        [
+          "# comment ignored",
+          "3148, Texas Statewide, BrandMeister, 1, Group",
+          "31665 = TGIF Main : TGIF : 2",
+          "9990 Parrot",
+          "4000 Disconnect Private",
+        ].join("\n"),
+      );
+      expect(parsed).toHaveLength(4);
+      expect(parsed[0]).toEqual({ tg: 3148, name: "Texas Statewide", network: "BrandMeister", ts: 1, call_type: "Group", enabled: true });
+      expect(parsed[1]).toEqual({ tg: 31665, name: "TGIF Main", network: "TGIF", ts: 2, call_type: "Group", enabled: true });
+      expect(parsed[2].call_type).toBe("Private");
+      expect(parsed[3].call_type).toBe("Private");
+
+      // 2. buildCustomHotspotChannels applies DMRGateway prefixes, simplex TS2 enforcement, duplex TS1/TS2, and enabled filter
+      const simplexCh = buildCustomHotspotChannels({
+        talkgroups: [
+          ...parsed,
+          { tg: 91, name: "Disabled WW", network: "BrandMeister", ts: 2, call_type: "Group", enabled: false },
+        ],
+        rxFreqMhz: 438.8,
+        mode: "simplex",
+        power: "Low",
+        colorCode: 1,
+        networkPrefixes: { TGIF: "4" },
+      });
+      expect(simplexCh).toHaveLength(4);
+      expect(simplexCh[0].timeSlot).toBe(2); // Simplex forces TS2 even when entry had TS1
+      expect(simplexCh[0].dmrId).toBe("3148");
+      expect(simplexCh[1].dmrId).toBe("431665"); // TGIF prefix "4" applied automatically
+      expect(simplexCh[1].rxGroupList).toBe(HOTSPOT_RX_GROUP_NAME);
+      expect(simplexCh[2].dmrCallType).toBe("Private");
+
+      const duplexCh = buildCustomHotspotChannels({
+        talkgroups: parsed,
+        rxFreqMhz: 438.8,
+        txFreqMhz: 433.8,
+        mode: "duplex",
+        power: "Low",
+        colorCode: 3,
+      });
+      expect(duplexCh[0].timeSlot).toBe(1);
+      expect(duplexCh[0].rxGroupList).toBe("My Hotspot TS1");
+      expect(duplexCh[0].offsetDir).toBe("-");
+      expect(duplexCh[0].offset).toBe(5);
+
+      // 3. API Router save, disk reload, BM pull+merge, standalone build, and auto-include integration
+      const ws = new WebWorkspace({ baseDir: tmpDir, loadPersistedSession: false, offlineOnly: false });
+      const router = new ApiRouter(ws, "0.8.10");
+
+      // Configure hotspot RF settings & DMRGateway prefix
+      await router.handle({
+        method: "PUT",
+        pathname: "/api/preferences",
+        query: new URLSearchParams(),
+        bodyText: JSON.stringify({
+          bmHotspotDmrId: "314899901",
+          hotspotRxFreqMhz: 438.8,
+          hotspotMode: "simplex",
+          hotspotColorCode: 2,
+          hotspotPower: "Low",
+          hotspotNetworkPrefixes: { TGIF: "4" },
+          autoIncludeHotspot: true,
+        }),
+      });
+
+      // Save custom talkgroups via /api/dmr/hotspot-talkgroups/save
+      const saveRes = await router.handle({
+        method: "POST",
+        pathname: "/api/dmr/hotspot-talkgroups/save",
+        query: new URLSearchParams(),
+        bodyText: JSON.stringify({ talkgroups: parsed }),
+      });
+      expect(saveRes.status).toBe(200);
+      expect(JSON.parse(String(saveRes.body)).count).toBe(4);
+
+      // Pull & merge static talkgroups from BrandMeister without losing custom TGIF/dynamic entries
+      globalThis.fetch = vi.fn(async () =>
+        jsonHttpResponse(
+          [
+            { talkgroup: 3100, slot: 2, static: true },
+            { talkgroup: 3148, slot: 2, static: true }, // duplicate of existing Texas TG
+          ],
+          200,
+        ),
+      ) as unknown as typeof fetch;
+
+      const impRes = await router.handle({
+        method: "POST",
+        pathname: "/api/dmr/hotspot-talkgroups/import",
+        query: new URLSearchParams(),
+        bodyText: JSON.stringify({ network: "BRANDMEISTER" }),
+      });
+      expect(impRes.status).toBe(200);
+      const impBody = JSON.parse(String(impRes.body));
+      expect(impBody.added_count).toBe(1); // Only 3100 is new; 3148 deduplicated
+      expect(impBody.total_count).toBe(5);
+
+      // Reload workspace from disk and confirm hotspotTalkgroups persisted
+      const wsReloaded = new WebWorkspace({ baseDir: tmpDir, loadPersistedSession: false, offlineOnly: true });
+      expect(wsReloaded.prefsMgr.preferences.hotspotTalkgroups).toHaveLength(5);
+
+      // Build standalone My Hotspot plan
+      const buildRes = await router.handle({
+        method: "POST",
+        pathname: "/api/dmr/hotspot-talkgroups/build",
+        query: new URLSearchParams(),
+        bodyText: JSON.stringify({ standalone: true, radio_id: "btech_dmr6x2" }),
+      });
+      expect(buildRes.status).toBe(200);
+      const built = JSON.parse(String(buildRes.body));
+      expect(built.hotspot_build.channel_count).toBe(5);
+      expect(built.codeplug.channels).toHaveLength(5);
+      expect(built.codeplug.channels.every((c: { zoneName: string }) => c.zoneName === HOTSPOT_ZONE_NAME)).toBe(true);
+      expect(built.codeplug.channels.some((c: { dmrId: string }) => c.dmrId === "431665")).toBe(true);
+      expect(built.dmr_artifacts.contacts.length).toBeGreaterThanOrEqual(5);
+
+      // Verify autoIncludeHotspot on a fresh route/proximity plan automatically uses our saved custom talkgroups
+      const routerOffline = new ApiRouter(wsReloaded, "0.8.10");
+      const genRes = await routerOffline.handle({
+        method: "POST",
+        pathname: "/api/plan/generate",
+        query: new URLSearchParams(),
+        bodyText: JSON.stringify({
+          mode: "PROXIMITY_SEARCH",
+          center_location: "Tyler, TX",
+          radius_miles: 25,
+          radio_id: "btech_dmr6x2",
+        }),
+      });
+      expect(genRes.status).toBe(200);
+      const genBody = JSON.parse(String(genRes.body));
+      const myHsCh = genBody.codeplug.channels.filter((c: { zoneName: string }) => c.zoneName === HOTSPOT_ZONE_NAME);
+      expect(myHsCh).toHaveLength(5);
+      expect(myHsCh.some((c: { dmrId: string }) => c.dmrId === "431665")).toBe(true);
     });
   });
 });

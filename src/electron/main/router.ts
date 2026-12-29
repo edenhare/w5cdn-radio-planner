@@ -51,6 +51,7 @@ import {
   CIR_EXPORT_FIELDS,
   CirExportFieldKey,
   CustomColumnMapping,
+  HotspotTalkgroupEntry,
   NAMING_FORMAT_OPTIONS,
   PresetTemplateFile,
   RING_COLORS,
@@ -67,6 +68,7 @@ import {
   YamlDiagnosticError,
   parseYamlText,
   sanitizeChannelTableColumns,
+  sanitizeHotspotTalkgroups,
   validateTemplateFile,
 } from "../shared/yamlDiagnostics";
 import { createConfigBackupZipBytes, restoreConfigBackupZipBytes } from "./backup";
@@ -83,6 +85,7 @@ import {
 import { AviationEngine } from "./engines/aviation";
 import {
   HOTSPOT_ZONE_NAME,
+  buildCustomHotspotChannels,
   buildDmrArtifactsFromChannels,
   buildDmrFallbackNotice,
   buildFallbackHotspotChannels,
@@ -90,6 +93,7 @@ import {
   isExplicitCustomDmrChannel,
   isHotspotChannel,
   matchesDmrOverrideEntry,
+  parseBulkHotspotTalkgroupsText,
   resolveTalkgroupCallType,
   syncHotspotChannels,
 } from "./engines/dmrPlanner";
@@ -949,6 +953,7 @@ export class ApiRouter {
       hotspotPower: prefs.hotspotPower || "Low",
       hotspotColorCode: prefs.hotspotColorCode ?? 1,
       hotspotNetworkPrefixes: prefs.hotspotNetworkPrefixes || {},
+      hotspotTalkgroups: sanitizeHotspotTalkgroups(prefs.hotspotTalkgroups),
       defaultDstarUrcall: prefs.defaultDstarUrcall || "CQCQCQ",
       defaultDstarRpt2Mode: prefs.defaultDstarRpt2Mode || "GATEWAY",
       defaultDstarDigitalSquelch: prefs.defaultDstarDigitalSquelch || "Off",
@@ -1393,6 +1398,10 @@ export class ApiRouter {
             }
             nextPrefs.hotspotNetworkPrefixes = cleanMap;
           }
+        }
+        const rawHsTgs = body.hotspotTalkgroups ?? body.hotspot_talkgroups;
+        if (rawHsTgs !== undefined && Array.isArray(rawHsTgs)) {
+          nextPrefs.hotspotTalkgroups = sanitizeHotspotTalkgroups(rawHsTgs);
         }
         if (body.defaultDstarUrcall !== undefined && body.defaultDstarUrcall !== null) {
           const ur = formatDstarUrcall(String(body.defaultDstarUrcall));
@@ -1987,6 +1996,18 @@ export class ApiRouter {
 
       if (method === "POST" && p === "/api/dmr/sync-hotspot") {
         return jsonResponse(await this.handleSyncHotspot(parseJsonBody(req.bodyText)));
+      }
+
+      if (method === "POST" && p === "/api/dmr/hotspot-talkgroups/save") {
+        return jsonResponse(this.handleSaveHotspotTalkgroups(parseJsonBody(req.bodyText)));
+      }
+
+      if (method === "POST" && p === "/api/dmr/hotspot-talkgroups/import") {
+        return jsonResponse(await this.handleImportHotspotTalkgroups(parseJsonBody(req.bodyText)));
+      }
+
+      if (method === "POST" && p === "/api/dmr/hotspot-talkgroups/build") {
+        return jsonResponse(this.handleBuildHotspotTalkgroups(parseJsonBody(req.bodyText)));
       }
 
       if (method === "POST" && p === "/api/dmr/sync-users") {
@@ -3736,6 +3757,28 @@ export class ApiRouter {
     const txFreqMhz = mode === "simplex" ? rxFreqMhz : Number(prefs.hotspotTxFreqMhz ?? rxFreqMhz) || rxFreqMhz;
     const colorCode = Number.isFinite(Number(prefs.hotspotColorCode)) ? Number(prefs.hotspotColorCode) : 1;
 
+    // Prefer the user's curated Hotspot Talkgroup Builder list when any entries are enabled
+    const savedCustomTgs = sanitizeHotspotTalkgroups(prefs.hotspotTalkgroups).filter((t) => t.enabled !== false);
+    if (savedCustomTgs.length > 0) {
+      const customChannels = buildCustomHotspotChannels({
+        talkgroups: savedCustomTgs,
+        rxFreqMhz,
+        txFreqMhz,
+        mode,
+        power,
+        colorCode,
+        primaryDmrId: prefs.primaryDmrId,
+        bmHotspotDmrId: prefs.bmHotspotDmrId,
+        tgifHotspotDmrId: prefs.tgifHotspotDmrId,
+        hotspotDmrId: prefs.hotspotDmrId,
+        radioSpec,
+        networkPrefixes: prefs.hotspotNetworkPrefixes,
+      });
+      if (customChannels.length > 0) {
+        return { channels: customChannels, notice: null };
+      }
+    }
+
     const buildLocalFallback = (reason: string, level: "info" | "warning" = "info") => ({
       channels: buildFallbackHotspotChannels({
         network,
@@ -3843,6 +3886,259 @@ export class ApiRouter {
       }
       return buildLocalFallback(diag.diagnosisSummary || `${netLabel} lookup failed (${errStr || "network error"}).`);
     }
+  }
+
+  /**
+   * Saves the user's curated Hotspot Talkgroup Builder list to preferences.yaml.
+   */
+  private handleSaveHotspotTalkgroups(body: Record<string, unknown>): Record<string, unknown> {
+    const rawList = body.talkgroups ?? body.hotspotTalkgroups ?? body.hotspot_talkgroups;
+    let parsed: HotspotTalkgroupEntry[];
+    if (typeof body.bulk_text === "string" && body.bulk_text.trim()) {
+      const existing = sanitizeHotspotTalkgroups(this.workspace.prefsMgr.preferences.hotspotTalkgroups);
+      const fromBulk = parseBulkHotspotTalkgroupsText(
+        body.bulk_text,
+        cleanSingleLine(body.default_network ?? "BrandMeister", 32) || "BrandMeister",
+      );
+      parsed = sanitizeHotspotTalkgroups([...existing, ...fromBulk]);
+    } else {
+      parsed = sanitizeHotspotTalkgroups(rawList);
+    }
+    const nextPrefs = { ...this.workspace.prefsMgr.preferences, hotspotTalkgroups: parsed };
+    this.workspace.prefsMgr.savePreferences(nextPrefs);
+    return {
+      saved: true,
+      count: parsed.length,
+      enabled_count: parsed.filter((t) => t.enabled !== false).length,
+      hotspotTalkgroups: parsed,
+      preferences: this.serializePreferences(),
+      message: `Saved ${parsed.length} hotspot talkgroup${parsed.length === 1 ? "" : "s"}.`,
+    };
+  }
+
+  /**
+   * Pulls live static talkgroups from BrandMeister (API v2) or TGIF (API v1) and merges them
+   * into the user's persistent Hotspot Talkgroup Builder list without removing custom dynamic TGs.
+   */
+  private async handleImportHotspotTalkgroups(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const prefs = this.workspace.prefsMgr.preferences;
+    const tokens = this.workspace.prefsMgr.getEffectiveTokens();
+    const rawNet = String(body.network ?? prefs.hotspotNetwork ?? "BRANDMEISTER").trim().toUpperCase();
+    const network: "BRANDMEISTER" | "TGIF" = rawNet === "TGIF" ? "TGIF" : "BRANDMEISTER";
+    const netLabel = network === "TGIF" ? "TGIF" : "BrandMeister";
+    const defaultNetDmrId =
+      network === "TGIF"
+        ? prefs.tgifHotspotDmrId || prefs.hotspotDmrId || ""
+        : prefs.bmHotspotDmrId || prefs.hotspotDmrId || "";
+    const hotspotDmrId = cleanSingleLine(body.hotspot_dmr_id ?? body.hotspotDmrId ?? defaultNetDmrId, 16).replace(/\D+/g, "");
+
+    if (hotspotDmrId.length < 6) {
+      throw new ApiError(
+        400,
+        `Configure your ${netLabel} 9-digit Hotspot DMR ID + ESSID in Preferences → DMR before importing static talkgroups.`,
+      );
+    }
+    if (network === "TGIF" && !normalizeBearerToken(tokens.tgifApiKey)) {
+      throw new ApiError(400, "Configure your TGIF Static Talkgroups API key in Preferences → DMR first.");
+    }
+
+    const syncRes = await syncHotspotChannels({
+      network,
+      hotspotDmrId,
+      rxFreqMhz: Number(prefs.hotspotRxFreqMhz ?? prefs.hotspotFreqMhz ?? 438.8) || 438.8,
+      txFreqMhz: Number(prefs.hotspotTxFreqMhz ?? prefs.hotspotRxFreqMhz ?? 438.8) || 438.8,
+      mode: prefs.hotspotMode === "duplex" ? "duplex" : "simplex",
+      power: prefs.hotspotPower === "High" ? "High" : prefs.hotspotPower === "Mid" ? "Mid" : "Low",
+      colorCode: Number.isFinite(Number(prefs.hotspotColorCode)) ? Number(prefs.hotspotColorCode) : 1,
+      primaryDmrId: prefs.primaryDmrId,
+      bmClient: this.workspace.bmClient,
+      tgifClient: this.workspace.tgifClient,
+      bmApiKey: tokens.brandMeisterApiKey,
+      tgifApiKey: tokens.tgifApiKey,
+      radioSpec: null,
+      networkPrefixes: {}, // Keep unprefixed base TG IDs in the editable builder; prefixes apply at build time
+      useFallbackIfEmpty: false,
+    });
+
+    const existing = sanitizeHotspotTalkgroups(
+      Array.isArray(body.current_talkgroups) ? body.current_talkgroups : prefs.hotspotTalkgroups,
+    );
+    const importedEntries: HotspotTalkgroupEntry[] = [];
+    for (const ch of syncRes.channels) {
+      const tgNum = Number(String(ch.dmrId || "").replace(/\D+/g, ""));
+      if (!Number.isFinite(tgNum) || tgNum < 1) continue;
+      importedEntries.push({
+        tg: Math.round(tgNum),
+        name: cleanSingleLine(ch.contact || ch.name || `TG ${tgNum}`, 48) || `TG ${tgNum}`,
+        network: netLabel,
+        ts: (ch.timeSlot === 1 ? 1 : 2) as 1 | 2,
+        call_type: (ch.dmrCallType === "Private" ? "Private" : "Group") as "Group" | "Private",
+        enabled: true,
+      });
+    }
+
+    const merged = sanitizeHotspotTalkgroups([...existing, ...importedEntries]);
+    const addedCount = Math.max(0, merged.length - existing.length);
+    const nextPrefs = { ...prefs, hotspotTalkgroups: merged };
+    this.workspace.prefsMgr.savePreferences(nextPrefs);
+
+    return {
+      imported: true,
+      network: netLabel,
+      hotspot_dmr_id: hotspotDmrId,
+      imported_count: importedEntries.length,
+      added_count: addedCount,
+      total_count: merged.length,
+      hotspotTalkgroups: merged,
+      preferences: this.serializePreferences(),
+      message:
+        importedEntries.length === 0
+          ? `${netLabel} hotspot ${hotspotDmrId} has 0 static talkgroups configured.`
+          : `Pulled ${importedEntries.length} static TG${importedEntries.length === 1 ? "" : "s"} from ${netLabel} (${addedCount} new added, ${merged.length} total).`,
+    };
+  }
+
+  /**
+   * Builds all enabled talkgroups from the user's Hotspot Talkgroup Builder into the `My Hotspot` zone
+   * (either updating/appending to the active plan or generating a dedicated standalone hotspot plan).
+   */
+  private handleBuildHotspotTalkgroups(body: Record<string, unknown>): Record<string, unknown> {
+    const prefs = this.workspace.prefsMgr.preferences;
+    const rawList = body.talkgroups ?? body.hotspotTalkgroups ?? body.hotspot_talkgroups;
+    const sanitizedList =
+      rawList !== undefined ? sanitizeHotspotTalkgroups(rawList) : sanitizeHotspotTalkgroups(prefs.hotspotTalkgroups);
+
+    if (rawList !== undefined) {
+      this.workspace.prefsMgr.savePreferences({ ...prefs, hotspotTalkgroups: sanitizedList });
+    }
+
+    const enabledTgs = sanitizedList.filter((t) => t.enabled !== false);
+    if (enabledTgs.length === 0) {
+      throw new ApiError(400, "Add and enable at least one talkgroup in the Hotspot Talkgroup Builder first.");
+    }
+
+    const mode: "simplex" | "duplex" = prefs.hotspotMode === "duplex" ? "duplex" : "simplex";
+    const power: "Low" | "Mid" | "High" =
+      prefs.hotspotPower === "High" ? "High" : prefs.hotspotPower === "Mid" ? "Mid" : "Low";
+    const rxFreqMhz = Number(prefs.hotspotRxFreqMhz ?? prefs.hotspotFreqMhz ?? 438.8) || 438.8;
+    const txFreqMhz = mode === "simplex" ? rxFreqMhz : Number(prefs.hotspotTxFreqMhz ?? rxFreqMhz) || rxFreqMhz;
+    const colorCode = Number.isFinite(Number(prefs.hotspotColorCode)) ? Number(prefs.hotspotColorCode) : 1;
+    const standaloneRequested = body.standalone === true || String(body.mode || "").toLowerCase() === "standalone";
+
+    const sess = this.workspace.session;
+    const radioSpec =
+      (!standaloneRequested && sess.radio_spec) ||
+      this.workspace.radioMgr.listRadios().find((r) => r.id === (body.radio_id || prefs.defaultRadioId)) ||
+      this.workspace.radioMgr.listRadios().find((r) => r.supportedModes.some((m) => m.toUpperCase() === "DMR")) ||
+      this.workspace.radioMgr.listRadios()[0];
+
+    if (!radioSpec) {
+      throw new ApiError(400, "No radio hardware specification is available.");
+    }
+
+    const builtChannels = buildCustomHotspotChannels({
+      talkgroups: enabledTgs,
+      rxFreqMhz,
+      txFreqMhz,
+      mode,
+      power,
+      colorCode,
+      primaryDmrId: prefs.primaryDmrId,
+      bmHotspotDmrId: prefs.bmHotspotDmrId,
+      tgifHotspotDmrId: prefs.tgifHotspotDmrId,
+      hotspotDmrId: prefs.hotspotDmrId,
+      radioSpec,
+      networkPrefixes: prefs.hotspotNetworkPrefixes,
+    });
+
+    const uniqueNetworks = Array.from(new Set(enabledTgs.map((t) => t.network || "BrandMeister")));
+
+    if (!standaloneRequested && sess.codeplug && sess.recipe && sess.radio_spec) {
+      sess.pushUndo(`Build My Hotspot (${builtChannels.length} TGs)`);
+      const kept = sess.codeplug.channels.filter((c) => c.zoneName !== HOTSPOT_ZONE_NAME);
+      const combined = renumberChannels([...kept, ...builtChannels], sess.radio_spec.startChannel);
+      sess.codeplug = { name: sess.codeplug.name, channels: combined };
+      sess.hotspot_channels = builtChannels;
+      if (!sess.recipe.sequence_order.includes("MY_HOTSPOT")) {
+        sess.recipe = { ...sess.recipe, sequence_order: [...sess.recipe.sequence_order, "MY_HOTSPOT"] };
+      }
+      if (!sess.recipe.radio_target.modes.includes("DMR")) {
+        sess.recipe = {
+          ...sess.recipe,
+          radio_target: { ...sess.recipe.radio_target, modes: [...sess.recipe.radio_target.modes, "DMR"] },
+        };
+      }
+      const { bandCounts, mapChannels } = computeBandCountsAndMapChannels(combined, sess.recipe.radio_target.bands);
+      sess.summary_data.band_counts = bandCounts;
+      sess.map_data.channels = mapChannels;
+      this.workspace.saveSession();
+    } else {
+      const renumbered = renumberChannels(builtChannels, radioSpec.startChannel);
+      const bands = Array.from(new Set(renumbered.map((c) => channelBand(c.rxFreq))));
+      const hsRecipe: RadioPlannerRecipe = {
+        version: "1.0",
+        name: "My Hotspot",
+        mode: "PROXIMITY_SEARCH",
+        description: `Custom ${mode === "duplex" ? "Duplex" : "Simplex"} Hotspot (${uniqueNetworks.join(", ")}) — ${renumbered.length} talkgroups`,
+        corridor: null,
+        proximity: { center_location: "Personal Hotspot", radius_miles: 5 },
+        aviation: null,
+        radio_target: {
+          radio_id: radioSpec.id,
+          bands: bands.length ? bands : ["70cm"],
+          modes: ["DMR"],
+          include_simplex: true,
+          repeater_access: ["OPEN"],
+          naming_format: "STANDARD",
+          programmer_format: radioSpec.programmerType,
+        },
+        sequence_order: ["MY_HOTSPOT"],
+        export: { output_dir: "exports", filename_pattern: "my_hotspot.csv" },
+      };
+      sess.recipe = hsRecipe;
+      sess.radio_spec = radioSpec;
+      sess.codeplug = { name: "My Hotspot", channels: renumbered };
+      sess.primary_channels = renumbered;
+      sess.raw_channels = renumbered;
+      sess.hotspot_channels = renumbered;
+      const { bandCounts, mapChannels } = computeBandCountsAndMapChannels(renumbered, hsRecipe.radio_target.bands);
+      sess.summary_data = {
+        title: `My Hotspot (DMR ${mode === "duplex" ? "Duplex" : "Simplex TS2"})`,
+        subtitle: `${uniqueNetworks.join(" / ")} @ ${rxFreqMhz.toFixed(4)} MHz CC ${colorCode} (${power}) • ${renumbered.length} TGs`,
+        band_counts: bandCounts,
+        states: [],
+        rows: [],
+      };
+      sess.map_data = { mode: "PROXIMITY_SEARCH", channels: mapChannels };
+      sess.notices = [];
+      this.workspace.saveSession();
+    }
+
+    const artifacts = buildDmrArtifactsFromChannels(
+      sess.codeplug.channels,
+      sess.dmr_resolutions,
+      sess.radio_spec || radioSpec,
+    );
+    const activePlan = this.serializeActivePlan(
+      `Built ${builtChannels.length} hotspot talkgroup${builtChannels.length === 1 ? "" : "s"} into "${HOTSPOT_ZONE_NAME}" (${uniqueNetworks.join(", ")}).`,
+    );
+    return {
+      ...activePlan,
+      hotspotTalkgroups: sanitizedList,
+      preferences: this.serializePreferences(),
+      hotspot_build: {
+        zone_name: HOTSPOT_ZONE_NAME,
+        channel_count: builtChannels.length,
+        networks: uniqueNetworks,
+        mode,
+        power,
+        rx_freq_mhz: rxFreqMhz,
+        tx_freq_mhz: txFreqMhz,
+        color_code: colorCode,
+        standalone: standaloneRequested,
+      },
+      dmr_artifacts: artifacts,
+    };
   }
 
   /**

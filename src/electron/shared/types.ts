@@ -521,6 +521,8 @@ export interface UserPreferences {
   hotspotPower?: "Low" | "Mid" | "High";
   hotspotColorCode?: number;
   hotspotNetworkPrefixes?: Record<string, string>;
+  /** User-curated persistent hotspot talkgroup list managed in DMR Studio -> Hotspot Builder. */
+  hotspotTalkgroups?: HotspotTalkgroupEntry[];
   defaultDstarUrcall?: string;
   defaultDstarRpt2Mode?: "GATEWAY" | "LOCAL";
   defaultDstarDigitalSquelch?: "Off" | "Code";
@@ -553,6 +555,18 @@ export type DmrHotspotNetwork = "BRANDMEISTER" | "TGIF";
 export type DmrHotspotMode = "simplex" | "duplex";
 
 export type DmrZoneStrategy = "single" | "per_repeater" | "per_network";
+
+/**
+ * Single user-curated talkgroup entry in the DMR Studio Hotspot Talkgroup Builder.
+ */
+export interface HotspotTalkgroupEntry {
+  tg: number;
+  name: string;
+  network?: string;
+  ts: 1 | 2;
+  call_type: DmrCallType;
+  enabled?: boolean;
+}
 
 export interface DmrRadioLimits {
   max_zone_name_len?: number;

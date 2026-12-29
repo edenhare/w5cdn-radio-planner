@@ -38,7 +38,7 @@
           <span class="brand-call">W5CDN</span>
           <span class="brand-title">RADIO PLANNER</span>
         </div>
-        <button type="button" class="app-version-pill mono" id="rpVersionPill" title="W5CDN RadioPlanner version — click to check for updates">v0.8.10</button>
+        <button type="button" class="app-version-pill mono" id="rpVersionPill" title="W5CDN RadioPlanner version — click to check for updates">v0.8.11</button>
         <button type="button" class="lookup-source-pill config-required hidden" id="lookupSourcePill" title="Click to configure QRZ XML credentials in Preferences">Configuration Required</button>
         <button type="button" class="lookup-source-pill update-available hidden" id="btnUpdateBanner" title="A newer version of W5CDN RadioPlanner is available — click to review and update">Update available</button>
       </div>
@@ -1337,7 +1337,7 @@
             <div class="system-card" id="updateSectionCard">
               <div class="plan-header-row">
                 <div class="plan-actions">
-                  <span class="pill pill-blue mono" id="updateVersionPill">v0.8.10</span>
+                  <span class="pill pill-blue mono" id="updateVersionPill">v0.8.11</span>
                 </div>
                 <div class="plan-actions">
                   <button type="button" class="btn btn-sm" id="btnCheckUpdate">Check for Updates</button>
@@ -2222,15 +2222,15 @@
         </div>
       </div>
 
-      <!-- View 3: Optional Hotspot Sync (reads Hotspot RF & BM/TGIF ESSID directly from Preferences -> DMR) -->
+      <!-- View 3: Hotspot Talkgroup Builder & Live Static TG Sync -->
       <div id="dmrViewHotspot" class="hidden" style="display:flex; flex-direction:column; flex:1; min-height:0;">
         <form id="dmrHotspotForm" style="display:flex; flex-direction:column; flex:1; min-height:0;">
           <div class="modal-body" style="display:flex; flex-direction:column; gap:12px; overflow:auto; flex:1; min-height:0;">
             <div class="system-card" style="display:flex; flex-direction:column; gap:10px;">
               <div class="plan-header-row" style="flex-wrap:wrap; gap:8px;">
                 <div>
-                  <div class="mgr-card-title">Personal Hotspot Zone Sync (Opt-In)</div>
-                  <div class="mgr-card-sub">Uses your saved Hotspot RF settings, DMRGateway prefixes, and per-network DMR ID + ESSID from <strong>Preferences → DMR</strong> to populate the dedicated <strong>My Hotspot</strong> zone.</div>
+                  <div class="mgr-card-title">Personal Hotspot Talkgroup Builder &amp; Network Sync</div>
+                  <div class="mgr-card-sub">Curate all static, dynamic, and multi-network talkgroups for your hotspot in one persistent list. Your saved Hotspot RF frequency, simplex/duplex mode, Color Code, power, and DMRGateway prefixes from <strong>Preferences → DMR</strong> apply automatically.</div>
                 </div>
                 <div class="plan-actions">
                   <span class="pill pill-cyan mono" id="dmrHotspotKeyPill">API Key Status</span>
@@ -2240,36 +2240,92 @@
 
               <div class="form-grid-2">
                 <div class="field">
-                  <label for="dmrHsNetwork">Network to Sync</label>
-                  <select id="dmrHsNetwork" class="select">
-                    <option value="BRANDMEISTER">BrandMeister (API v2)</option>
-                    <option value="TGIF">TGIF Network (API v1)</option>
-                  </select>
+                  <label for="dmrHsNetwork">Network for Static TG Pull / Direct Sync</label>
+                  <div class="plan-actions" style="flex-wrap:wrap; gap:6px;">
+                    <select id="dmrHsNetwork" class="select select-sm" style="flex:1; min-width:170px;">
+                      <option value="BRANDMEISTER">BrandMeister (API v2)</option>
+                      <option value="TGIF">TGIF Network (API v1)</option>
+                    </select>
+                    <button type="button" class="btn btn-primary btn-xs" id="btnDmrHsImportNetwork" title="Pull your live static talkgroups from the selected network and merge them into the builder list below">⬇ Pull &amp; Merge Static TGs</button>
+                  </div>
                 </div>
                 <div class="field">
-                  <label>Active Configuration (from Preferences → DMR)</label>
+                  <label>Active Hotspot RF Config (from Preferences → DMR)</label>
                   <div class="mgr-card-sub mono" id="dmrHsConfigSummary" style="padding:7px 10px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--bg-input);">--</div>
                 </div>
               </div>
-
-              <label class="panel-toggle-switch">
-                <input type="checkbox" id="dmrHsUseFallback" /> Use default talkgroups from Preferences if hotspot has 0 static TGs configured
-              </label>
-              <label class="panel-toggle-switch">
-                <input type="checkbox" id="dmrHsAppend" checked /> Merge with other networks in "My Hotspot" (multi-network WPSD DMRGateway)
-              </label>
             </div>
 
+            <!-- Curated Hotspot Talkgroups Table -->
+            <div class="system-card" style="display:flex; flex-direction:column; gap:8px;">
+              <div class="plan-header-row" style="flex-wrap:wrap; gap:8px;">
+                <div class="plan-title-block">
+                  <span class="section-label">My Hotspot Talkgroups</span>
+                  <span class="pill pill-emerald mono" id="dmrHsTgCountPill">0 enabled</span>
+                </div>
+                <div class="plan-actions" style="flex-wrap:wrap; gap:6px;">
+                  <button type="button" class="btn btn-xs btn-primary" id="btnDmrHsAddRow" title="Add a blank talkgroup row">+ Add Talkgroup</button>
+                  <button type="button" class="btn btn-xs" id="btnDmrHsAddEssentials" title="Add common hotspot talkgroups (Parrot 9990, Disconnect 4000, Local 9, Worldwide 91, USA 3100, TAC 310)">+ Essentials</button>
+                  <button type="button" class="btn btn-xs" id="btnDmrHsToggleBulk" title="Paste multiple talkgroups at once">📋 Bulk Paste</button>
+                  <button type="button" class="btn btn-xs" id="btnDmrHsSaveList" title="Save your hotspot talkgroup list to preferences.yaml">💾 Save List</button>
+                </div>
+              </div>
+
+              <div class="hidden" id="dmrHsBulkWrap" style="display:flex; flex-direction:column; gap:6px; padding:8px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--bg-input);">
+                <label for="dmrHsBulkInput" class="mgr-card-sub">Paste one talkgroup per line — e.g. <code>3148, Texas, BrandMeister, 2, Group</code> or <code>31665 = TGIF Main : TGIF : 2</code> or <code>9990 Parrot Private</code></label>
+                <textarea id="dmrHsBulkInput" class="textarea mono" rows="3" placeholder="3148, Texas, BrandMeister, 2, Group&#10;3100, USA Nationwide, BrandMeister, 2, Group&#10;31665, TGIF Main, TGIF, 2, Group&#10;9990 Parrot Private"></textarea>
+                <div class="plan-actions" style="justify-content:flex-end;">
+                  <button type="button" class="btn btn-xs" id="btnDmrHsBulkCancel">Cancel</button>
+                  <button type="button" class="btn btn-xs btn-primary" id="btnDmrHsBulkApply">Add Lines to List</button>
+                </div>
+              </div>
+
+              <div class="tpl-sheet-wrap">
+                <table class="tpl-sheet-table">
+                  <thead>
+                    <tr>
+                      <th style="width:38px;" title="Include this talkgroup when building My Hotspot">On</th>
+                      <th style="width:105px;">TG ID *</th>
+                      <th>Talkgroup Name *</th>
+                      <th style="width:140px;">Network</th>
+                      <th style="width:76px;">Timeslot</th>
+                      <th style="width:94px;">Call Type</th>
+                      <th style="width:86px;">Order / Del</th>
+                    </tr>
+                  </thead>
+                  <tbody id="dmrHsTgsTbody"></tbody>
+                </table>
+              </div>
+              <div class="mgr-card-sub" id="dmrHsPrefixHint">Tip: DMRGateway network prefixes from Preferences → DMR are applied automatically when building channels. Simplex hotspots always use TS2.</div>
+            </div>
+
+            <!-- Advanced Direct Live Sync Options (preserves one-click API sync workflow) -->
+            <details class="collapsible-pane" id="paneDmrDirectSync">
+              <summary>Direct Live API Sync Options (BrandMeister / TGIF)</summary>
+              <div style="display:flex; flex-direction:column; gap:8px; padding-top:8px;">
+                <label class="panel-toggle-switch">
+                  <input type="checkbox" id="dmrHsUseFallback" /> Use default talkgroups from Preferences if hotspot has 0 static TGs configured
+                </label>
+                <label class="panel-toggle-switch">
+                  <input type="checkbox" id="dmrHsAppend" checked /> Merge with other networks in "My Hotspot" (multi-network WPSD DMRGateway)
+                </label>
+                <div class="plan-actions">
+                  <button type="submit" class="btn btn-xs" id="btnDmrSyncHotspot">⟳ Direct Live Sync → My Hotspot Zone</button>
+                </div>
+              </div>
+            </details>
+
             <div class="system-card hidden" id="dmrHotspotResultCard" style="display:flex; flex-direction:column; gap:6px;">
-              <div class="section-label">Last Hotspot Sync Result</div>
+              <div class="section-label">Last Hotspot Build / Sync Result</div>
               <div id="dmrHotspotResultSummary" class="mgr-card-sub mono"></div>
             </div>
           </div>
           <div class="modal-footer modal-footer-split">
             <button type="button" class="btn btn-sm" id="btnDmrHotspotEditPrefsFooter">⚙ Preferences → DMR</button>
-            <div class="plan-actions">
-              <button type="button" class="btn" data-close-modal="dmrStudioBackdrop">Close</button>
-              <button type="submit" class="btn btn-success" id="btnDmrSyncHotspot">⟳ Sync Hotspot → My Hotspot Zone</button>
+            <div class="plan-actions" style="flex-wrap:wrap; gap:6px;">
+              <button type="button" class="btn btn-sm" id="btnDmrHsBuildStandalone" title="Create a standalone My Hotspot codeplug containing all enabled talkgroups above (ideal for CPS export)">⚡ Standalone Hotspot Plan</button>
+              <button type="button" class="btn btn-success btn-sm" id="btnDmrHsBuildApply" title="Save list and build all enabled talkgroups into your active plan's My Hotspot zone">✓ Build → My Hotspot Zone</button>
+              <button type="button" class="btn btn-sm" data-close-modal="dmrStudioBackdrop">Close</button>
             </div>
           </div>
         </form>

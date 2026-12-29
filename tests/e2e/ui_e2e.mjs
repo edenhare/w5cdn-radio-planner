@@ -1117,6 +1117,40 @@ async function run() {
     await page.click('#panelsModalBackdrop [data-close-modal="panelsModalBackdrop"]');
     await page.waitForSelector("#panelsModalBackdrop", { state: "hidden" });
 
+    // 15. Verify DMR Studio -> Hotspot Talkgroup Builder (+ Essentials, Bulk Paste, Build -> My Hotspot Zone)
+    await page.click("#btnToggleDmrStudio");
+    await page.waitForSelector("#dmrStudioBackdrop:not(.hidden)");
+    await page.click('#dmrStudioBackdrop [data-dmr-tab="hotspot"]');
+    await page.waitForSelector("#dmrViewHotspot:not(.hidden)");
+    await page.click("#btnDmrHsAddEssentials");
+    await page.waitForTimeout(120);
+    assert.equal(
+      await page.locator("#dmrHsTgsTbody tr[data-hs-tg-row]").count(),
+      6,
+      "Clicking + Essentials should add 6 essential hotspot talkgroups",
+    );
+    await page.click("#btnDmrHsToggleBulk");
+    await page.waitForSelector("#dmrHsBulkWrap:not(.hidden)");
+    await page.fill("#dmrHsBulkInput", "3148, Texas Statewide, BrandMeister, 2, Group\n31665, TGIF Main, TGIF, 2, Group");
+    await page.click("#btnDmrHsBulkApply");
+    await page.waitForSelector("#dmrHsBulkWrap.hidden", { state: "attached" });
+    assert.equal(
+      await page.locator("#dmrHsTgsTbody tr[data-hs-tg-row]").count(),
+      8,
+      "Bulk paste should merge 2 custom talkgroups into the hotspot builder list",
+    );
+    assert.equal(
+      (await page.locator("#dmrHsTgCountPill").textContent())?.trim(),
+      "8 enabled / 8 total",
+      "Hotspot TG count pill should display 8 enabled / 8 total",
+    );
+    await page.click("#btnDmrHsBuildApply");
+    await page.waitForSelector("#dmrHotspotResultCard:not(.hidden)");
+    const hsBuildSummary = (await page.locator("#dmrHotspotResultSummary").textContent()) || "";
+    assert.ok(hsBuildSummary.includes("Built 8 talkgroup(s)"), `Expected hotspot build summary for 8 talkgroups, got: ${hsBuildSummary}`);
+    await page.click('#dmrStudioBackdrop [data-close-modal="dmrStudioBackdrop"]');
+    await page.waitForSelector("#dmrStudioBackdrop", { state: "hidden" });
+
     console.log(
       `PLAYWRIGHT_E2E_OK rows=${rowCount} theme=${activeTheme} checkedIds=${uiAudit.checkedIds} interactive=${uiAudit.interactiveCount}`
     );

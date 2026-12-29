@@ -5710,7 +5710,171 @@
     }
   }
 
-  function syncDmrHotspotFormDefaults() {
+  const HOTSPOT_ESSENTIAL_TGS = [
+    { tg: 9990, name: "Parrot", network: "BrandMeister", ts: 2, call_type: "Private", enabled: true },
+    { tg: 4000, name: "Disconnect", network: "BrandMeister", ts: 2, call_type: "Private", enabled: true },
+    { tg: 9, name: "Local 9", network: "BrandMeister", ts: 2, call_type: "Group", enabled: true },
+    { tg: 91, name: "Worldwide", network: "BrandMeister", ts: 2, call_type: "Group", enabled: true },
+    { tg: 3100, name: "USA Nationwide", network: "BrandMeister", ts: 2, call_type: "Group", enabled: true },
+    { tg: 310, name: "TAC 310", network: "BrandMeister", ts: 2, call_type: "Group", enabled: true },
+  ];
+
+  function getHotspotGatewayPrefix(networkName) {
+    const prefixes = state.prefs.hotspotNetworkPrefixes || {};
+    const target = String(networkName || "").trim().toLowerCase();
+    if (!target) return "";
+    const match = Object.entries(prefixes).find(([k]) => k.trim().toLowerCase() === target);
+    return match ? String(match[1] || "").replace(/\D+/g, "") : "";
+  }
+
+  function formatDialedHotspotTg(tg, networkName) {
+    const raw = String(tg || "").replace(/\D+/g, "");
+    if (!raw) return "";
+    const pfx = getHotspotGatewayPrefix(networkName);
+    if (!pfx || raw.startsWith(pfx)) return raw;
+    return `${pfx}${raw}`;
+  }
+
+  function readHotspotTalkgroupsFromDom() {
+    const tbody = $("dmrHsTgsTbody");
+    if (!tbody) return [];
+    const rows = Array.from(tbody.querySelectorAll("tr[data-hs-tg-row]"));
+    const out = [];
+    for (const tr of rows) {
+      const tg = Number(tr.querySelector(".hs-tg-id")?.value || 0);
+      if (!Number.isFinite(tg) || tg < 1) continue;
+      const name = (tr.querySelector(".hs-tg-name")?.value || "").trim() || `TG ${Math.round(tg)}`;
+      const network = (tr.querySelector(".hs-tg-net")?.value || "").trim() || "BrandMeister";
+      const ts = Number(tr.querySelector(".hs-tg-ts")?.value) === 1 ? 1 : 2;
+      const call_type = tr.querySelector(".hs-tg-ct")?.value === "Private" ? "Private" : "Group";
+      const enabled = Boolean(tr.querySelector(".hs-tg-en")?.checked);
+      out.push({ tg: Math.round(tg), name, network, ts, call_type, enabled });
+    }
+    return out;
+  }
+
+  function updateHotspotTgCountPill() {
+    const list = readHotspotTalkgroupsFromDom();
+    const enabledCnt = list.filter((t) => t.enabled !== false).length;
+    if ($("dmrHsTgCountPill")) {
+      $("dmrHsTgCountPill").textContent = `${enabledCnt} enabled / ${list.length} total`;
+    }
+  }
+
+  function renderHotspotTalkgroupsTable(list) {
+    const tbody = $("dmrHsTgsTbody");
+    if (!tbody) return;
+    const items = Array.isArray(list) ? list : [];
+    const isSimplex = (state.prefs.hotspotMode || "simplex") === "simplex";
+
+    if (items.length === 0) {
+      tbody.innerHTML = `
+        <tr>
+          <td colspan="7" class="mgr-card-sub" style="text-align:center; padding:14px;">
+            No custom hotspot talkgroups yet — click <strong>+ Add Talkgroup</strong>, <strong>+ Essentials</strong>, <strong>📋 Bulk Paste</strong>, or <strong>⬇ Pull &amp; Merge Static TGs</strong>.
+          </td>
+        </tr>`;
+      updateHotspotTgCountPill();
+      return;
+    }
+
+    tbody.innerHTML = items
+      .map((item, idx) => {
+        const net = item.network || "BrandMeister";
+        const dialed = formatDialedHotspotTg(item.tg, net);
+        const pfxBadge =
+          dialed && String(dialed) !== String(item.tg || "")
+            ? `<div class="mgr-card-sub mono" style="font-size:0.75em;">Dials ${escHtml(dialed)}</div>`
+            : "";
+        return `
+          <tr data-hs-tg-row="${idx}">
+            <td style="text-align:center;">
+              <input type="checkbox" class="hs-tg-en" aria-label="Enable talkgroup" ${item.enabled !== false ? "checked" : ""} />
+            </td>
+            <td>
+              <input type="number" min="1" max="16777215" class="input input-sm mono hs-tg-id" aria-label="Talkgroup ID" value="${escHtml(item.tg ?? "")}" placeholder="3148" />
+              ${pfxBadge}
+            </td>
+            <td>
+              <input type="text" maxlength="48" class="input input-sm hs-tg-name" aria-label="Talkgroup Name" value="${escHtml(item.name || "")}" placeholder="e.g. Texas Statewide" />
+            </td>
+            <td>
+              <input type="text" maxlength="32" list="dmrNetworksDatalist" class="input input-sm hs-tg-net" aria-label="DMR Network" value="${escHtml(net)}" placeholder="BrandMeister" />
+            </td>
+            <td>
+              <select class="select select-sm hs-tg-ts" aria-label="Timeslot" ${isSimplex ? 'title="Simplex hotspots always transmit on TS2"' : ""}>
+                <option value="2" ${Number(item.ts) !== 1 ? "selected" : ""}>TS2</option>
+                <option value="1" ${Number(item.ts) === 1 ? "selected" : ""}>TS1</option>
+              </select>
+            </td>
+            <td>
+              <select class="select select-sm hs-tg-ct" aria-label="Call Type">
+                <option value="Group" ${item.call_type !== "Private" ? "selected" : ""}>Group</option>
+                <option value="Private" ${item.call_type === "Private" ? "selected" : ""}>Private</option>
+              </select>
+            </td>
+            <td style="white-space:nowrap;">
+              <button type="button" class="btn btn-ghost btn-xs hs-tg-up" title="Move up" ${idx === 0 ? "disabled" : ""}>↑</button>
+              <button type="button" class="btn btn-ghost btn-xs hs-tg-down" title="Move down" ${idx === items.length - 1 ? "disabled" : ""}>↓</button>
+              <button type="button" class="btn btn-ghost btn-xs hs-tg-del" title="Remove talkgroup">✕</button>
+            </td>
+          </tr>`;
+      })
+      .join("");
+
+    tbody.querySelectorAll("tr[data-hs-tg-row]").forEach((tr, idx) => {
+      tr.querySelector(".hs-tg-en")?.addEventListener("change", updateHotspotTgCountPill);
+      tr.querySelector(".hs-tg-id")?.addEventListener("change", () => {
+        const tgNum = Number(tr.querySelector(".hs-tg-id")?.value || 0);
+        if ((tgNum === 9990 || tgNum === 4000) && tr.querySelector(".hs-tg-ct")) {
+          tr.querySelector(".hs-tg-ct").value = "Private";
+        }
+        updateHotspotTgCountPill();
+      });
+      tr.querySelector(".hs-tg-up")?.addEventListener("click", () => {
+        const cur = readHotspotTalkgroupsFromDom();
+        if (idx > 0 && idx < cur.length) {
+          [cur[idx - 1], cur[idx]] = [cur[idx], cur[idx - 1]];
+          renderHotspotTalkgroupsTable(cur);
+        }
+      });
+      tr.querySelector(".hs-tg-down")?.addEventListener("click", () => {
+        const cur = readHotspotTalkgroupsFromDom();
+        if (idx >= 0 && idx < cur.length - 1) {
+          [cur[idx], cur[idx + 1]] = [cur[idx + 1], cur[idx]];
+          renderHotspotTalkgroupsTable(cur);
+        }
+      });
+      tr.querySelector(".hs-tg-del")?.addEventListener("click", () => {
+        const cur = readHotspotTalkgroupsFromDom();
+        cur.splice(idx, 1);
+        renderHotspotTalkgroupsTable(cur);
+      });
+    });
+
+    updateHotspotTgCountPill();
+  }
+
+  function appendHotspotTalkgroupRow(entry = null) {
+    const cur = readHotspotTalkgroupsFromDom();
+    const defaultNet = $("dmrHsNetwork")?.value === "TGIF" ? "TGIF" : "BrandMeister";
+    cur.push(
+      entry || {
+        tg: "",
+        name: "",
+        network: defaultNet,
+        ts: 2,
+        call_type: "Group",
+        enabled: true,
+      }
+    );
+    renderHotspotTalkgroupsTable(cur);
+    const rows = $("dmrHsTgsTbody")?.querySelectorAll("tr[data-hs-tg-row]");
+    const lastRow = rows && rows.length ? rows[rows.length - 1] : null;
+    lastRow?.querySelector(".hs-tg-id")?.focus();
+  }
+
+  function syncDmrHotspotFormDefaults(reloadTable = false) {
     if ($("dmrHsNetwork") && !$("dmrHsNetwork").dataset.userEdited) {
       $("dmrHsNetwork").value = state.prefs.hotspotNetwork || "BRANDMEISTER";
     }
@@ -5726,13 +5890,19 @@
     const cc = state.prefs.hotspotColorCode ?? 1;
     const power = state.prefs.hotspotPower || "Low";
     const prefixes = state.prefs.hotspotNetworkPrefixes || {};
-    const prefixMatch = Object.entries(prefixes).find(([k]) => k.toLowerCase() === netLabel.toLowerCase());
+    const prefixSummary = Object.entries(prefixes)
+      .map(([k, v]) => `${k}=${v}`)
+      .join(", ");
     const summaryEl = $("dmrHsConfigSummary");
     if (summaryEl) {
-      const idStr = dmrId ? `ID ${dmrId}` : `⚠ No ${netLabel} DMR ID + ESSID set`;
+      const idStr = dmrId ? `ID ${dmrId}` : `No ${netLabel} ESSID`;
       const freqStr = mode === "duplex" ? `RX ${rx.toFixed(4)} / TX ${tx.toFixed(4)} MHz (Duplex)` : `${rx.toFixed(4)} MHz (Simplex → TS2)`;
-      const pfxStr = prefixMatch ? ` • Prefix ${prefixMatch[1]}` : "";
+      const pfxStr = prefixSummary ? ` • Prefixes: ${prefixSummary}` : "";
       summaryEl.textContent = `${idStr} • ${freqStr} • CC ${cc} • ${power}${pfxStr}`;
+    }
+    if (reloadTable || !$("dmrHsTgsTbody")?.dataset.loaded) {
+      if ($("dmrHsTgsTbody")) $("dmrHsTgsTbody").dataset.loaded = "1";
+      renderHotspotTalkgroupsTable(state.prefs.hotspotTalkgroups || []);
     }
     syncDmrHotspotKeyPill();
   }
@@ -7499,7 +7669,7 @@
         state.cachedStates = res.cached_states || [];
         $("prefsModalBackdrop").classList.add("hidden");
         if (!$("dmrStudioBackdrop")?.classList.contains("hidden")) {
-          syncDmrHotspotFormDefaults();
+          syncDmrHotspotFormDefaults(true);
         }
         toast("Preferences saved", "success");
       } catch (err) {
@@ -7921,8 +8091,139 @@
     $("btnDmrHotspotEditPrefsFooter")?.addEventListener("click", openHotspotPrefsFromDmrStudio);
     $("dmrHsNetwork")?.addEventListener("change", () => {
       $("dmrHsNetwork").dataset.userEdited = "1";
-      syncDmrHotspotFormDefaults();
+      syncDmrHotspotFormDefaults(false);
     });
+    $("btnDmrHsAddRow")?.addEventListener("click", () => appendHotspotTalkgroupRow());
+    $("btnDmrHsAddEssentials")?.addEventListener("click", () => {
+      const cur = readHotspotTalkgroupsFromDom();
+      const existingKeys = new Set(cur.map((t) => `${t.tg}|${(t.network || "").toLowerCase()}|${t.call_type}`));
+      let added = 0;
+      for (const ess of HOTSPOT_ESSENTIAL_TGS) {
+        const k = `${ess.tg}|${ess.network.toLowerCase()}|${ess.call_type}`;
+        if (!existingKeys.has(k)) {
+          cur.push({ ...ess });
+          existingKeys.add(k);
+          added += 1;
+        }
+      }
+      renderHotspotTalkgroupsTable(cur);
+      toast(added > 0 ? `Added ${added} essential hotspot talkgroup(s)` : "All essential talkgroups are already in your list", "info");
+    });
+    $("btnDmrHsToggleBulk")?.addEventListener("click", () => {
+      const wrap = $("dmrHsBulkWrap");
+      if (!wrap) return;
+      wrap.classList.toggle("hidden");
+      if (!wrap.classList.contains("hidden")) $("dmrHsBulkInput")?.focus();
+    });
+    $("btnDmrHsBulkCancel")?.addEventListener("click", () => {
+      $("dmrHsBulkWrap")?.classList.add("hidden");
+    });
+    $("btnDmrHsBulkApply")?.addEventListener("click", async () => {
+      const bulkText = ($("dmrHsBulkInput")?.value || "").trim();
+      if (!bulkText) {
+        toast("Paste at least one talkgroup line first", "warning");
+        return;
+      }
+      try {
+        // First persist current unsaved edits so bulk append merges cleanly
+        const currentRows = readHotspotTalkgroupsFromDom();
+        await api("/api/dmr/hotspot-talkgroups/save", {
+          method: "POST",
+          body: JSON.stringify({ talkgroups: currentRows }),
+        });
+        const defaultNet = $("dmrHsNetwork")?.value === "TGIF" ? "TGIF" : "BrandMeister";
+        const res = await api("/api/dmr/hotspot-talkgroups/save", {
+          method: "POST",
+          body: JSON.stringify({ bulk_text: bulkText, default_network: defaultNet }),
+        });
+        if (res.preferences) state.prefs = { ...state.prefs, ...res.preferences };
+        renderHotspotTalkgroupsTable(res.hotspotTalkgroups || []);
+        $("dmrHsBulkInput").value = "";
+        $("dmrHsBulkWrap")?.classList.add("hidden");
+        toast(res.message || "Added talkgroups from bulk paste", "success");
+      } catch (err) {
+        toast(`Bulk paste failed: ${err.message}`, "error", err);
+      }
+    });
+    $("btnDmrHsSaveList")?.addEventListener("click", async () => {
+      const rows = readHotspotTalkgroupsFromDom();
+      try {
+        const res = await api("/api/dmr/hotspot-talkgroups/save", {
+          method: "POST",
+          body: JSON.stringify({ talkgroups: rows }),
+        });
+        if (res.preferences) state.prefs = { ...state.prefs, ...res.preferences };
+        renderHotspotTalkgroupsTable(res.hotspotTalkgroups || []);
+        toast(res.message || "Saved hotspot talkgroup list", "success");
+      } catch (err) {
+        toast(`Save failed: ${err.message}`, "error", err);
+      }
+    });
+    $("btnDmrHsImportNetwork")?.addEventListener("click", async () => {
+      const btn = $("btnDmrHsImportNetwork");
+      const prev = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "Pulling...";
+      try {
+        const res = await api("/api/dmr/hotspot-talkgroups/import", {
+          method: "POST",
+          body: JSON.stringify({
+            network: $("dmrHsNetwork")?.value || "BRANDMEISTER",
+            current_talkgroups: readHotspotTalkgroupsFromDom(),
+          }),
+        });
+        if (res.preferences) state.prefs = { ...state.prefs, ...res.preferences };
+        renderHotspotTalkgroupsTable(res.hotspotTalkgroups || []);
+        toast(res.message || "Imported static talkgroups", "success");
+      } catch (err) {
+        toast(`Import failed: ${err.message}`, "error", err);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = prev;
+      }
+    });
+    const runHotspotBuilderBuild = async (standalone) => {
+      const rows = readHotspotTalkgroupsFromDom();
+      if (rows.filter((r) => r.enabled !== false).length === 0) {
+        toast("Add and enable at least one talkgroup first", "warning");
+        return;
+      }
+      const btn = standalone ? $("btnDmrHsBuildStandalone") : $("btnDmrHsBuildApply");
+      const prev = btn?.textContent || "";
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "Building...";
+      }
+      try {
+        const res = await api("/api/dmr/hotspot-talkgroups/build", {
+          method: "POST",
+          body: JSON.stringify({
+            talkgroups: rows,
+            standalone: Boolean(standalone),
+            radio_id: $("targetRadioSelect")?.value || undefined,
+          }),
+        });
+        if (res.preferences) state.prefs = { ...state.prefs, ...res.preferences };
+        if (Array.isArray(res.hotspotTalkgroups)) renderHotspotTalkgroupsTable(res.hotspotTalkgroups);
+        state.dmrArtifacts = res.dmr_artifacts || state.dmrArtifacts;
+        renderActivePlan(res);
+        renderDmrArtifactsView();
+        if (res.hotspot_build) {
+          $("dmrHotspotResultCard")?.classList.remove("hidden");
+          $("dmrHotspotResultSummary").textContent = `Built ${res.hotspot_build.channel_count} talkgroup(s) across ${(res.hotspot_build.networks || []).join(", ")} @ ${Number(res.hotspot_build.rx_freq_mhz).toFixed(4)} MHz (${res.hotspot_build.mode}, CC ${res.hotspot_build.color_code}, ${res.hotspot_build.power}) -> Zone "${res.hotspot_build.zone_name}"`;
+        }
+        toast(res.message || "Built My Hotspot zone", "success");
+      } catch (err) {
+        toast(`Hotspot build failed: ${err.message}`, "error", err);
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = prev;
+        }
+      }
+    };
+    $("btnDmrHsBuildApply")?.addEventListener("click", () => runHotspotBuilderBuild(false));
+    $("btnDmrHsBuildStandalone")?.addEventListener("click", () => runHotspotBuilderBuild(true));
     $("dmrHotspotForm")?.addEventListener("submit", async (e) => {
       e.preventDefault();
       const submitBtn = $("btnDmrSyncHotspot");
@@ -8128,7 +8429,7 @@
     try {
       await refreshSuiteAppSwitcher();
       const cfg = await api("/api/config");
-      state.appVersion = cfg.version || "0.8.10";
+      state.appVersion = cfg.version || "0.8.11";
       state.installMode = cfg.install_mode || "source";
       state.configDir = cfg.config_dir || "";
       if ($("rpVersionPill")) $("rpVersionPill").textContent = `v${state.appVersion}`;
