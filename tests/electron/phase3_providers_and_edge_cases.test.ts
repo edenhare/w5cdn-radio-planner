@@ -26,6 +26,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { restoreConfigBackupZipBytes } from "../../src/electron/main/backup";
 import { NameCondenser } from "../../src/electron/main/condenser";
 import {
+  CHIRP_ANALOG_COLUMNS,
+  CHIRP_COLUMNS,
   exportChirpCsv,
   exportCodeplugCsv,
   exportCustomCpsCsv,
@@ -1034,6 +1036,229 @@ describe("Phase 3: Online Providers (Mocked Fetch), Session Persistence & Router
       expect(zipRes.headers.get("content-type")).toContain("application/zip");
     } finally {
       await srv.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("exports device-specific vs generic CHIRP CSVs and respects preferences + per-export override", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rp_chirp_modes_"));
+    try {
+      const ws = new WebWorkspace({ baseDir: tmpDir, loadPersistedSession: false, offlineOnly: true });
+      const baofengSpec = ws.radioMgr.getRadio("baofeng_5rm");
+      const ic9700Spec = ws.radioMgr.getRadio("icom_ic9700");
+      expect(baofengSpec?.chirp).toBeDefined();
+      expect(ic9700Spec?.chirp).toBeDefined();
+
+      const sampleChannels: RadioChannel[] = [
+        {
+          number: 1,
+          name: "2m Rptr",
+          rxFreq: 146.94,
+          txFreq: 146.34,
+          offset: 0.6,
+          offsetDir: "-",
+          toneMode: "TSQL",
+          ctcss: "110.9",
+          rxCtcss: "136.5",
+          dcs: "023",
+          rxDcs: "023",
+          dcsPolarity: "NN",
+          mode: "FM",
+          power: "High",
+          bandwidth: "25KHz",
+          comment: "Split CTCSS repeater",
+        },
+        {
+          number: 2,
+          name: "GMRS 8",
+          rxFreq: 467.5625,
+          txFreq: 467.5625,
+          offset: 0,
+          offsetDir: "off",
+          toneMode: "None",
+          ctcss: "None",
+          dcs: "023",
+          dcsPolarity: "NN",
+          mode: "FM",
+          power: "Low",
+          bandwidth: "12.5KHz",
+          comment: "Narrowband FRS/GMRS",
+        },
+        {
+          number: 3,
+          name: "WX 1",
+          rxFreq: 162.55,
+          txFreq: 162.55,
+          offset: 0,
+          offsetDir: "off",
+          toneMode: "None",
+          ctcss: "None",
+          dcs: "023",
+          dcsPolarity: "NN",
+          mode: "FM",
+          power: "Mid",
+          specialType: "WX",
+          comment: "NOAA Weather",
+        },
+        {
+          number: 4,
+          name: "Cross Sat",
+          rxFreq: 435.3,
+          txFreq: 145.95,
+          offset: 289.35,
+          offsetDir: "-",
+          toneMode: "Tone",
+          ctcss: "67.0",
+          dcs: "023",
+          dcsPolarity: "NN",
+          mode: "FM",
+          power: "High",
+          comment: "Cross-band satellite",
+        },
+        {
+          number: 5,
+          name: "23cm DV",
+          rxFreq: 1291.0,
+          txFreq: 1271.0,
+          offset: 20.0,
+          offsetDir: "-",
+          toneMode: "None",
+          ctcss: "None",
+          dcs: "023",
+          dcsPolarity: "NN",
+          mode: "DV",
+          power: "Mid",
+          urcall: "CQCQCQ",
+          rpt1Call: "W5CDN  A",
+          rpt2Call: "W5CDN  G",
+          dvCode: 0,
+          comment: "23cm D-STAR",
+        },
+      ];
+
+      // 1. Baofeng 5RM DEVICE_SPECIFIC: 17 cols (no D-STAR), 8.0W/4.0W/1.0W, per-band TStep, WX Duplex=off, NFM, Cross tone
+      const bfSpecific = exportChirpCsv(sampleChannels, baofengSpec!, { chirpMode: "DEVICE_SPECIFIC" });
+      const bfSpecRows = bfSpecific.split(/\r?\n/).filter(Boolean).map((r) => r.split(","));
+      expect(bfSpecRows[0]).toEqual([...CHIRP_ANALOG_COLUMNS]);
+      expect(bfSpecRows[0]).toHaveLength(17);
+      // Row 1: 2m repeater with split TX/RX CTCSS -> Cross / Tone->Tone, 5.00 step, 8.0W
+      expect(bfSpecRows[1][5]).toBe("Cross");
+      expect(bfSpecRows[1][6]).toBe("110.9");
+      expect(bfSpecRows[1][7]).toBe("136.5");
+      expect(bfSpecRows[1][11]).toBe("Tone->Tone");
+      expect(bfSpecRows[1][13]).toBe("5.00");
+      expect(bfSpecRows[1][15]).toBe("8.0W");
+      // Row 2: Narrowband GMRS -> NFM, 12.50 step, 1.0W
+      expect(bfSpecRows[2][12]).toBe("NFM");
+      expect(bfSpecRows[2][13]).toBe("12.50");
+      expect(bfSpecRows[2][15]).toBe("1.0W");
+      // Row 3: NOAA WX -> Duplex=off, 25.00 step, 4.0W
+      expect(bfSpecRows[3][3]).toBe("off");
+      expect(bfSpecRows[3][13]).toBe("25.00");
+      expect(bfSpecRows[3][15]).toBe("4.0W");
+      // Row 4: Cross-band on Baofeng 5RM (supportsOddSplit: true) -> Duplex=split, Offset=145.950000
+      expect(bfSpecRows[4][3]).toBe("split");
+      expect(bfSpecRows[4][4]).toBe("145.950000");
+
+      // 2. Baofeng 5RM GENERIC: 21 cols, 50W/25W/5.0W, TStep=5.00, no Duplex=off, no NFM coercion
+      const bfGeneric = exportChirpCsv(sampleChannels, baofengSpec!, { chirpMode: "GENERIC" });
+      const bfGenRows = bfGeneric.split(/\r?\n/).filter(Boolean).map((r) => r.split(","));
+      expect(bfGenRows[0]).toEqual([...CHIRP_COLUMNS]);
+      expect(bfGenRows[0]).toHaveLength(21);
+      expect(bfGenRows[1][5]).toBe("TSQL");
+      expect(bfGenRows[1][13]).toBe("5.00");
+      expect(bfGenRows[1][15]).toBe("50W");
+      expect(bfGenRows[2][12]).toBe("FM");
+      expect(bfGenRows[2][15]).toBe("5.0W");
+      expect(bfGenRows[3][3]).toBe("");
+      expect(bfGenRows[3][15]).toBe("25W");
+
+      // 3. Icom IC-9700 DEVICE_SPECIFIC: keeps 21 cols (D-STAR), 100W/50W/10W, 23cm TStep=25.00, rxOnlyDuplexOff=false
+      const icSpecific = exportChirpCsv(sampleChannels, ic9700Spec!, { chirpMode: "DEVICE_SPECIFIC" });
+      const icRows = icSpecific.split(/\r?\n/).filter(Boolean).map((r) => r.split(","));
+      expect(icRows[0]).toEqual([...CHIRP_COLUMNS]);
+      expect(icRows[0]).toHaveLength(21);
+      expect(icRows[1][15]).toBe("100W");
+      expect(icRows[3][3]).toBe("");
+      expect(icRows[5][12]).toBe("DV");
+      expect(icRows[5][13]).toBe("25.00");
+      expect(icRows[5][15]).toBe("50W");
+      expect(icRows[5][17]).toBe("CQCQCQ");
+
+      // 4. Router preference persistence & per-export chirp_mode override
+      const router = new ApiRouter(ws, "0.8.5");
+      const genRes = await router.handle({
+        method: "POST",
+        pathname: "/api/plan/generate",
+        query: new URLSearchParams(),
+        bodyText: JSON.stringify({
+          mode: "PROXIMITY_SEARCH",
+          center_location: "Tyler, TX",
+          radius_miles: 25,
+          radio_id: "baofeng_5rm",
+        }),
+      });
+      expect(genRes.status).toBe(200);
+
+      // Default preference is DEVICE_SPECIFIC -> 17 columns for baofeng_5rm
+      const expDefault = await router.handle({
+        method: "POST",
+        pathname: "/api/codeplug/export",
+        query: new URLSearchParams(),
+        bodyText: JSON.stringify({ programmer_type: "CHIRP", filename: "default.csv" }),
+      });
+      expect(expDefault.status).toBe(200);
+      expect(String(expDefault.body).split(/\r?\n/)[0].split(",")).toHaveLength(17);
+
+      // Per-request override to GENERIC -> 21 columns
+      const expGenericOverride = await router.handle({
+        method: "POST",
+        pathname: "/api/codeplug/export",
+        query: new URLSearchParams(),
+        bodyText: JSON.stringify({ programmer_type: "CHIRP", filename: "generic.csv", chirp_mode: "GENERIC" }),
+      });
+      expect(expGenericOverride.status).toBe(200);
+      expect(String(expGenericOverride.body).split(/\r?\n/)[0].split(",")).toHaveLength(21);
+
+      // Save preference to GENERIC and verify default export uses GENERIC (21 cols)
+      const prefRes = await router.handle({
+        method: "PUT",
+        pathname: "/api/preferences",
+        query: new URLSearchParams(),
+        bodyText: JSON.stringify({ chirpExportMode: "GENERIC" }),
+      });
+      expect(prefRes.status).toBe(200);
+      const prefData = JSON.parse(String(prefRes.body)) as Record<string, Record<string, unknown>>;
+      expect(prefData.preferences.chirpExportMode).toBe("GENERIC");
+
+      const expAfterPref = await router.handle({
+        method: "POST",
+        pathname: "/api/codeplug/export",
+        query: new URLSearchParams(),
+        bodyText: JSON.stringify({ programmer_type: "CHIRP", filename: "after_pref.csv" }),
+      });
+      expect(expAfterPref.status).toBe(200);
+      expect(String(expAfterPref.body).split(/\r?\n/)[0].split(",")).toHaveLength(21);
+
+      // Verify editing/saving a radio via API preserves its chirp profile
+      const saveRadioRes = await router.handle({
+        method: "POST",
+        pathname: "/api/radios",
+        query: new URLSearchParams(),
+        bodyText: JSON.stringify({
+          id: "baofeng_5rm",
+          brand: "Baofeng",
+          model: "5RM (Modified)",
+          maxChannels: 999,
+          maxNameLength: 12,
+          programmerType: "CHIRP",
+          supportedBands: ["2m", "70cm", "WX"],
+          supportedModes: ["FM", "AM"],
+        }),
+      });
+      expect(saveRadioRes.status).toBe(200);
+      expect(ws.radioMgr.getRadio("baofeng_5rm")?.chirp?.powerLevels?.High).toBe("8.0W");
+    } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });

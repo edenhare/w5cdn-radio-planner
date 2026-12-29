@@ -83,6 +83,10 @@ function mergeBuiltinRadioDefaults(userSpec: TargetRadioSpec, builtin: TargetRad
     merged.csvLineEnding = builtin.csvLineEnding;
   }
 
+  if (!merged.chirp && builtin.chirp) {
+    merged.chirp = builtin.chirp;
+  }
+
   const userLimits = merged.dmr?.limits;
   const userCpsFiles =
     merged.dmr?.cpsFiles && Object.keys(merged.dmr.cpsFiles).length > 0 ? merged.dmr.cpsFiles : undefined;

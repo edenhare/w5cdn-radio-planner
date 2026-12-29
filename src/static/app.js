@@ -300,6 +300,7 @@
     dmrStudioTab: "overrides",
     dmrArtifacts: null,
     selectedExportFormat: null,
+    chirpModeUserOverride: null,
     lastExportSplitRadioId: null,
     skippedServices: new Set(),
   };
@@ -1039,6 +1040,13 @@
     state.prefs = { ...state.prefs, ...prefs, panel_layout: nextLayout, channelTableColumns: nextCols };
     applyVisualPrefs(state.prefs);
     applyChannelTableColumns(nextCols);
+    if (state.chirpModeUserOverride === null) {
+      const chirpChk = $("chkExportChirpDeviceSpecific");
+      if (chirpChk) {
+        chirpChk.checked = (state.prefs.chirpExportMode || "DEVICE_SPECIFIC") !== "GENERIC";
+      }
+    }
+    syncExportSplitByBandUi();
 
     try {
       localStorage.setItem(
@@ -2390,6 +2398,8 @@
   function syncExportSplitByBandUi() {
     const splitChk = $("chkExportSplitByBand");
     const splitWrap = $("exportSplitBandWrap");
+    const chirpWrap = $("exportChirpModeWrap");
+    const chirpChk = $("chkExportChirpDeviceSpecific");
     const prog = $("exportProgrammerSelect")?.value || "";
     const btn = $("btnPlanExportCsv");
     if (!btn) return;
@@ -2399,6 +2409,17 @@
     const isRtMultiFile = prog === "RT_SYSTEMS" && cpsFileCount > 1;
     const isMultiFileZip = isVendorMultiFile || isRtMultiFile;
     if (splitWrap) splitWrap.classList.toggle("hidden", isMultiFileZip);
+    if (chirpWrap) {
+      const isChirp = prog === "CHIRP";
+      chirpWrap.classList.toggle("hidden", !isChirp);
+      if (isChirp) {
+        const radioName = activeSpec ? `${activeSpec.brand || ""} ${activeSpec.model || ""}`.trim() : "Target Radio";
+        const hasChirpProfile = Boolean(activeSpec?.chirp);
+        chirpWrap.title = hasChirpProfile
+          ? `Tailor CHIRP CSV power levels, tuning steps, RX-only duplex, narrowband mode, and columns to ${radioName}. Uncheck for a universal 21-column generic CHIRP CSV.`
+          : `${radioName} does not define custom CHIRP driver overrides; exports universal 21-column CHIRP CSV.`;
+      }
+    }
     if (isMultiFileZip) {
       const countLabel = `${isRtMultiFile ? 5 : cpsFileCount} CSVs`;
       const radioLabel = activeSpec ? `${activeSpec.brand || ""} ${activeSpec.model || ""}`.trim() : "Factory";
@@ -2409,10 +2430,16 @@
       return;
     }
     const isSplit = Boolean(splitChk && splitChk.checked);
+    const chirpTag =
+      prog === "CHIRP"
+        ? chirpChk && !chirpChk.checked
+          ? "Generic CHIRP CSV"
+          : "Radio-Specific CHIRP CSV"
+        : "CSV";
     btn.textContent = isSplit ? "⬇ Export Band CSVs" : "⬇ Export CSV";
     btn.title = isSplit
-      ? "Download separate 1..N CSV files per RF band (for radios with per-band memory tabs) & save to ./exports/"
-      : "Download CSV & save to ./exports/";
+      ? `Download separate 1..N ${chirpTag} files per RF band (for radios with per-band memory tabs) & save to ./exports/`
+      : `Download ${chirpTag} & save to ./exports/`;
   }
 
   /**
@@ -2431,12 +2458,22 @@
     }
     const filename = getDefaultExportFilename(programmer);
     const splitByBand = Boolean($("chkExportSplitByBand")?.checked);
+    const chirpMode =
+      programmer === "CHIRP"
+        ? $("chkExportChirpDeviceSpecific")?.checked === false
+          ? "GENERIC"
+          : "DEVICE_SPECIFIC"
+        : undefined;
 
     try {
       if (splitByBand) {
         const res = await api("/api/codeplug/export-by-band", {
           method: "POST",
-          body: JSON.stringify({ programmer_type: programmer, filename }),
+          body: JSON.stringify({
+            programmer_type: programmer,
+            filename,
+            ...(chirpMode ? { chirp_mode: chirpMode } : {}),
+          }),
         });
         const files = Array.isArray(res.files) ? res.files : [];
         if (!files.length) throw new Error("No band CSV files were generated.");
@@ -2479,7 +2516,11 @@
       const resp = await fetch("/api/codeplug/export", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ programmer_type: programmer, filename }),
+        body: JSON.stringify({
+          programmer_type: programmer,
+          filename,
+          ...(chirpMode ? { chirp_mode: chirpMode } : {}),
+        }),
       });
       if (!resp.ok) {
         const err = await resp.json().catch(() => ({ detail: `HTTP ${resp.status}` }));
@@ -2489,7 +2530,13 @@
       const outName = filename.toLowerCase().endsWith(".csv") ? filename : `${filename}.csv`;
       const saved = await downloadTextFile(outName, csvText, "text/csv;charset=utf-8");
       if (saved) {
-        toast(`Exported ${outName} (${programmer}) & saved to ./exports/`, "success");
+        const fmtLabel =
+          programmer === "CHIRP"
+            ? chirpMode === "GENERIC"
+              ? "CHIRP · Generic"
+              : "CHIRP · Radio-Specific"
+            : programmer;
+        toast(`Exported ${outName} (${fmtLabel}) & saved to ./exports/`, "success");
       }
     } catch (err) {
       toast(`Export failed: ${err.message}`, "error", err);
@@ -4093,6 +4140,7 @@
     }
     if ($("prefDefaultExportsDir")) $("prefDefaultExportsDir").value = state.prefs.defaultExportsDir || "";
     if ($("prefCsvLineEnding")) $("prefCsvLineEnding").value = state.prefs.csvLineEnding || "AUTO";
+    if ($("prefChirpExportMode")) $("prefChirpExportMode").value = state.prefs.chirpExportMode || "DEVICE_SPECIFIC";
     if ($("prefCacheDir")) $("prefCacheDir").value = state.prefs.cacheDir || "";
     if ($("prefEffectiveCacheDirHint")) {
       $("prefEffectiveCacheDirHint").textContent = `Active cache: ${state.prefs.effectiveCacheDir || "(OS user cache)"} (radioid/, brandmeister/, repeaterbook/)`;
@@ -5957,6 +6005,10 @@
     });
     $("btnPlanExportCsv").addEventListener("click", exportActiveCsv);
     $("chkExportSplitByBand")?.addEventListener("change", syncExportSplitByBandUi);
+    $("chkExportChirpDeviceSpecific")?.addEventListener("change", (e) => {
+      state.chirpModeUserOverride = e.target.checked ? "DEVICE_SPECIFIC" : "GENERIC";
+      syncExportSplitByBandUi();
+    });
     const openSaveRecipeModal = () => {
       if (!state.activePlan) {
         toast("Assemble a plan before saving a recipe", "error");
@@ -7157,6 +7209,7 @@
             defaultDstarPresets: $("prefDefaultDstarPresets") ? $("prefDefaultDstarPresets").value : undefined,
             defaultExportsDir: $("prefDefaultExportsDir") ? $("prefDefaultExportsDir").value.trim() : undefined,
             csvLineEnding: $("prefCsvLineEnding") ? $("prefCsvLineEnding").value : undefined,
+            chirpExportMode: $("prefChirpExportMode") ? $("prefChirpExportMode").value : undefined,
             cacheDir: $("prefCacheDir") ? $("prefCacheDir").value.trim() : undefined,
             channelTableColumns: $("prefChannelColumnsList") ? readPrefChannelColumnsFromDom() : undefined,
             webPort: Number($("prefWebPort").value) || 8000,
@@ -7175,6 +7228,7 @@
             clearQrzPassword: $("prefClearQrzPass").checked,
           }),
         });
+        state.chirpModeUserOverride = null;
         applySavedPrefs(res.preferences);
         state.cachedStates = res.cached_states || [];
         $("prefsModalBackdrop").classList.add("hidden");
@@ -7808,7 +7862,7 @@
     try {
       await refreshSuiteAppSwitcher();
       const cfg = await api("/api/config");
-      state.appVersion = cfg.version || "0.8.5";
+      state.appVersion = cfg.version || "0.8.6";
       state.installMode = cfg.install_mode || "source";
       state.configDir = cfg.config_dir || "";
       if ($("rpVersionPill")) $("rpVersionPill").textContent = `v${state.appVersion}`;

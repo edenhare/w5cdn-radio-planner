@@ -15,6 +15,33 @@ supportedBands:
 supportedModes:
   - "FM"
   - "AM"
+chirp:
+  powerLevels:
+    High: "50W"
+    Mid: "20W"
+    Low: "5.0W"
+  tuningSteps:
+    - "5.00"
+    - "6.25"
+    - "10.00"
+    - "12.50"
+    - "15.00"
+    - "20.00"
+    - "25.00"
+    - "30.00"
+    - "50.00"
+  defaultStepByBand:
+    "2m": "5.00"
+    "70cm": "12.50"
+    Airband: "25.00"
+    WX: "25.00"
+  validModes:
+    - "FM"
+    - "NFM"
+    - "AM"
+  rxOnlyDuplexOff: true
+  supportsOddSplit: true
+  includeDstarColumns: false
 columns:
   - "Receive Frequency"
   - "Transmit Frequency"

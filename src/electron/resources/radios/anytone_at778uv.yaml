@@ -16,6 +16,31 @@ supportedBands:
 supportedModes:
   - "FM"
   - "ANALOG"
+chirp:
+  powerLevels:
+    High: "25W"
+    Mid: "15W"
+    Low: "5.0W"
+  tuningSteps:
+    - "2.50"
+    - "5.00"
+    - "6.25"
+    - "10.00"
+    - "12.50"
+    - "15.00"
+    - "20.00"
+    - "25.00"
+    - "50.00"
+  defaultStepByBand:
+    "2m": "5.00"
+    "70cm": "12.50"
+    WX: "25.00"
+  validModes:
+    - "FM"
+    - "NFM"
+  rxOnlyDuplexOff: true
+  supportsOddSplit: true
+  includeDstarColumns: false
 columns:
   - "Location"
   - "Name"

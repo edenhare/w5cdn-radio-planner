@@ -30,6 +30,8 @@ import {
   CIR_EXPORT_FIELDS,
   ChannelTableColumnKey,
   ChannelTableColumnsConfig,
+  ChirpExportMode,
+  ChirpRadioProfile,
   CirExportFieldKey,
   CsvLineEnding,
   CustomColumnMapping,
@@ -450,6 +452,59 @@ export function validateRadioSpec(raw: Record<string, unknown>, sourceLabel?: st
   }
   if (bandMemoryBanks && Object.keys(bandMemoryBanks).length > 0) {
     validated.bandMemoryBanks = bandMemoryBanks;
+  }
+  if (raw.chirp && typeof raw.chirp === "object" && !Array.isArray(raw.chirp)) {
+    const rawChirp = raw.chirp as Record<string, unknown>;
+    const parsedChirp: ChirpRadioProfile = {};
+    if (rawChirp.powerLevels && typeof rawChirp.powerLevels === "object" && !Array.isArray(rawChirp.powerLevels)) {
+      const pMap: Partial<Record<"High" | "Mid" | "Low", string>> = {};
+      for (const [k, v] of Object.entries(rawChirp.powerLevels as Record<string, unknown>)) {
+        const cleanV = asString(v);
+        if (!cleanV) continue;
+        const low = k.trim().toLowerCase();
+        if (low === "high") pMap.High = cleanV;
+        else if (low === "mid" || low === "medium" || low === "med") pMap.Mid = cleanV;
+        else if (low === "low") pMap.Low = cleanV;
+      }
+      if (Object.keys(pMap).length > 0) parsedChirp.powerLevels = pMap;
+    }
+    if (rawChirp.tuningSteps !== undefined) {
+      const steps = asStringArray(rawChirp.tuningSteps);
+      if (steps.length > 0) parsedChirp.tuningSteps = steps;
+    }
+    if (
+      rawChirp.defaultStepByBand &&
+      typeof rawChirp.defaultStepByBand === "object" &&
+      !Array.isArray(rawChirp.defaultStepByBand)
+    ) {
+      const bandSteps: Record<string, string> = {};
+      for (const [bKey, sVal] of Object.entries(rawChirp.defaultStepByBand as Record<string, unknown>)) {
+        const cleanB = asString(bKey);
+        const cleanS = asString(sVal);
+        if (cleanB && cleanS) bandSteps[cleanB] = cleanS;
+      }
+      if (Object.keys(bandSteps).length > 0) parsedChirp.defaultStepByBand = bandSteps;
+    }
+    if (rawChirp.validModes !== undefined) {
+      const modes = asStringArray(rawChirp.validModes).map((m) => m.toUpperCase());
+      if (modes.length > 0) parsedChirp.validModes = modes;
+    }
+    if (rawChirp.rxOnlyDuplexOff !== undefined) {
+      parsedChirp.rxOnlyDuplexOff = Boolean(rawChirp.rxOnlyDuplexOff);
+    }
+    if (rawChirp.supportsOddSplit !== undefined) {
+      parsedChirp.supportsOddSplit = Boolean(rawChirp.supportsOddSplit);
+    }
+    if (rawChirp.includeDstarColumns !== undefined) {
+      parsedChirp.includeDstarColumns = Boolean(rawChirp.includeDstarColumns);
+    }
+    const maxCmt = asNumber(rawChirp.maxCommentLength);
+    if (maxCmt !== null && maxCmt >= 1 && maxCmt <= 500) {
+      parsedChirp.maxCommentLength = Math.round(maxCmt);
+    }
+    if (Object.keys(parsedChirp).length > 0) {
+      validated.chirp = parsedChirp;
+    }
   }
   if (raw.dmr && typeof raw.dmr === "object" && !Array.isArray(raw.dmr)) {
     const rawDmr = raw.dmr as Record<string, unknown>;
@@ -991,6 +1046,7 @@ export function defaultUserPreferences(): UserPreferences {
     defaultDstarPresets: DEFAULT_DSTAR_PRESETS,
     defaultExportsDir: "",
     csvLineEnding: "AUTO",
+    chirpExportMode: "DEVICE_SPECIFIC",
     cacheDir: "",
     channelTableColumns: sanitizeChannelTableColumns(DEFAULT_CHANNEL_TABLE_COLUMNS),
     webPort: 8000,
@@ -1173,6 +1229,8 @@ export function normalizeUserPreferences(raw: Record<string, unknown>): UserPref
   const csvLineEndingRaw = asString(raw.csvLineEnding ?? raw.csv_line_ending ?? base.csvLineEnding).toUpperCase();
   const csvLineEnding: CsvLineEnding =
     csvLineEndingRaw === "CRLF" ? "CRLF" : csvLineEndingRaw === "LF" ? "LF" : "AUTO";
+  const chirpModeRaw = asString(raw.chirpExportMode ?? raw.chirp_export_mode ?? base.chirpExportMode).toUpperCase();
+  const chirpExportMode: ChirpExportMode = chirpModeRaw === "GENERIC" ? "GENERIC" : "DEVICE_SPECIFIC";
   const cacheDir = asString(raw.cacheDir ?? raw.cache_dir ?? "");
 
   const operatorQth = asString(raw.operatorQth ?? base.operatorQth);
@@ -1234,6 +1292,7 @@ export function normalizeUserPreferences(raw: Record<string, unknown>): UserPref
     defaultDstarPresets,
     defaultExportsDir,
     csvLineEnding,
+    chirpExportMode,
     cacheDir,
     channelTableColumns: sanitizeChannelTableColumns(raw.channelTableColumns ?? base.channelTableColumns),
     webPort,

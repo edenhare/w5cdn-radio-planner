@@ -219,6 +219,34 @@ export interface CustomColumnMapping {
 export type CsvLineEnding = "AUTO" | "CRLF" | "LF";
 
 /**
+ * CHIRP CSV export mode (`DEVICE_SPECIFIC` tailors power, tuning steps, RX-only duplex, and columns to the radio;
+ * `GENERIC` emits universal device-independent 21-column CHIRP CSV).
+ */
+export type ChirpExportMode = "DEVICE_SPECIFIC" | "GENERIC";
+
+/**
+ * Optional per-radio CHIRP driver capabilities used when emitting device-specific CHIRP CSV files.
+ */
+export interface ChirpRadioProfile {
+  /** Maps internal power levels ("High" | "Mid" | "Low") to exact CHIRP wattage strings (e.g. "8.0W", "4.0W", "1.0W"). */
+  powerLevels?: Partial<Record<"High" | "Mid" | "Low", string>>;
+  /** Supported CHIRP tuning step values in kHz (e.g. ["2.50", "5.00", "6.25", "10.00", "12.50", "25.00"]). */
+  tuningSteps?: string[];
+  /** Optional per-band default TStep in kHz (e.g. { "2m": "5.00", GMRS: "12.50", Airband: "25.00" }). */
+  defaultStepByBand?: Record<string, string>;
+  /** Valid CHIRP operating modes accepted by this radio driver (e.g. ["FM", "NFM", "AM"]). */
+  validModes?: string[];
+  /** When true, emits Duplex="off" and Offset="0.000000" on RX-only channels (NOAA WX, Airband). */
+  rxOnlyDuplexOff?: boolean;
+  /** When true, emits Duplex="split" (with TX freq in Offset) for non-standard/cross-band splits. */
+  supportsOddSplit?: boolean;
+  /** When false, omits trailing D-STAR columns (URCALL, RPT1CALL, RPT2CALL, DVCODE) in device-specific CHIRP mode. */
+  includeDstarColumns?: boolean;
+  /** Optional maximum Comment length enforced by strict CHIRP drivers. */
+  maxCommentLength?: number;
+}
+
+/**
  * Data contract and TypeScript shape for target radio spec.
  */
 export interface TargetRadioSpec {
@@ -240,6 +268,7 @@ export interface TargetRadioSpec {
   columns: string[];
   columnMappings?: CustomColumnMapping[];
   bandMemoryBanks?: Record<string, number>;
+  chirp?: ChirpRadioProfile;
   dmr?: {
     limits?: DmrRadioLimits;
     cpsFiles?: DmrCpsFileSchemas;
@@ -485,6 +514,8 @@ export interface UserPreferences {
   defaultExportsDir?: string;
   /** Global CSV export line ending override (`AUTO` uses each radio / CPS default, `CRLF` forces `\r\n`, `LF` forces `\n`). */
   csvLineEnding?: CsvLineEnding;
+  /** Default CHIRP CSV export mode (`DEVICE_SPECIFIC` tailors to the selected radio, `GENERIC` emits device-independent 21-column CSV). */
+  chirpExportMode?: ChirpExportMode;
   /** Optional custom cache root directory override (also configurable via RADIO_PLANNER_CACHE_DIR). */
   cacheDir?: string;
   /** User-configurable column visibility and pixel widths for the Route / Proximity / Aviation channel table. */

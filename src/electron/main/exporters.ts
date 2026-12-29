@@ -24,6 +24,7 @@
 import JSZip from "jszip";
 import { channelBand, csvSafeCell, sanitizeFilename } from "../shared/sanitize";
 import {
+  ChirpExportMode,
   CsvLineEnding,
   CustomColumnMapping,
   DmrCodeplugArtifacts,
@@ -76,7 +77,7 @@ function rtSystemsSafeText(val: string | null | undefined): string {
   return csvSafeCell(cleaned);
 }
 
-export const CHIRP_COLUMNS = [
+export const CHIRP_ANALOG_COLUMNS = [
   "Location",
   "Name",
   "Frequency",
@@ -94,6 +95,10 @@ export const CHIRP_COLUMNS = [
   "Skip",
   "Power",
   "Comment",
+] as const;
+
+export const CHIRP_COLUMNS = [
+  ...CHIRP_ANALOG_COLUMNS,
   "URCALL",
   "RPT1CALL",
   "RPT2CALL",
@@ -208,27 +213,99 @@ export function prepareChannelsForExport(channels: RadioChannel[], spec: TargetR
 }
 
 /**
- * Exports chirp CSV.
+ * Resolves a tuning step string (e.g. "5.00", "12.50") for a channel band
+ * against a radio's CHIRP driver profile.
+ */
+function resolveChirpTuningStep(rxBand: string, spec: TargetRadioSpec): string {
+  const chirp = spec.chirp;
+  if (!chirp) return "5.00";
+  const stepMap = chirp.defaultStepByBand || {};
+  const bandKey = Object.keys(stepMap).find((k) => k.toLowerCase() === rxBand.toLowerCase());
+  const rawStep = bandKey !== undefined ? stepMap[bandKey] : stepMap.default;
+  const parsed = rawStep !== undefined ? Number(rawStep) : NaN;
+  const validStepNums =
+    Array.isArray(chirp.tuningSteps) && chirp.tuningSteps.length > 0
+      ? chirp.tuningSteps.map((s) => Number(s)).filter((n) => Number.isFinite(n) && n > 0)
+      : [];
+  const validSteps = validStepNums.length > 0 ? validStepNums : null;
+
+  if (Number.isFinite(parsed) && parsed > 0) {
+    if (!validSteps || validSteps.some((s) => Math.abs(s - parsed) < 1e-4)) {
+      return parsed.toFixed(2);
+    }
+    // Snap to closest supported tuning step if configured value isn't in validSteps
+    let closest = validSteps[0];
+    let bestDiff = Math.abs(closest - parsed);
+    for (const step of validSteps) {
+      const diff = Math.abs(step - parsed);
+      if (diff < bestDiff) {
+        closest = step;
+        bestDiff = diff;
+      }
+    }
+    return closest.toFixed(2);
+  }
+
+  if (validSteps && !validSteps.some((s) => Math.abs(s - 5.0) < 1e-4)) {
+    return validSteps[0].toFixed(2);
+  }
+  return "5.00";
+}
+
+/**
+ * Exports chirp CSV in either device-specific (tailored to TargetRadioSpec.chirp)
+ * or generic (universal 21-column device-independent) mode.
  * @param channels — channels input parameter.
  * @param spec — spec input parameter.
+ * @param opts — optional line ending and CHIRP export mode overrides.
  */
 export function exportChirpCsv(
   channels: RadioChannel[],
   spec: TargetRadioSpec,
-  opts?: { lineEnding?: CsvLineEnding | null },
+  opts?: { lineEnding?: CsvLineEnding | null; chirpMode?: ChirpExportMode | null },
 ): string {
   const prepared = prepareChannelsForExport(channels, spec);
-  const lines: string[] = [toCsvLine([...CHIRP_COLUMNS])];
+  const requestedMode: ChirpExportMode = opts?.chirpMode === "GENERIC" ? "GENERIC" : "DEVICE_SPECIFIC";
+  const chirpProfile = requestedMode === "DEVICE_SPECIFIC" ? spec.chirp : undefined;
+  const useDeviceSpecific = Boolean(chirpProfile);
+  const includeDstarCols = !useDeviceSpecific || chirpProfile!.includeDstarColumns !== false;
+  const headerCols = includeDstarCols ? [...CHIRP_COLUMNS] : [...CHIRP_ANALOG_COLUMNS];
+  const lines: string[] = [toCsvLine(headerCols)];
 
   for (const ch of prepared) {
+    const rxBand = channelBand(ch.rxFreq);
     let duplex = ch.offsetDir === "+" || ch.offsetDir === "-" ? ch.offsetDir : "";
-    if (Math.abs(ch.offset) < 1e-5) duplex = "";
+    let offsetVal = ch.offset;
+    if (Math.abs(offsetVal) < 1e-5) {
+      duplex = "";
+      offsetVal = 0;
+    }
+
+    if (useDeviceSpecific && chirpProfile) {
+      const isRxOnlyService =
+        ch.specialType === "WX" ||
+        rxBand === "WX" ||
+        ch.specialType === "AVIATION" ||
+        rxBand === "Airband";
+      if (chirpProfile.rxOnlyDuplexOff && isRxOnlyService) {
+        duplex = "off";
+        offsetVal = 0;
+      } else if (chirpProfile.supportsOddSplit && Math.abs(ch.txFreq - ch.rxFreq) > 1e-5) {
+        const txBand = channelBand(ch.txFreq);
+        const freqDelta = Math.abs(ch.txFreq - ch.rxFreq);
+        if (rxBand !== txBand || freqDelta > 25) {
+          duplex = "split";
+          offsetVal = ch.txFreq;
+        }
+      }
+    }
 
     let tone = "";
     let rTone = "88.5";
     let cTone = "88.5";
     let dtcsCode = "023";
     let rxDtcsCode = "023";
+    let crossMode = "Tone->Tone";
 
     const rawCtcss = (ch.ctcss || "").trim();
     let validCtcss: string | null = null;
@@ -238,75 +315,142 @@ export function exportChirpCsv(
         validCtcss = fVal.toFixed(1);
       }
     }
+    const rawRxCtcss = (ch.rxCtcss || "").trim();
+    let validRxCtcss: string | null = null;
+    if (rawRxCtcss && rawRxCtcss !== "None") {
+      const fVal = Number(rawRxCtcss);
+      if (Number.isFinite(fVal) && fVal > 50.0 && fVal < 300.0) {
+        validRxCtcss = fVal.toFixed(1);
+      }
+    }
+    const parsedTxDcs =
+      rawCtcss.toUpperCase().startsWith("D") && /^\d{3}/.test(rawCtcss.slice(1, 4))
+        ? String(parseInt(rawCtcss.slice(1, 4), 10)).padStart(3, "0")
+        : ch.dcs && ch.dcs !== "None" && /^\d+$/.test(ch.dcs)
+          ? String(parseInt(ch.dcs, 10)).padStart(3, "0")
+          : null;
+    const parsedRxDcs =
+      ch.rxDcs && ch.rxDcs !== "None" && /^\d+$/.test(ch.rxDcs)
+        ? String(parseInt(ch.rxDcs, 10)).padStart(3, "0")
+        : null;
 
     const toneModeUpper = (ch.toneMode || "None").toUpperCase();
     if (rawCtcss.toUpperCase().startsWith("D") && /^\d{3}/.test(rawCtcss.slice(1, 4))) {
-      tone = "DTCS";
-      dtcsCode = String(parseInt(rawCtcss.slice(1, 4), 10)).padStart(3, "0");
-      rxDtcsCode = dtcsCode;
+      dtcsCode = parsedTxDcs || "023";
+      rxDtcsCode = parsedRxDcs || dtcsCode;
+      if (useDeviceSpecific && parsedRxDcs && parsedRxDcs !== dtcsCode) {
+        tone = "Cross";
+        crossMode = "DTCS->DTCS";
+      } else {
+        tone = "DTCS";
+      }
     } else if (toneModeUpper === "TONE") {
       if (validCtcss) {
         tone = "Tone";
         rTone = validCtcss;
       }
     } else if (toneModeUpper === "TSQL" || toneModeUpper === "CTCSS") {
-      if (validCtcss) {
+      if (useDeviceSpecific && validCtcss && validRxCtcss && validCtcss !== validRxCtcss) {
+        tone = "Cross";
+        rTone = validCtcss;
+        cTone = validRxCtcss;
+        crossMode = "Tone->Tone";
+      } else if (useDeviceSpecific && validCtcss && parsedRxDcs) {
+        tone = "Cross";
+        rTone = validCtcss;
+        rxDtcsCode = parsedRxDcs;
+        crossMode = "Tone->DTCS";
+      } else if (useDeviceSpecific && parsedTxDcs && validRxCtcss) {
+        tone = "Cross";
+        dtcsCode = parsedTxDcs;
+        cTone = validRxCtcss;
+        crossMode = "DTCS->Tone";
+      } else if (validCtcss) {
         tone = "TSQL";
         cTone = validCtcss;
         rTone = validCtcss;
       }
     } else if (toneModeUpper === "DCS" || toneModeUpper === "DTCS") {
-      tone = "DTCS";
-      dtcsCode =
-        ch.dcs && ch.dcs !== "None" && /^\d+$/.test(ch.dcs)
-          ? String(parseInt(ch.dcs, 10)).padStart(3, "0")
-          : "023";
-      rxDtcsCode =
-        ch.rxDcs && ch.rxDcs !== "None" && /^\d+$/.test(ch.rxDcs)
-          ? String(parseInt(ch.rxDcs, 10)).padStart(3, "0")
-          : dtcsCode;
+      dtcsCode = parsedTxDcs || "023";
+      rxDtcsCode = parsedRxDcs || dtcsCode;
+      if (useDeviceSpecific && parsedRxDcs && parsedRxDcs !== dtcsCode) {
+        tone = "Cross";
+        crossMode = "DTCS->DTCS";
+      } else {
+        tone = "DTCS";
+      }
     }
 
     const pwrRaw = (ch.power || "High").trim().toLowerCase();
-    let power = "50W";
-    if (pwrRaw === "low") power = "5.0W";
-    else if (pwrRaw === "mid" || pwrRaw === "medium" || pwrRaw === "med") power = "25W";
-    else if (pwrRaw === "high") power = "50W";
-    else if (pwrRaw.endsWith("w") || /^\d+(\.\d+)?$/.test(pwrRaw)) power = ch.power.trim();
+    let power = useDeviceSpecific ? chirpProfile?.powerLevels?.High || "50W" : "50W";
+    if (useDeviceSpecific && chirpProfile?.powerLevels) {
+      if (pwrRaw === "low") power = chirpProfile.powerLevels.Low || "5.0W";
+      else if (pwrRaw === "mid" || pwrRaw === "medium" || pwrRaw === "med") {
+        power = chirpProfile.powerLevels.Mid || chirpProfile.powerLevels.Low || "25W";
+      } else if (pwrRaw === "high") power = chirpProfile.powerLevels.High || "50W";
+      else if (pwrRaw.endsWith("w") || /^\d+(\.\d+)?$/.test(pwrRaw)) power = ch.power.trim();
+    } else {
+      if (pwrRaw === "low") power = "5.0W";
+      else if (pwrRaw === "mid" || pwrRaw === "medium" || pwrRaw === "med") power = "25W";
+      else if (pwrRaw === "high") power = "50W";
+      else if (pwrRaw.endsWith("w") || /^\d+(\.\d+)?$/.test(pwrRaw)) power = ch.power.trim();
+    }
 
     const modeUpper = (ch.mode || "FM").trim().toUpperCase();
-    const mode = ["AM", "FM", "NFM", "DV", "USB", "LSB", "CW"].includes(modeUpper) ? modeUpper : "FM";
-    const isDv = mode === "DV";
-    const urcall = isDv ? ch.urcall || "CQCQCQ" : ch.urcall || "";
-    const rpt1Call = isDv || ch.rpt1Call ? ch.rpt1Call || "" : "";
-    const rpt2Call = isDv || ch.rpt2Call ? ch.rpt2Call || "" : "";
-    const dvCode = isDv ? String(ch.dvCode ?? 0) : "";
+    let mode = ["AM", "FM", "NFM", "DV", "USB", "LSB", "CW"].includes(modeUpper) ? modeUpper : "FM";
+    if (useDeviceSpecific && chirpProfile) {
+      const validModes =
+        Array.isArray(chirpProfile.validModes) && chirpProfile.validModes.length > 0
+          ? chirpProfile.validModes.map((m) => m.toUpperCase())
+          : ["FM", "NFM", "AM"];
+      const isNarrowband =
+        (ch.bandwidth || "").trim().toUpperCase() === "12.5KHZ" ||
+        (ch.rxFreq >= 467.56 && ch.rxFreq <= 467.72);
+      if (mode === "FM" && isNarrowband && validModes.includes("NFM")) {
+        mode = "NFM";
+      }
+      if (!validModes.includes(mode)) {
+        mode = validModes.includes("FM") ? "FM" : validModes[0];
+      }
+    }
 
-    lines.push(
-      toCsvLine([
-        ch.number,
-        ch.name,
-        ch.rxFreq.toFixed(6),
-        duplex,
-        ch.offset.toFixed(6),
-        tone,
-        rTone,
-        cTone,
-        dtcsCode,
-        ch.dcsPolarity || "NN",
-        rxDtcsCode,
-        "Tone->Tone",
-        mode,
-        "5.00",
-        "",
-        power,
-        csvSafeCell(ch.comment || ""),
-        urcall,
-        rpt1Call,
-        rpt2Call,
-        dvCode,
-      ]),
-    );
+    const tStep = useDeviceSpecific ? resolveChirpTuningStep(rxBand, spec) : "5.00";
+
+    let commentText = ch.comment || "";
+    if (useDeviceSpecific && chirpProfile?.maxCommentLength && chirpProfile.maxCommentLength > 0) {
+      commentText = commentText.slice(0, chirpProfile.maxCommentLength).trim();
+    }
+
+    const row: Array<string | number> = [
+      ch.number,
+      ch.name,
+      ch.rxFreq.toFixed(6),
+      duplex,
+      offsetVal.toFixed(6),
+      tone,
+      rTone,
+      cTone,
+      dtcsCode,
+      ch.dcsPolarity || "NN",
+      rxDtcsCode,
+      crossMode,
+      mode,
+      tStep,
+      "",
+      power,
+      csvSafeCell(commentText),
+    ];
+
+    if (includeDstarCols) {
+      const isDv = mode === "DV";
+      const urcall = isDv ? ch.urcall || "CQCQCQ" : ch.urcall || "";
+      const rpt1Call = isDv || ch.rpt1Call ? ch.rpt1Call || "" : "";
+      const rpt2Call = isDv || ch.rpt2Call ? ch.rpt2Call || "" : "";
+      const dvCode = isDv ? String(ch.dvCode ?? 0) : "";
+      row.push(urcall, rpt1Call, rpt2Call, dvCode);
+    }
+
+    lines.push(toCsvLine(row));
   }
 
   return joinCsvLines(lines, resolveCsvLineEnding({ lineEnding: opts?.lineEnding, spec, formatType: "CHIRP" }));
@@ -1416,7 +1560,7 @@ export function exportCodeplugCsv(
   channels: RadioChannel[],
   spec: TargetRadioSpec,
   formatType = "RT_SYSTEMS",
-  opts?: { radioIdName?: string; lineEnding?: CsvLineEnding | null },
+  opts?: { radioIdName?: string; lineEnding?: CsvLineEnding | null; chirpMode?: ChirpExportMode | null },
 ): string {
   const fmt = (formatType || spec.programmerType || "RT_SYSTEMS").trim().toUpperCase();
   if (fmt === "CHIRP") {
@@ -1440,7 +1584,7 @@ export function exportCodeplugCsvByBand(
   spec: TargetRadioSpec,
   formatType = "RT_SYSTEMS",
   baseFilename = "codeplug.csv",
-  opts?: { radioIdName?: string; lineEnding?: CsvLineEnding | null },
+  opts?: { radioIdName?: string; lineEnding?: CsvLineEnding | null; chirpMode?: ChirpExportMode | null },
 ): BandExportFile[] {
   const grouped = new Map<string, RadioChannel[]>();
   for (const ch of channels) {
