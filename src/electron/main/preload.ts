@@ -66,6 +66,15 @@ const desktopApi = {
     ipcRenderer.invoke("desktop:openDataFolder"),
   getAppInfo: (): Promise<{ version: string; configDir: string; platform: string }> =>
     ipcRenderer.invoke("desktop:getAppInfo"),
+  printHtml: (
+    html: string,
+    opts?: { landscape?: boolean; pageSize?: "Letter" | "A4" },
+  ): Promise<{ ok: boolean; cancelled?: boolean; error?: string }> =>
+    ipcRenderer.invoke("desktop:printHtml", html, opts),
+  savePrintPdf: (
+    html: string,
+    opts?: { filename?: string; landscape?: boolean; pageSize?: "Letter" | "A4" },
+  ): Promise<SaveFileResult> => ipcRenderer.invoke("desktop:savePrintPdf", html, opts),
 };
 
 contextBridge.exposeInMainWorld("desktopApi", desktopApi);

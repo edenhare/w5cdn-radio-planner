@@ -27,7 +27,9 @@
  * - Supports live end-to-end smoke verification via `RADIOPLANNER_SMOKE_TEST=1`
  */
 
+import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, screen, session, shell } from "electron";
 import {
@@ -323,6 +325,127 @@ function registerIpcHandlers(apiRouter: ApiRouter): void {
     configDir: apiRouter.workspace.baseDir,
     platform: process.platform,
   }));
+
+  const withOffscreenPrintWindow = async <T>(
+    html: string,
+    fn: (win: BrowserWindow) => Promise<T>,
+  ): Promise<T> => {
+    const tmpDir = (() => {
+      try {
+        return app.getPath("temp");
+      } catch {
+        return os.tmpdir();
+      }
+    })();
+    const tmpFile = path.join(tmpDir, `w5cdn-print-${crypto.randomBytes(8).toString("hex")}.html`);
+    fs.writeFileSync(tmpFile, String(html ?? ""), "utf-8");
+    const printWin = new BrowserWindow({
+      show: false,
+      width: 1200,
+      height: 900,
+      backgroundColor: "#ffffff",
+      webPreferences: {
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        javascript: false,
+      },
+    });
+    try {
+      await printWin.loadFile(tmpFile);
+      return await fn(printWin);
+    } finally {
+      if (!printWin.isDestroyed()) {
+        printWin.destroy();
+      }
+      try {
+        fs.rmSync(tmpFile, { force: true });
+      } catch {
+        // best-effort temp cleanup
+      }
+    }
+  };
+
+  ipcMain.handle(
+    "desktop:printHtml",
+    async (
+      event,
+      html: string,
+      opts?: { landscape?: boolean; pageSize?: "Letter" | "A4" },
+    ): Promise<{ ok: boolean; cancelled?: boolean; error?: string }> => {
+      assertTrustedSender(event);
+      const landscape = Boolean(opts?.landscape);
+      const pageSize = opts?.pageSize === "A4" ? "A4" : "Letter";
+      try {
+        return await withOffscreenPrintWindow(html, (printWin) => {
+          return new Promise((resolve) => {
+            printWin.webContents.print(
+              {
+                silent: false,
+                printBackground: true,
+                landscape,
+                pageSize,
+              },
+              (success, failureReason) => {
+                if (success) {
+                  resolve({ ok: true });
+                } else if (failureReason && /cancel/i.test(failureReason)) {
+                  resolve({ ok: false, cancelled: true });
+                } else {
+                  resolve({ ok: false, error: failureReason || "Print failed" });
+                }
+              },
+            );
+          });
+        });
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : "Print failed" };
+      }
+    },
+  );
+
+  ipcMain.handle(
+    "desktop:savePrintPdf",
+    async (
+      event,
+      html: string,
+      opts?: { filename?: string; landscape?: boolean; pageSize?: "Letter" | "A4" },
+    ): Promise<{ saved: boolean; path?: string; cancelled?: boolean; error?: string }> => {
+      assertTrustedSender(event);
+      const safeName = sanitizeFilename(opts?.filename || "channel_listing.pdf", "channel_listing.pdf");
+      const pdfName = safeName.toLowerCase().endsWith(".pdf") ? safeName : `${safeName}.pdf`;
+      const landscape = Boolean(opts?.landscape);
+      const pageSize = opts?.pageSize === "A4" ? "A4" : "Letter";
+
+      const result = await dialog.showSaveDialog(mainWindow ?? undefined!, {
+        title: "Save Print Preview as PDF",
+        defaultPath: pdfName,
+        filters: [
+          { name: "PDF Document", extensions: ["pdf"] },
+          { name: "All Files", extensions: ["*"] },
+        ],
+      });
+      if (result.canceled || !result.filePath) {
+        return { saved: false, cancelled: true };
+      }
+
+      try {
+        const pdfBuffer = await withOffscreenPrintWindow(html, (printWin) =>
+          printWin.webContents.printToPDF({
+            landscape,
+            pageSize,
+            printBackground: true,
+            preferCSSPageSize: true,
+            margins: { top: 0, bottom: 0, left: 0, right: 0 },
+          }),
+        );
+        fs.writeFileSync(result.filePath, pdfBuffer);
+        return { saved: true, path: result.filePath };
+      } catch (err) {
+        return { saved: false, error: err instanceof Error ? err.message : "PDF export failed" };
+      }
+    },
+  );
 }
 
 /**

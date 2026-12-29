@@ -38,7 +38,7 @@
           <span class="brand-call">W5CDN</span>
           <span class="brand-title">RADIO PLANNER</span>
         </div>
-        <button type="button" class="app-version-pill mono" id="rpVersionPill" title="W5CDN RadioPlanner version — click to check for updates">v0.8.7</button>
+        <button type="button" class="app-version-pill mono" id="rpVersionPill" title="W5CDN RadioPlanner version — click to check for updates">v0.8.8</button>
         <button type="button" class="lookup-source-pill config-required hidden" id="lookupSourcePill" title="Click to configure QRZ XML credentials in Preferences">Configuration Required</button>
         <button type="button" class="lookup-source-pill update-available hidden" id="btnUpdateBanner" title="A newer version of W5CDN RadioPlanner is available — click to review and update">Update available</button>
       </div>
@@ -1337,7 +1337,7 @@
             <div class="system-card" id="updateSectionCard">
               <div class="plan-header-row">
                 <div class="plan-actions">
-                  <span class="pill pill-blue mono" id="updateVersionPill">v0.8.7</span>
+                  <span class="pill pill-blue mono" id="updateVersionPill">v0.8.8</span>
                 </div>
                 <div class="plan-actions">
                   <button type="button" class="btn btn-sm" id="btnCheckUpdate">Check for Updates</button>
@@ -1579,9 +1579,100 @@
         <div class="plan-actions">
           <button type="button" class="btn btn-primary btn-sm" id="btnReportCopy">Copy Text</button>
           <button type="button" class="btn btn-sm" id="btnReportSaveTxt">Save .txt</button>
-          <button type="button" class="btn btn-success btn-sm" id="btnReportPrint">Print Channel Listing</button>
+          <button type="button" class="btn btn-success btn-sm" id="btnReportPrint">Print Preview…</button>
         </div>
         <button type="button" class="btn" data-close-modal="planReportBackdrop">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: WYSIWYG Multi-Page Print Preview & PDF Export -->
+  <div class="modal-backdrop hidden" id="printPreviewBackdrop">
+    <div class="modal modal-xl modal-print-preview" role="dialog" aria-modal="true" aria-labelledby="printPreviewTitle">
+      <div class="modal-header">
+        <div class="plan-title-block">
+          <h2 id="printPreviewTitle">Print Preview</h2>
+          <span class="pill pill-blue mono" id="printPreviewPageBadge">1 page</span>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" data-close-modal="printPreviewBackdrop" title="Close Print Preview (Esc)">✕</button>
+      </div>
+      <div class="print-preview-toolbar" id="printPreviewToolbar">
+        <label class="pp-control">
+          <span>Format</span>
+          <select id="ppViewSelect" class="select select-sm" aria-label="Print Format">
+            <option value="full">Channel Listing (Full)</option>
+            <option value="pocket">Pocket Reference Card</option>
+          </select>
+        </label>
+        <label class="pp-control pp-check" id="ppIncludeMapWrap" title="Add a full-page vector Route &amp; Repeater Coverage Map with colored range rings as Page 1">
+          <input type="checkbox" id="chkPpIncludeMap" checked />
+          <span>Coverage Map</span>
+        </label>
+        <span class="pp-map-controls" id="ppMapControls">
+          <label class="pp-control pp-check" title="Plot repeater coverage range rings on the map">
+            <input type="checkbox" id="chkPpShowRings" checked />
+            <span>Range Rings</span>
+          </label>
+          <label class="pp-control">
+            <span>Ring Colors</span>
+            <select id="ppRingColorSelect" class="select select-sm" aria-label="Range Ring Color Mode">
+              <option value="repeater">Distinct per Repeater</option>
+              <option value="band">By RF Band</option>
+            </select>
+          </label>
+          <label class="pp-control">
+            <span>Ring Radius</span>
+            <select id="ppRingRadiusSelect" class="select select-sm" aria-label="Range Ring Radius">
+              <option value="auto">Auto by Band</option>
+              <option value="15">15 mi</option>
+              <option value="25">25 mi</option>
+              <option value="35">35 mi</option>
+              <option value="50">50 mi</option>
+            </select>
+          </label>
+        </span>
+        <label class="pp-control">
+          <span>Orientation</span>
+          <select id="ppOrientationSelect" class="select select-sm" aria-label="Page Orientation">
+            <option value="landscape">Landscape</option>
+            <option value="portrait">Portrait</option>
+          </select>
+        </label>
+        <label class="pp-control">
+          <span>Paper</span>
+          <select id="ppPageSizeSelect" class="select select-sm" aria-label="Paper Size">
+            <option value="Letter">Letter</option>
+            <option value="A4">A4</option>
+          </select>
+        </label>
+        <label class="pp-control">
+          <span>Density</span>
+          <select id="ppDensitySelect" class="select select-sm" aria-label="Table Density">
+            <option value="compact">Compact</option>
+            <option value="standard" selected>Standard</option>
+            <option value="large">Large</option>
+          </select>
+        </label>
+        <label class="pp-control">
+          <span>Zoom</span>
+          <select id="ppZoomSelect" class="select select-sm" aria-label="Preview Zoom">
+            <option value="fit">Fit Width</option>
+            <option value="0.75">75%</option>
+            <option value="1">100%</option>
+            <option value="1.25">125%</option>
+          </select>
+        </label>
+      </div>
+      <div class="print-preview-stage" id="printPreviewStage">
+        <div class="print-preview-pages" id="printPreviewPages"></div>
+      </div>
+      <div class="modal-footer modal-footer-between">
+        <span class="mgr-card-sub" id="printPreviewHint">Multi-page listings include repeating headers and Page X of Y footers.</span>
+        <div class="plan-actions">
+          <button type="button" class="btn btn-primary btn-sm" id="btnPpSavePdf" title="Export exact paginated Print Preview as a PDF document">⬇ Save as PDF…</button>
+          <button type="button" class="btn btn-success btn-sm" id="btnPpPrintNow" title="Send formatted pages to your printer">🖨 Print…</button>
+          <button type="button" class="btn btn-sm" data-close-modal="printPreviewBackdrop">Close</button>
+        </div>
       </div>
     </div>
   </div>
@@ -2520,6 +2611,7 @@
 
   <script defer src="/static/vendor/leaflet/leaflet.js"></script>
   <script defer src="/static/dockEngine.js"></script>
+  <script defer src="/static/printPreview.js"></script>
   <script defer src="/static/app.js"></script>
 </body>
 </html>
