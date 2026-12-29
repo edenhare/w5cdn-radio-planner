@@ -26,15 +26,23 @@ import { resolveStaticDir } from "../../src/electron/main/paths";
 describe("UI Integrity & Offline Assets", () => {
   const staticDir = resolveStaticDir();
 
-  it("contains index.html, styles.css, app.js, and vendored offline Leaflet", () => {
+  it("contains index.html, styles.css, dockEngine.js, app.js, and vendored offline Leaflet", () => {
     expect(fs.existsSync(path.join(staticDir, "index.html"))).toBe(true);
     expect(fs.existsSync(path.join(staticDir, "styles.css"))).toBe(true);
+    expect(fs.existsSync(path.join(staticDir, "dockEngine.js"))).toBe(true);
     expect(fs.existsSync(path.join(staticDir, "app.js"))).toBe(true);
     expect(fs.existsSync(path.join(staticDir, "vendor", "leaflet", "leaflet.js"))).toBe(true);
     expect(fs.existsSync(path.join(staticDir, "vendor", "leaflet", "leaflet.css"))).toBe(true);
   });
 
-  it("parses app.js cleanly with zero syntax errors and exposes hand-edit YAML hooks", () => {
+  it("parses dockEngine.js and app.js cleanly with zero syntax errors and exposes hand-edit YAML hooks", () => {
+    const dockJs = fs.readFileSync(path.join(staticDir, "dockEngine.js"), "utf-8");
+    expect(() => new vm.Script(dockJs, { filename: "dockEngine.js" })).not.toThrow();
+    expect(dockJs).toContain("W5cdnDockEngine");
+    expect(dockJs).not.toMatch(/\beval\s*\(/);
+    expect(dockJs).not.toMatch(/\bnew\s+Function\s*\(/);
+    expect(dockJs).not.toMatch(/\bdocument\.write\s*\(/);
+
     const js = fs.readFileSync(path.join(staticDir, "app.js"), "utf-8");
     expect(() => new vm.Script(js, { filename: "app.js" })).not.toThrow();
 
@@ -79,6 +87,7 @@ describe("UI Integrity & Offline Assets", () => {
 
     const requiredIds = [
       "rpVersionPill",
+      "btnResetDockSizes",
       "lookupSourcePill",
       "qrzStatusPill",
       "btnUpdateBanner",

@@ -1388,10 +1388,23 @@ export class ApiRouter {
         }
         if (body.panelLayout && typeof body.panelLayout === "object" && !Array.isArray(body.panelLayout)) {
           const currentLayout = sanitizePanelLayout(cur.panelLayout);
-          const merged = { ...currentLayout };
-          for (const [k, v] of Object.entries(body.panelLayout as Record<string, unknown>)) {
+          const incoming = body.panelLayout as Record<string, unknown>;
+          const merged: Record<string, unknown> = { ...currentLayout };
+          for (const [k, v] of Object.entries(incoming)) {
+            if (k === "zoneSizes") {
+              if (v === null) {
+                delete merged.zoneSizes;
+              } else if (v && typeof v === "object" && !Array.isArray(v)) {
+                merged.zoneSizes = { ...(v as Record<string, unknown>) };
+              }
+              continue;
+            }
             if (k in currentLayout && v && typeof v === "object" && !Array.isArray(v)) {
-              merged[k] = { ...currentLayout[k], ...(v as Record<string, unknown>) };
+              const curItem =
+                currentLayout[k] && typeof currentLayout[k] === "object"
+                  ? (currentLayout[k] as unknown as Record<string, unknown>)
+                  : {};
+              merged[k] = { ...curItem, ...(v as Record<string, unknown>) };
             }
           }
           nextPrefs.panelLayout = sanitizePanelLayout(merged);

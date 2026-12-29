@@ -52,19 +52,34 @@ export const VALID_MONO_FONTS = ["cascadia", "consolas", "courier"] as const;
 export const VALID_DOCK_POSITIONS = ["left", "right", "top", "bottom"] as const;
 
 /**
+ * Persisted pixel dimensions for the 4 resizable outer dock zones.
+ */
+export interface DockZoneSizes {
+  left?: number;
+  right?: number;
+  top?: number;
+  bottom?: number;
+}
+
+/**
  * Data contract and TypeScript shape for panel layout item.
  */
 export interface PanelLayoutItem {
   visible: boolean;
   position?: string;
+  order?: number;
+  sizeRatio?: number;
 }
 
 /**
  * Data contract and TypeScript shape for panel layout.
  */
-export type PanelLayout = Record<string, PanelLayoutItem>;
+export interface PanelLayout {
+  [key: string]: PanelLayoutItem | DockZoneSizes | undefined;
+  zoneSizes?: DockZoneSizes;
+}
 
-export const DEFAULT_PANEL_LAYOUT: PanelLayout = {
+export const DEFAULT_PANEL_LAYOUT: Record<string, PanelLayoutItem> = {
   builder: { visible: true, position: "left" },
   map: { visible: true, position: "right" },
   summary: { visible: true, position: "right" },
@@ -931,7 +946,7 @@ export function templateFileToRadioChannels(tpl: PresetTemplateFile): RadioChann
 }
 
 /**
- * Sanitizes panel layout.
+ * Sanitizes panel layout including optional zone sizes, intra-zone order, and flex ratios.
  * @param raw — raw input parameter.
  */
 export function sanitizePanelLayout(raw: unknown): PanelLayout {
@@ -946,8 +961,39 @@ export function sanitizePanelLayout(raw: unknown): PanelLayout {
     if (defaults.position !== undefined) {
       const pos = String(item.position ?? defaults.position).trim().toLowerCase();
       entry.position = (VALID_DOCK_POSITIONS as readonly string[]).includes(pos) ? pos : defaults.position;
+      if (typeof item.order === "number" && Number.isFinite(item.order)) {
+        entry.order = Math.max(0, Math.min(99, Math.round(item.order)));
+      }
+      if (typeof item.sizeRatio === "number" && Number.isFinite(item.sizeRatio) && item.sizeRatio > 0) {
+        entry.sizeRatio = Number(Math.max(0.15, Math.min(10, item.sizeRatio)).toFixed(3));
+      }
     }
     out[key] = entry;
+  }
+
+  const rawZones = src.zoneSizes;
+  if (rawZones && typeof rawZones === "object" && !Array.isArray(rawZones)) {
+    const zSrc = rawZones as Record<string, unknown>;
+    const cleanZones: DockZoneSizes = {};
+    const leftVal = Number(zSrc.left);
+    if (zSrc.left !== undefined && zSrc.left !== null && Number.isFinite(leftVal)) {
+      cleanZones.left = Math.max(180, Math.min(900, Math.round(leftVal)));
+    }
+    const rightVal = Number(zSrc.right);
+    if (zSrc.right !== undefined && zSrc.right !== null && Number.isFinite(rightVal)) {
+      cleanZones.right = Math.max(180, Math.min(900, Math.round(rightVal)));
+    }
+    const topVal = Number(zSrc.top);
+    if (zSrc.top !== undefined && zSrc.top !== null && Number.isFinite(topVal)) {
+      cleanZones.top = Math.max(100, Math.min(650, Math.round(topVal)));
+    }
+    const bottomVal = Number(zSrc.bottom);
+    if (zSrc.bottom !== undefined && zSrc.bottom !== null && Number.isFinite(bottomVal)) {
+      cleanZones.bottom = Math.max(100, Math.min(650, Math.round(bottomVal)));
+    }
+    if (Object.keys(cleanZones).length > 0) {
+      out.zoneSizes = cleanZones;
+    }
   }
   return out;
 }

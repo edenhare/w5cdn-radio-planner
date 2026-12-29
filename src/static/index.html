@@ -38,7 +38,7 @@
           <span class="brand-call">W5CDN</span>
           <span class="brand-title">RADIO PLANNER</span>
         </div>
-        <button type="button" class="app-version-pill mono" id="rpVersionPill" title="W5CDN RadioPlanner version — click to check for updates">v0.8.6</button>
+        <button type="button" class="app-version-pill mono" id="rpVersionPill" title="W5CDN RadioPlanner version — click to check for updates">v0.8.7</button>
         <button type="button" class="lookup-source-pill config-required hidden" id="lookupSourcePill" title="Click to configure QRZ XML credentials in Preferences">Configuration Required</button>
         <button type="button" class="lookup-source-pill update-available hidden" id="btnUpdateBanner" title="A newer version of W5CDN RadioPlanner is available — click to review and update">Update available</button>
       </div>
@@ -146,14 +146,17 @@
       <!-- 5-Zone Dockable Stage -->
       <div class="cockpit-stage" id="cockpitStage">
         <div class="dock-zone dock-horizontal hidden" id="dockTop"></div>
-        <div class="dock-resizer dock-resizer-h hidden" id="resizerTop" data-resize-zone="top" title="Drag to resize top zone"></div>
+        <div class="dock-resizer dock-resizer-h hidden" id="resizerTop" data-resize-zone="top" title="Drag to resize top zone (double-click to reset)"></div>
 
         <div class="stage-middle">
           <!-- Left Dock Zone (Default: Plan Builder) -->
           <div class="dock-zone dock-vertical dock-left" id="dockLeft">
             <aside class="dock-panel" id="panelBuilder" data-panel-id="builder" aria-label="Plan Builder">
               <div class="dock-panel-header">
-                <span class="sidebar-title">Plan Builder</span>
+                <div class="plan-title-block">
+                  <span class="dock-drag-grip" aria-hidden="true">⠿</span>
+                  <span class="sidebar-title">Plan Builder</span>
+                </div>
                 <div class="plan-actions">
                   <div class="dock-mini-group" title="Move Plan Builder panel">
                     <button type="button" class="dock-mini-btn active" data-panel-dock="builder:left" title="Left">◧</button>
@@ -293,7 +296,7 @@
               </div>
             </aside>
           </div>
-          <div class="dock-resizer dock-resizer-v" id="resizerLeft" data-resize-zone="left" title="Drag to resize left zone"></div>
+          <div class="dock-resizer dock-resizer-v" id="resizerLeft" data-resize-zone="left" title="Drag to resize left zone (double-click to reset)"></div>
 
           <!-- Center Main Stage: Active Codeplug Memory Table -->
           <main class="main">
@@ -456,7 +459,7 @@
             </div>
           </main>
 
-          <div class="dock-resizer dock-resizer-v" id="resizerRight" data-resize-zone="right" title="Drag to resize right zone"></div>
+          <div class="dock-resizer dock-resizer-v" id="resizerRight" data-resize-zone="right" title="Drag to resize right zone (double-click to reset)"></div>
 
           <!-- Right Dock Zone (Default: Interactive Map + Plan Summary; plus Templates & Radios when toggled) -->
           <div class="dock-zone dock-vertical" id="dockRight">
@@ -464,6 +467,7 @@
             <aside class="dock-panel" id="panelMap" data-panel-id="map" aria-label="Coverage Map">
               <div class="dock-panel-header">
                 <div class="plan-title-block">
+                  <span class="dock-drag-grip" aria-hidden="true">⠿</span>
                   <span class="sidebar-title">Coverage Map</span>
                   <span class="mono" style="font-size:0.78em; color:var(--text-muted);" id="mapSubtitle">Ready</span>
                 </div>
@@ -487,6 +491,7 @@
             <aside class="dock-panel" id="panelSummary" data-panel-id="summary" aria-label="Plan Summary">
               <div class="dock-panel-header">
                 <div class="plan-title-block">
+                  <span class="dock-drag-grip" aria-hidden="true">⠿</span>
                   <span class="sidebar-title" id="summaryTitle">Plan Summary</span>
                   <span class="pill pill-cyan mono" id="summaryMetricBadge">No Plan</span>
                 </div>
@@ -528,7 +533,7 @@
           </div>
         </div>
 
-        <div class="dock-resizer dock-resizer-h hidden" id="resizerBottom" data-resize-zone="bottom" title="Drag to resize bottom zone"></div>
+        <div class="dock-resizer dock-resizer-h hidden" id="resizerBottom" data-resize-zone="bottom" title="Drag to resize bottom zone (double-click to reset)"></div>
         <div class="dock-zone dock-horizontal hidden" id="dockBottom"></div>
       </div>
     </div>
@@ -565,7 +570,9 @@
             <button type="button" class="btn btn-xs btn-primary" data-layout-preset="studio">Studio Default (Builder L + Map/Summary R)</button>
             <button type="button" class="btn btn-xs btn-success" data-layout-preset="mapFocus">Map Focus (Map Top + Summary R)</button>
             <button type="button" class="btn btn-xs" data-layout-preset="codeplug">Wide Codeplug Only</button>
+            <button type="button" class="btn btn-xs btn-ghost" id="btnResetDockSizes" title="Reset all dragged dock zone widths, heights, and panel split ratios">↺ Reset Sizes</button>
           </div>
+          <div class="mgr-card-sub" style="margin-top:6px;">Tip: Drag any panel title bar to dock or reorder it, drag dividers between zones or stacked panels to resize, and double-click any divider to reset.</div>
         </div>
 
         <div class="section-label">Dockable Panels — Visibility &amp; Position</div>
@@ -1330,7 +1337,7 @@
             <div class="system-card" id="updateSectionCard">
               <div class="plan-header-row">
                 <div class="plan-actions">
-                  <span class="pill pill-blue mono" id="updateVersionPill">v0.8.6</span>
+                  <span class="pill pill-blue mono" id="updateVersionPill">v0.8.7</span>
                 </div>
                 <div class="plan-actions">
                   <button type="button" class="btn btn-sm" id="btnCheckUpdate">Check for Updates</button>
@@ -2512,6 +2519,7 @@
   <div class="toast-stack" id="toastStack" role="region" aria-label="Notifications" aria-live="polite"></div>
 
   <script defer src="/static/vendor/leaflet/leaflet.js"></script>
+  <script defer src="/static/dockEngine.js"></script>
   <script defer src="/static/app.js"></script>
 </body>
 </html>

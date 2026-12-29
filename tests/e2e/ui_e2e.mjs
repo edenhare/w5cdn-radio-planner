@@ -808,6 +808,181 @@ async function run() {
     await page.click("#btnCancelPrefs");
     await page.waitForSelector("#prefsModalBackdrop", { state: "hidden" });
 
+    // 14. Verify Levels 1+2+3 Dock Engine: Zone Resize + Persistence, Intra-Zone Splitter, and Drag-to-Dock/Reorder
+    // Ensure Studio Default layout is active (Builder left, Map + Summary right)
+    await page.click("#btnRailPanels");
+    await page.waitForSelector("#panelsModalBackdrop:not(.hidden)");
+    await page.click('[data-layout-preset="studio"]');
+    await page.click('#panelsModalBackdrop [data-close-modal="panelsModalBackdrop"]');
+    await page.waitForSelector("#panelsModalBackdrop", { state: "hidden" });
+
+    // Level 1: Drag #resizerLeft right by +60px, verify CSS var & persistence, then double-click to reset
+    const leftResizerBox = await page.locator("#resizerLeft").boundingBox();
+    assert.ok(leftResizerBox, "#resizerLeft should be visible in Studio Default layout");
+    const initialLeftWidth = await page.locator("#dockLeft").evaluate((el) => el.getBoundingClientRect().width);
+    await page.mouse.move(leftResizerBox.x + leftResizerBox.width / 2, leftResizerBox.y + leftResizerBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(leftResizerBox.x + leftResizerBox.width / 2 + 60, leftResizerBox.y + leftResizerBox.height / 2, { steps: 6 });
+    await page.mouse.up();
+    await page.waitForTimeout(250);
+    const resizedLeftWidth = await page.locator("#dockLeft").evaluate((el) => el.getBoundingClientRect().width);
+    assert.ok(
+      resizedLeftWidth > initialLeftWidth + 30,
+      `Dragging #resizerLeft should widen #dockLeft (before=${initialLeftWidth}, after=${resizedLeftWidth})`,
+    );
+    const cfgAfterZoneResize = await page.evaluate(() => fetch("/api/config").then((r) => r.json()));
+    assert.ok(
+      Number(cfgAfterZoneResize?.preferences?.panel_layout?.zoneSizes?.left) > 200,
+      "Dragged dockLeft width should persist in preferences.panel_layout.zoneSizes.left",
+    );
+    await page.locator("#resizerLeft").dblclick();
+    await page.waitForTimeout(250);
+    const cfgAfterZoneReset = await page.evaluate(() => fetch("/api/config").then((r) => r.json()));
+    assert.equal(
+      cfgAfterZoneReset?.preferences?.panel_layout?.zoneSizes?.left,
+      undefined,
+      "Double-clicking #resizerLeft should clear persisted left zone size",
+    );
+
+    // Level 3: Verify intra-zone splitter between #panelMap and #panelSummary inside #dockRight and drag it
+    const rightSplitter = page.locator('#dockRight > .dock-panel-splitter[data-split-before="map"][data-split-after="summary"]');
+    await rightSplitter.waitFor({ state: "visible" });
+    const splitterBox = await rightSplitter.boundingBox();
+    assert.ok(splitterBox, "Intra-zone splitter between Map and Summary should have a bounding box");
+    await page.mouse.move(splitterBox.x + splitterBox.width / 2, splitterBox.y + splitterBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(splitterBox.x + splitterBox.width / 2, splitterBox.y + splitterBox.height / 2 + 50, { steps: 6 });
+    await page.mouse.up();
+    await page.waitForTimeout(250);
+    const mapFlexAfterSplit = await page.locator("#panelMap").evaluate((el) => Number(el.style.flexGrow || 1));
+    const sumFlexAfterSplit = await page.locator("#panelSummary").evaluate((el) => Number(el.style.flexGrow || 1));
+    assert.ok(
+      mapFlexAfterSplit > sumFlexAfterSplit,
+      `Dragging splitter down should grow Map relative to Summary (map=${mapFlexAfterSplit}, summary=${sumFlexAfterSplit})`,
+    );
+    await rightSplitter.dblclick();
+    await page.waitForTimeout(250);
+
+    // Level 2a: Drag #panelSummary header onto upper half of #panelMap to reorder inside #dockRight
+    const summaryHeaderBox = await page.locator("#panelSummary > .dock-panel-header").boundingBox();
+    const mapBox = await page.locator("#panelMap").boundingBox();
+    assert.ok(summaryHeaderBox && mapBox, "Summary header and Map panel should be visible");
+    await page.mouse.move(summaryHeaderBox.x + 28, summaryHeaderBox.y + summaryHeaderBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(mapBox.x + mapBox.width / 2, mapBox.y + 30, { steps: 8 });
+    await page.mouse.up();
+    await page.waitForTimeout(250);
+    const rightPanelOrder = await page.locator("#dockRight > .dock-panel").evaluateAll((els) => els.map((e) => e.id));
+    assert.deepEqual(
+      rightPanelOrder,
+      ["panelSummary", "panelMap"],
+      "Dragging Plan Summary header above Coverage Map should reorder panels inside #dockRight",
+    );
+
+    // Level 2b: Escape cancels an active panel drag cleanly without changing dock position
+    const summaryHeaderForCancel = await page.locator("#panelSummary > .dock-panel-header").boundingBox();
+    const stageBox = await page.locator("#cockpitStage").boundingBox();
+    assert.ok(summaryHeaderForCancel && stageBox, "Summary header and cockpitStage should have bounding boxes");
+    await page.mouse.move(summaryHeaderForCancel.x + 28, summaryHeaderForCancel.y + summaryHeaderForCancel.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(stageBox.x + stageBox.width / 2, stageBox.y + stageBox.height - 28, { steps: 8 });
+    await page.waitForSelector("#dockDropOverlay:not(.hidden)");
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await page.waitForSelector("#dockDropOverlay.hidden", { state: "attached" });
+    const rightPanelsAfterEsc = await page.locator("#dockRight > .dock-panel").evaluateAll((els) => els.map((e) => e.id));
+    assert.deepEqual(
+      rightPanelsAfterEsc,
+      ["panelSummary", "panelMap"],
+      "Pressing Escape during panel drag must cancel without moving the panel",
+    );
+
+    // Level 3b: Collapsing a panel via header button hides the intra-zone splitter (and doesn't trigger drag); expanding restores it
+    await page.click('[data-collapse-panel="panelSummary"]');
+    await page.waitForTimeout(150);
+    assert.equal(
+      await page.locator("#dockRight > .dock-panel-splitter").count(),
+      0,
+      "Collapsing a sibling panel should hide the intra-zone splitter",
+    );
+    await page.click('[data-collapse-panel="panelSummary"]');
+    await page.waitForTimeout(150);
+    assert.equal(
+      await page.locator("#dockRight > .dock-panel-splitter").count(),
+      1,
+      "Expanding the sibling panel should restore the intra-zone splitter",
+    );
+
+    // Level 2c: Drag #panelSummary header onto the bottom edge drop zone to dock it into #dockBottom
+    const summaryHeaderAfterReorder = await page.locator("#panelSummary > .dock-panel-header").boundingBox();
+    assert.ok(summaryHeaderAfterReorder, "Summary header should have a bounding box");
+    await page.mouse.move(summaryHeaderAfterReorder.x + 28, summaryHeaderAfterReorder.y + summaryHeaderAfterReorder.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(stageBox.x + stageBox.width / 2, stageBox.y + stageBox.height - 28, { steps: 10 });
+    await page.waitForSelector('#dockDropOverlay:not(.hidden) [data-drop-zone="bottom"].active');
+    await page.mouse.up();
+    await page.waitForTimeout(250);
+    const bottomPanels = await page.locator("#dockBottom > .dock-panel").evaluateAll((els) => els.map((e) => e.id));
+    assert.deepEqual(bottomPanels, ["panelSummary"], "Dropping Plan Summary on bottom edge should dock it in #dockBottom");
+
+    // Level 1b + 3c: Dock #panelMap into #dockBottom too -> verify horizontal zone resizer (#resizerBottom) & vertical sibling splitter
+    await page.click('#panelMap [data-panel-dock="map:bottom"]');
+    await page.waitForTimeout(250);
+    const bottomSplitterV = page.locator("#dockBottom > .dock-panel-splitter.dock-panel-splitter-v");
+    await bottomSplitterV.waitFor({ state: "visible" });
+    const bSplitBox = await bottomSplitterV.boundingBox();
+    assert.ok(bSplitBox, "Side-by-side panels in #dockBottom should render a vertical splitter");
+    await page.mouse.move(bSplitBox.x + bSplitBox.width / 2, bSplitBox.y + bSplitBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(bSplitBox.x + bSplitBox.width / 2 + 55, bSplitBox.y + bSplitBox.height / 2, { steps: 6 });
+    await page.mouse.up();
+    await page.waitForTimeout(250);
+
+    const bottomResizerBox = await page.locator("#resizerBottom").boundingBox();
+    assert.ok(bottomResizerBox, "#resizerBottom should be visible when #dockBottom has panels");
+    await page.mouse.move(bottomResizerBox.x + bottomResizerBox.width / 2, bottomResizerBox.y + bottomResizerBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(bottomResizerBox.x + bottomResizerBox.width / 2, bottomResizerBox.y + bottomResizerBox.height / 2 - 45, { steps: 6 });
+    await page.mouse.up();
+    await page.waitForTimeout(250);
+
+    // Reload persistence: verify custom zone size, panel order, and split ratio survive a full page reload
+    const persistedBeforeReload = await page.evaluate(() => fetch("/api/config").then((r) => r.json()));
+    const savedBottomH = persistedBeforeReload?.preferences?.panel_layout?.zoneSizes?.bottom;
+    assert.ok(Number(savedBottomH) > 100, "Dragged #dockBottom height should persist before reload");
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.waitForSelector("#dockBottom:not(.hidden)");
+    const bottomPanelsAfterReload = await page.locator("#dockBottom > .dock-panel").evaluateAll((els) => els.map((e) => e.id));
+    assert.deepEqual(
+      bottomPanelsAfterReload,
+      ["panelSummary", "panelMap"],
+      "Dock zone assignment and sibling panel order must persist across page reload",
+    );
+    const restoredBottomVar = await page.evaluate(() =>
+      document.documentElement.style.getPropertyValue("--dock-bottom-h").trim(),
+    );
+    assert.equal(restoredBottomVar, `${savedBottomH}px`, "Persisted --dock-bottom-h CSS variable must be restored on reload");
+
+    // Reset Sizes button in Panels modal clears zoneSizes and split ratios cleanly
+    await page.click("#btnRailPanels");
+    await page.waitForSelector("#panelsModalBackdrop:not(.hidden)");
+    await page.click("#btnResetDockSizes");
+    await page.waitForTimeout(250);
+    const cfgAfterResetBtn = await page.evaluate(() => fetch("/api/config").then((r) => r.json()));
+    assert.equal(
+      cfgAfterResetBtn?.preferences?.panel_layout?.zoneSizes,
+      undefined,
+      "#btnResetDockSizes should clear persisted zoneSizes",
+    );
+    assert.equal(
+      cfgAfterResetBtn?.preferences?.panel_layout?.map?.sizeRatio,
+      undefined,
+      "#btnResetDockSizes should clear persisted panel sizeRatio",
+    );
+    await page.click('[data-layout-preset="studio"]');
+    await page.click('#panelsModalBackdrop [data-close-modal="panelsModalBackdrop"]');
+    await page.waitForSelector("#panelsModalBackdrop", { state: "hidden" });
+
     console.log(
       `PLAYWRIGHT_E2E_OK rows=${rowCount} theme=${activeTheme} checkedIds=${uiAudit.checkedIds} interactive=${uiAudit.interactiveCount}`
     );
