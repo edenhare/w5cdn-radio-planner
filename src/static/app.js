@@ -2780,117 +2780,116 @@
   }
 
   /**
-   * Handles populate print card.
+   * Handles populate print card (paginated with Page X of Y footers via W5cdnPrintPreview).
    * @param report — report input parameter.
    * @param view — view input parameter.
+   * @param overrides — optional print layout overrides.
    */
-  function populatePrintCard(report, view = "full") {
-    if (!report) return;
-    if (view === "pocket") {
-      const pocketRowsHtml = (report.channels || [])
-        .map(
-          (ch) => `
-          <tr>
-            <td class="mono">${ch.number}</td>
-            <td class="mono"><strong>${escHtml(ch.name)}</strong></td>
-            <td>${escHtml(formatPocketLocation(ch))}</td>
-          </tr>`
-        )
-        .join("");
+  function populatePrintCard(report, view = "full", overrides = {}) {
+    if (!report) return null;
+    if (window.W5cdnPrintPreview && typeof window.W5cdnPrintPreview.buildReportPrintDocument === "function") {
+      const mapData = state.activePlan?.map || null;
+      const doc = window.W5cdnPrintPreview.buildReportPrintDocument(report, mapData, {
+        view,
+        orientation: overrides.orientation || (view === "pocket" ? "portrait" : "landscape"),
+        pageSize: overrides.pageSize || "Letter",
+        density: overrides.density || "standard",
+        includeMap: overrides.includeMap !== undefined ? overrides.includeMap : view === "full",
+        showRangeRings: overrides.showRangeRings !== undefined ? overrides.showRangeRings : true,
+        ringColorMode: overrides.ringColorMode || "repeater",
+        ringRadiusMiles: overrides.ringRadiusMiles ?? "auto",
+        distanceUnit: state.prefs.distanceUnit || "MILES",
+      });
+      $("printCardContainer").innerHTML = doc.previewHtml;
+      return doc;
+    }
+    $("printCardContainer").textContent = report.text || "";
+    return null;
+  }
 
-      $("printCardContainer").innerHTML = `
-        <div class="print-card-pocket">
-          <div class="print-card-header">
-            <h3>RADIOPLANNER CODEPLUG REFERENCE CARD — ${escHtml(report.name)}</h3>
-            <div class="mono" style="font-size:7.5pt;">
-              Target Radio: ${escHtml(report.radio)} (${escHtml(report.radio_id || "")})<br/>
-              Generated: ${escHtml(report.generated_at)} | Operator: ${escHtml(report.operator)}
-            </div>
-          </div>
-          <table class="print-card-table">
-            <thead>
-              <tr>
-                <th>CH</th>
-                <th>NAME</th>
-                <th>LOCATION</th>
-              </tr>
-            </thead>
-            <tbody>${pocketRowsHtml}</tbody>
-          </table>
-        </div>
-      `;
+  let activePrintDoc = null;
+
+  function applyPrintPreviewZoom() {
+    const stage = $("printPreviewStage");
+    const pagesEl = $("printPreviewPages");
+    const zoomSel = $("ppZoomSelect");
+    if (!stage || !pagesEl || !zoomSel) return;
+    const firstSheet = pagesEl.querySelector(".print-sheet");
+    if (!firstSheet) return;
+    const mode = zoomSel.value || "fit";
+    let scale = 1;
+    if (mode === "fit") {
+      const availW = Math.max(320, stage.clientWidth - 48);
+      const sheetW = firstSheet.offsetWidth || 1056;
+      scale = Math.min(1, Number((availW / sheetW).toFixed(3)));
+    } else {
+      const parsed = Number(mode);
+      scale = Number.isFinite(parsed) && parsed > 0.2 ? parsed : 1;
+    }
+    pagesEl.style.transform = scale === 1 ? "" : `scale(${scale})`;
+  }
+
+  function renderPrintPreviewModal() {
+    if (!state.activeReport) return;
+    const view = $("ppViewSelect")?.value === "pocket" ? "pocket" : "full";
+    const includeMapChk = $("chkPpIncludeMap");
+    const includeMapWrap = $("ppIncludeMapWrap");
+    const mapControls = $("ppMapControls");
+    const isFull = view === "full";
+    if (includeMapWrap) includeMapWrap.classList.toggle("hidden", !isFull);
+    const includeMap = isFull && Boolean(includeMapChk?.checked);
+    if (mapControls) mapControls.classList.toggle("hidden", !includeMap);
+
+    const showRangeRings = Boolean($("chkPpShowRings")?.checked);
+    if ($("ppRingColorSelect")) $("ppRingColorSelect").disabled = !showRangeRings;
+    if ($("ppRingRadiusSelect")) $("ppRingRadiusSelect").disabled = !showRangeRings;
+
+    const orientation = $("ppOrientationSelect")?.value === "portrait" ? "portrait" : "landscape";
+    const pageSize = $("ppPageSizeSelect")?.value === "A4" ? "A4" : "Letter";
+    const density = $("ppDensitySelect")?.value || "standard";
+    const ringColorMode = $("ppRingColorSelect")?.value === "band" ? "band" : "repeater";
+    const ringRadiusMiles = $("ppRingRadiusSelect")?.value || "auto";
+
+    activePrintDoc = populatePrintCard(state.activeReport, view, {
+      orientation,
+      pageSize,
+      density,
+      includeMap,
+      showRangeRings,
+      ringColorMode,
+      ringRadiusMiles,
+    });
+
+    if (!activePrintDoc) return;
+    $("printPreviewPages").innerHTML = activePrintDoc.previewHtml;
+    const pageWord = activePrintDoc.pageCount === 1 ? "page" : "pages";
+    const mapTag = activePrintDoc.hasMapPage ? ` · Map (${activePrintDoc.mapSiteCount} sites)` : "";
+    if ($("printPreviewPageBadge")) {
+      $("printPreviewPageBadge").textContent = `${activePrintDoc.pageCount} ${pageWord} · ${
+        orientation === "landscape" ? "Landscape" : "Portrait"
+      } ${pageSize}${mapTag}`;
+    }
+    requestAnimationFrame(applyPrintPreviewZoom);
+  }
+
+  function openPrintPreviewModal(initialView = null) {
+    if (!state.activeReport) {
+      toast("Generate or load a plan first", "warning");
       return;
     }
-
-    const rowsHtml = (report.channels || [])
-      .map((ch) => {
-        const dup = ch.is_simplex ? "Simplex" : `${ch.offsetDir}${Number(ch.offset).toFixed(3)}`;
-        const modeUp = String(ch.mode || "FM").toUpperCase();
-        let tone = "CSQ";
-        if (modeUp === "DMR") {
-          const ccPart = ch.colorCode !== null && ch.colorCode !== undefined ? `CC ${ch.colorCode}` : "CC ?";
-          const tsPart = ch.timeSlot ? ` TS${ch.timeSlot}` : "";
-          const tgPart = ch.dmrId ? ` TG ${ch.dmrId}` : "";
-          tone = `${ccPart}${tsPart}${tgPart}`;
-        } else if (modeUp === "DV" || modeUp === "D-STAR" || modeUp === "DSTAR") {
-          tone = [ch.rpt1Call?.trim(), ch.urcall?.trim()].filter(Boolean).join(" / ") || "D-STAR";
-        } else if (["Tone", "TSQL"].includes(ch.toneMode) && ch.ctcss !== "None") {
-          tone = `${ch.toneMode} ${ch.ctcss}`;
-        } else if (["DCS", "DTCS"].includes(ch.toneMode) && ch.dcs !== "None") {
-          tone = `DCS ${ch.dcs}`;
-        } else if (modeUp === "AM") {
-          tone = "AM";
-        }
-        const zoneContact = [ch.zoneName, ch.contact].filter(Boolean).join(" / ");
-        const locBase =
-          (ch.specialType === "AVIATION" || ch.band === "Airband") && ch.comment
-            ? ch.comment
-            : ch.city && ch.state
-              ? `${ch.city}, ${ch.state}`
-              : ch.city || ch.comment || "-";
-        const loc = zoneContact ? `${zoneContact} — ${locBase}` : locBase;
-        return `
-          <tr>
-            <td class="mono">${ch.number}</td>
-            <td class="mono"><strong>${escHtml(ch.name)}</strong></td>
-            <td class="mono">${escHtml(ch.callsign || "-")}</td>
-            <td class="mono">${Number(ch.rxFreq).toFixed(4)}</td>
-            <td class="mono">${Number(ch.txFreq).toFixed(4)}</td>
-            <td class="mono">${escHtml(dup)}</td>
-            <td class="mono">${escHtml(ch.power || "High")}</td>
-            <td class="mono">${escHtml(tone)}</td>
-            <td class="mono">${escHtml(ch.mode)}</td>
-            <td>${escHtml(loc)}</td>
-          </tr>`;
-      })
-      .join("");
-
-    $("printCardContainer").innerHTML = `
-      <div class="print-card-header">
-        <h2 style="margin:0 0 4px 0;">RadioPlanner Channel Listing — ${escHtml(report.name)}</h2>
-        <div class="mono" style="font-size:9pt;">
-          Target: ${escHtml(report.radio)} | Mode: ${escHtml(report.mode)}${report.scope_label ? ` | ${escHtml(report.scope_label)}` : ""} | Operator: ${escHtml(report.operator)} | Generated: ${escHtml(report.generated_at)}
-        </div>
-        ${report.coverage ? `<div style="font-size:9pt; margin-top:2px;">Coverage: ${escHtml(report.coverage)}</div>` : ""}
-      </div>
-      <table class="print-card-table">
-        <thead>
-          <tr>
-            <th>Ch</th>
-            <th>LCD Name</th>
-            <th>Callsign</th>
-            <th>RX (MHz)</th>
-            <th>TX (MHz)</th>
-            <th>Duplex</th>
-            <th>Pwr</th>
-            <th>Tone / CC / RPT</th>
-            <th>Mode</th>
-            <th>Zone / Location</th>
-          </tr>
-        </thead>
-        <tbody>${rowsHtml}</tbody>
-      </table>
-    `;
+    const view = initialView === "pocket" || initialView === "full" ? initialView : state.reportView || "full";
+    if ($("ppViewSelect")) $("ppViewSelect").value = view;
+    if ($("ppOrientationSelect")) $("ppOrientationSelect").value = view === "pocket" ? "portrait" : "landscape";
+    if ($("chkPpIncludeMap")) {
+      const hasAnyGeo = Boolean(
+        (state.activePlan?.map?.route_coords?.length || 0) >= 2 ||
+          (state.activePlan?.map?.waypoints?.length || 0) > 0 ||
+          (state.activeReport.channels || []).some((c) => Number.isFinite(Number(c.lat)) && Number.isFinite(Number(c.lon)))
+      );
+      $("chkPpIncludeMap").checked = view === "full" && hasAnyGeo;
+    }
+    $("printPreviewBackdrop").classList.remove("hidden");
+    renderPrintPreviewModal();
   }
 
   /**
@@ -2918,7 +2917,7 @@
     }
     const printBtn = $("btnReportPrint");
     if (printBtn) {
-      printBtn.textContent = nextView === "pocket" ? "Print Pocket Card" : "Print Channel Listing";
+      printBtn.textContent = nextView === "pocket" ? "Print Preview (Pocket)…" : "Print Preview…";
     }
     $("planReportText").value = state.reportDrafts[nextView] || "";
     populatePrintCard(state.activeReport, nextView);
@@ -5048,6 +5047,7 @@
     "panelsModalBackdrop",
     "prefsModalBackdrop",
     "editChannelBackdrop",
+    "printPreviewBackdrop",
     "planReportBackdrop",
     "templateEditorBackdrop",
     "templateImportBackdrop",
@@ -6490,8 +6490,79 @@
       toast(`Saved ${fname}`, "success");
     });
     $("btnReportPrint").addEventListener("click", () => {
-      populatePrintCard(state.activeReport, state.reportView);
-      window.print();
+      openPrintPreviewModal(state.reportView);
+    });
+
+    // Multi-Page Print Preview & PDF Export Modal Controls
+    $("ppViewSelect")?.addEventListener("change", () => {
+      const v = $("ppViewSelect").value;
+      if ($("ppOrientationSelect")) $("ppOrientationSelect").value = v === "pocket" ? "portrait" : "landscape";
+      renderPrintPreviewModal();
+    });
+    [
+      "chkPpIncludeMap",
+      "chkPpShowRings",
+      "ppRingColorSelect",
+      "ppRingRadiusSelect",
+      "ppOrientationSelect",
+      "ppPageSizeSelect",
+      "ppDensitySelect",
+    ].forEach((id) => {
+      $(id)?.addEventListener("change", renderPrintPreviewModal);
+    });
+    $("ppZoomSelect")?.addEventListener("change", applyPrintPreviewZoom);
+    window.addEventListener("resize", () => {
+      if (!$("printPreviewBackdrop")?.classList.contains("hidden")) {
+        applyPrintPreviewZoom();
+      }
+    });
+    $("btnPpPrintNow")?.addEventListener("click", async () => {
+      if (!activePrintDoc) renderPrintPreviewModal();
+      if (!activePrintDoc) return;
+      if (window.desktopApi && typeof window.desktopApi.printHtml === "function") {
+        const res = await window.desktopApi.printHtml(activePrintDoc.standaloneHtml, {
+          landscape: activePrintDoc.orientation === "landscape",
+          pageSize: activePrintDoc.pageSize,
+        });
+        if (res?.ok) {
+          toast("Sent formatted pages to printer", "success");
+        } else if (!res?.cancelled) {
+          toast(`Print failed: ${res?.error || "Unknown error"}`, "error");
+        }
+        return;
+      }
+      if (window.W5cdnPrintPreview?.applyBrowserPrintFallback) {
+        window.W5cdnPrintPreview.applyBrowserPrintFallback(activePrintDoc, $("printCardContainer"));
+      } else {
+        window.print();
+      }
+    });
+    $("btnPpSavePdf")?.addEventListener("click", async () => {
+      if (!activePrintDoc) renderPrintPreviewModal();
+      if (!activePrintDoc) return;
+      const baseName =
+        $("ppViewSelect")?.value === "pocket"
+          ? (state.activeReport?.pocket_filename || "codeplug_pocket_card.txt").replace(/\.txt$/i, ".pdf")
+          : (state.activeReport?.filename || "codeplug_channel_listing.txt").replace(/\.txt$/i, ".pdf");
+      if (window.desktopApi && typeof window.desktopApi.savePrintPdf === "function") {
+        const res = await window.desktopApi.savePrintPdf(activePrintDoc.standaloneHtml, {
+          filename: baseName,
+          landscape: activePrintDoc.orientation === "landscape",
+          pageSize: activePrintDoc.pageSize,
+        });
+        if (res?.saved) {
+          toast(`Saved PDF → ${res.path}`, "success");
+        } else if (!res?.cancelled) {
+          toast(`PDF export failed: ${res?.error || "Unknown error"}`, "error");
+        }
+        return;
+      }
+      toast("Select 'Save as PDF' in your browser print dialog", "info");
+      if (window.W5cdnPrintPreview?.applyBrowserPrintFallback) {
+        window.W5cdnPrintPreview.applyBrowserPrintFallback(activePrintDoc, $("printCardContainer"));
+      } else {
+        window.print();
+      }
     });
 
     // Saved Recipes Drawer Actions
@@ -7701,7 +7772,7 @@
     });
 
     // Backdrop click-to-close on non-form info modals
-    ["panelsModalBackdrop", "planReportBackdrop", "nwsAlertsBackdrop", "shortcutsBackdrop"].forEach((id) => {
+    ["panelsModalBackdrop", "printPreviewBackdrop", "planReportBackdrop", "nwsAlertsBackdrop", "shortcutsBackdrop"].forEach((id) => {
       $(id).addEventListener("click", (e) => {
         if (e.target === $(id)) $(id).classList.add("hidden");
       });
@@ -7867,7 +7938,7 @@
     try {
       await refreshSuiteAppSwitcher();
       const cfg = await api("/api/config");
-      state.appVersion = cfg.version || "0.8.7";
+      state.appVersion = cfg.version || "0.8.8";
       state.installMode = cfg.install_mode || "source";
       state.configDir = cfg.config_dir || "";
       if ($("rpVersionPill")) $("rpVersionPill").textContent = `v${state.appVersion}`;

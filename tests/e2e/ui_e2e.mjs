@@ -263,6 +263,66 @@ async function run() {
     await page.click("#btnReportViewFull");
     const restoredFullText = await page.locator("#planReportText").inputValue();
     assert.ok(restoredFullText.includes("RX (MHz)"), "Switching back to Channel Listing should restore full listing");
+    await page.click("#btnReportViewFull");
+    await page.waitForTimeout(100);
+    // Open Multi-Page Print Preview modal and verify Coverage Map + Colored Range Rings + Page X of Y footers
+    await page.click("#btnReportPrint");
+    await page.waitForSelector("#printPreviewBackdrop:not(.hidden)");
+    const ppSheetsCount = await page.locator("#printPreviewPages > .print-sheet").count();
+    assert.ok(ppSheetsCount >= 2, `Expected multi-page Print Preview (>= 2 sheets), got ${ppSheetsCount}`);
+    const pageLabels = await page.locator("#printPreviewPages .print-page-number").allTextContents();
+    assert.equal(pageLabels[0]?.trim(), `Page 1 of ${ppSheetsCount}`, "First print sheet must show Page 1 of N");
+    assert.equal(
+      pageLabels[ppSheetsCount - 1]?.trim(),
+      `Page ${ppSheetsCount} of ${ppSheetsCount}`,
+      "Last print sheet must show Page N of N",
+    );
+    assert.equal(
+      await page.locator("#printPreviewPages .print-coverage-svg").count(),
+      1,
+      "Print Preview with Coverage Map enabled should render the vector SVG map on Page 1",
+    );
+    const ringStrokes = await page
+      .locator("#printPreviewPages .map-range-ring")
+      .evaluateAll((els) => els.map((e) => e.getAttribute("stroke")));
+    assert.ok(ringStrokes.length >= 2, `Expected multiple repeater range rings on Print Preview map, got ${ringStrokes.length}`);
+    assert.ok(
+      new Set(ringStrokes).size >= 2,
+      `Expected distinct range ring colors on Print Preview map, got ${ringStrokes.join(", ")}`,
+    );
+    assert.equal(await page.locator("#printPreviewPages .print-map-legend").count(), 1, "Coverage map must include color legend");
+
+    // Switch ring colors to By RF Band and confirm SVG updates cleanly
+    await page.selectOption("#ppRingColorSelect", "band");
+    await page.waitForTimeout(120);
+    assert.ok(
+      (await page.locator("#printPreviewPages .map-range-ring").count()) >= 2,
+      "Band-colored range rings should remain plotted on the Coverage Map",
+    );
+
+    // Toggle Coverage Map off -> Page 1 becomes channel listing with updated Page 1 of M footer
+    await page.uncheck("#chkPpIncludeMap");
+    await page.waitForTimeout(150);
+    assert.equal(await page.locator("#printPreviewPages .print-coverage-svg").count(), 0, "Unchecking Coverage Map should remove map page");
+    const sheetsNoMap = await page.locator("#printPreviewPages > .print-sheet").count();
+    assert.ok(
+      sheetsNoMap >= 1 && sheetsNoMap <= ppSheetsCount,
+      `Unchecking Coverage Map should keep valid paginated sheets (withMap=${ppSheetsCount}, withoutMap=${sheetsNoMap})`,
+    );
+    assert.equal(
+      (await page.locator("#printPreviewPages .print-page-number").first().textContent())?.trim(),
+      `Page 1 of ${sheetsNoMap}`,
+      "Re-paginated preview must update Page 1 of M footer",
+    );
+
+    // Switch to Pocket Reference Card inside Print Preview -> verify portrait & pocket card layout
+    await page.selectOption("#ppViewSelect", "pocket");
+    await page.waitForTimeout(150);
+    assert.equal(await page.locator("#ppOrientationSelect").inputValue(), "portrait", "Pocket view should default to portrait");
+    assert.ok((await page.locator("#printPreviewPages .print-card-pocket").count()) >= 1, "Pocket view should render pocket card sheets");
+    await page.click('#printPreviewBackdrop [data-close-modal="printPreviewBackdrop"]');
+    await page.waitForSelector("#printPreviewBackdrop", { state: "hidden" });
+
     await page.click('#planReportBackdrop [data-close-modal="planReportBackdrop"]');
 
     // 4. Open Preset Templates window and Radios & Specs window (two-pane manager windows, not dock panels)

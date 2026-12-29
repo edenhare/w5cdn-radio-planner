@@ -3729,9 +3729,284 @@ tr.tpl-sheet-detail-row td {
 
 .hidden { display: none !important; }
 
-/* Printable Pocket Reference Card Area */
+/* Printable Pocket Reference Card & Multi-Page Print Preview Area */
 .print-only-card {
   display: none;
+}
+
+.modal-print-preview {
+  width: min(1240px, 96vw);
+  height: min(92vh, 920px);
+  max-height: 94vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.print-preview-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 14px;
+  background: var(--bg-chrome);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.pp-map-controls {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.pp-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.78em;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.pp-control.pp-check {
+  cursor: pointer;
+  user-select: none;
+  color: var(--text-primary);
+}
+
+.print-preview-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  background: var(--bg-canvas);
+  padding: 18px 20px 28px;
+}
+
+.print-preview-pages {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  transform-origin: top center;
+}
+
+/* Paper sheet layout shared between live Print Preview modal & @media print */
+.print-sheet {
+  box-sizing: border-box;
+  background: var(--print-bg);
+  color: var(--print-fg);
+  padding: 0.42in 0.45in 0.38in;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--card-shadow);
+  flex-shrink: 0;
+}
+
+.print-sheet-letter.print-sheet-landscape { width: 11in; min-height: 8.5in; height: 8.5in; }
+.print-sheet-letter.print-sheet-portrait { width: 8.5in; min-height: 11in; height: 11in; }
+.print-sheet-a4.print-sheet-landscape { width: 297mm; min-height: 210mm; height: 210mm; }
+.print-sheet-a4.print-sheet-portrait { width: 210mm; min-height: 297mm; height: 297mm; }
+
+.print-sheet-body {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.print-sheet .print-card-header {
+  border-bottom: 2px solid var(--print-border);
+  padding-bottom: 5px;
+  margin-bottom: 7px;
+}
+
+.print-sheet .print-card-header h2 {
+  margin: 0 0 3px 0;
+  font-size: 13pt;
+  line-height: 1.2;
+  color: var(--print-fg);
+}
+
+.print-sheet .print-card-header-compact {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  border-bottom: 1.5px solid var(--print-border);
+  padding-bottom: 4px;
+  margin-bottom: 7px;
+  font-size: 8.5pt;
+  color: var(--print-fg);
+}
+
+.print-sheet .print-card-meta {
+  font-size: 8.2pt;
+  color: var(--print-fg);
+  opacity: 0.85;
+}
+
+.print-sheet .print-card-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 8.4pt;
+  color: var(--print-fg);
+}
+
+.print-sheet.print-density-compact .print-card-table { font-size: 7.5pt; }
+.print-sheet.print-density-large .print-card-table { font-size: 9.5pt; }
+
+.print-sheet .print-card-table th,
+.print-sheet .print-card-table td {
+  border: 1px solid var(--print-border);
+  padding: 3px 5px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.print-sheet.print-density-compact .print-card-table th,
+.print-sheet.print-density-compact .print-card-table td { padding: 2px 4px; }
+
+.print-sheet.print-density-large .print-card-table th,
+.print-sheet.print-density-large .print-card-table td { padding: 4px 6px; }
+
+.print-sheet .print-card-table th {
+  font-weight: 700;
+  background: color-mix(in srgb, var(--print-border) 12%, var(--print-bg));
+}
+
+.print-sheet-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-top: 1px solid var(--print-border);
+  padding-top: 5px;
+  margin-top: 8px;
+  font-size: 8pt;
+  color: var(--print-fg);
+  opacity: 0.85;
+}
+
+.print-page-number {
+  font-weight: 700;
+  opacity: 1;
+}
+
+.print-coverage-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 4.65in;
+}
+
+.print-sheet-portrait .print-coverage-svg {
+  max-height: 5.2in;
+}
+
+.print-map-legend {
+  margin-top: 8px;
+  border: 1px solid var(--print-border);
+  border-radius: 4px;
+  padding: 6px 8px;
+  font-size: 7.5pt;
+  color: var(--print-fg);
+}
+
+.print-map-legend-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 5px;
+  padding-bottom: 3px;
+  border-bottom: 1px solid var(--print-border);
+}
+
+.print-map-legend-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px 10px;
+}
+
+.print-sheet-portrait .print-map-legend-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.print-map-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.print-map-swatch {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.5px solid var(--print-border);
+  flex: 0 0 auto;
+}
+
+.print-map-legend-meta {
+  opacity: 0.82;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.print-map-legend-note {
+  margin-top: 4px;
+  font-style: italic;
+  opacity: 0.82;
+}
+
+.print-legend-route-sample {
+  display: inline-block;
+  width: 14px;
+  height: 3px;
+  background: var(--print-fg);
+  vertical-align: middle;
+  margin-right: 2px;
+}
+
+.print-legend-wp-sample {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  background: var(--accent-amber);
+  border: 1px solid var(--print-fg);
+  transform: rotate(45deg);
+  vertical-align: middle;
+  margin-right: 2px;
+}
+
+.print-sheet .print-card-pocket {
+  width: 3.5in;
+  border: 1.5px solid var(--print-border);
+  padding: 6px 7px;
+}
+
+.print-sheet .print-card-pocket .print-card-header {
+  border-bottom: 1.5px solid var(--print-border);
+  padding-bottom: 4px;
+  margin-bottom: 5px;
+}
+
+.print-sheet .print-card-pocket h3 {
+  margin: 0 0 2px 0;
+  font-size: 9pt;
+  line-height: 1.2;
+}
+
+.print-sheet .print-card-pocket .print-card-table {
+  font-size: 7.4pt;
+}
+
+.print-sheet .print-card-pocket .print-card-table th,
+.print-sheet .print-card-pocket .print-card-table td {
+  padding: 2px 4px;
 }
 
 @media print {
@@ -3741,6 +4016,8 @@ tr.tpl-sheet-detail-row td {
     background: var(--print-bg);
     color: var(--print-fg);
     font-size: 10pt;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
   .app-shell,
   .modal-backdrop,
@@ -3749,47 +4026,22 @@ tr.tpl-sheet-detail-row td {
   }
   .print-only-card {
     display: block !important;
-    padding: 8mm;
+    padding: 0;
     color: var(--print-fg);
     background: var(--print-bg);
   }
-  .print-card-header {
-    border-bottom: 2px solid var(--print-border);
-    padding-bottom: 6px;
-    margin-bottom: 8px;
+  .print-sheet {
+    border: none;
+    box-shadow: none;
+    page-break-after: always;
+    break-after: page;
   }
-  .print-card-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 8.5pt;
+  .print-sheet:last-child {
+    page-break-after: auto;
+    break-after: auto;
   }
-  .print-card-table th,
-  .print-card-table td {
-    border: 1px solid var(--print-border);
-    padding: 3px 5px;
-    text-align: left;
-  }
-  .print-card-pocket {
-    max-width: 3.5in;
-    border: 1.5px solid var(--print-border);
-    padding: 5px 6px;
-  }
-  .print-card-pocket .print-card-header {
-    border-bottom: 1.5px solid var(--print-border);
-    padding-bottom: 4px;
-    margin-bottom: 5px;
-  }
-  .print-card-pocket h3 {
-    margin: 0 0 2px 0;
-    font-size: 9pt;
-    line-height: 1.2;
-  }
-  .print-card-pocket .print-card-table {
-    font-size: 7.5pt;
-  }
-  .print-card-pocket .print-card-table th,
-  .print-card-pocket .print-card-table td {
-    padding: 2px 4px;
+  .print-card-table thead {
+    display: table-header-group;
   }
 }
 
