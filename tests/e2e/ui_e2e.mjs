@@ -323,6 +323,63 @@ async function run() {
     await page.click('#printPreviewBackdrop [data-close-modal="printPreviewBackdrop"]');
     await page.waitForSelector("#printPreviewBackdrop", { state: "hidden" });
 
+    // Switch to the 3rd Channel Listing offering: Route Strip Map (Segments) — Map on left, Channel # & Location on right
+    await page.click("#btnReportViewStripMap");
+    await page.waitForSelector("#reportStripMapPane:not(.hidden)");
+    assert.equal(
+      await page.locator("#reportTextPane.hidden").count(),
+      1,
+      "Plain-text textarea pane should hide while Route Strip Map tab is active",
+    );
+    await page.selectOption("#stripSplitModeSelect", "50");
+    await page.waitForTimeout(150);
+    const stripSegOptCount = await page.locator("#stripSegmentSelect option").count();
+    assert.ok(stripSegOptCount >= 3, `Route Strip Map at 50-mi split should populate >= 2 segments plus All (found ${stripSegOptCount})`);
+    assert.ok(
+      (await page.locator("#reportStripMapStage .strip-map-card").count()) >= 1,
+      "Route Strip Map stage should render segment card(s)",
+    );
+    assert.ok(
+      (await page.locator("#reportStripMapStage .strip-map-svg-col .print-coverage-svg").count()) >= 1,
+      "Route Strip Map card should render coverage SVG on the left",
+    );
+    assert.ok(
+      (await page.locator("#reportStripMapStage .strip-map-svg-col .map-route-line").count()) >= 1,
+      "Route Strip Map SVG must plot the actual route polyline from activePlan.map_data",
+    );
+    assert.ok(
+      (await page.locator("#reportStripMapStage .strip-map-list-col .strip-map-table").count()) >= 1,
+      "Route Strip Map card should render Channel # & Location table on the right",
+    );
+    // Select Segment 1 via Next button -> renders exactly 1 card, and Print Preview inherits strip_map view
+    await page.click("#btnStripSegNext");
+    await page.waitForTimeout(120);
+    assert.equal(
+      await page.locator("#reportStripMapStage .strip-map-card").count(),
+      1,
+      "Selecting a single segment should display only that segment card",
+    );
+    await page.click("#btnReportPrint");
+    await page.waitForSelector("#printPreviewBackdrop:not(.hidden)");
+    assert.equal(
+      await page.locator("#ppViewSelect").inputValue(),
+      "strip_map",
+      "Opening Print Preview from Route Strip Map tab should preselect strip_map format",
+    );
+    assert.equal(
+      await page.locator("#printPreviewPages > .print-sheet.print-sheet-strip").count(),
+      1,
+      "Print Preview should honor the single selected route segment",
+    );
+    await page.selectOption("#ppStripSegmentSelect", "all");
+    await page.waitForTimeout(150);
+    assert.ok(
+      (await page.locator("#printPreviewPages > .print-sheet").count()) >= 1,
+      "Switching Print Preview segment filter to All Segments should render all strip map sheets",
+    );
+    await page.click('#printPreviewBackdrop [data-close-modal="printPreviewBackdrop"]');
+    await page.waitForSelector("#printPreviewBackdrop", { state: "hidden" });
+
     await page.click('#planReportBackdrop [data-close-modal="planReportBackdrop"]');
 
     // 4. Open Preset Templates window and Radios & Specs window (two-pane manager windows, not dock panels)
