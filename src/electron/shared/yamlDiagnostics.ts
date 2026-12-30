@@ -1076,6 +1076,7 @@ export function defaultUserPreferences(): UserPreferences {
     chirpExportMode: "DEVICE_SPECIFIC",
     cacheDir: "",
     channelTableColumns: sanitizeChannelTableColumns(DEFAULT_CHANNEL_TABLE_COLUMNS),
+    updateCheckIntervalHours: 4,
     webPort: 8000,
   };
 }
@@ -1267,6 +1268,12 @@ export function normalizeUserPreferences(raw: Record<string, unknown>): UserPref
   const homeStateRaw = asString(raw.homeState ?? base.homeState).toUpperCase();
   const homeState = /^[A-Z]{2}$/.test(homeStateRaw) ? homeStateRaw : "TX";
 
+  const updateIntervalRaw = asNumber(raw.updateCheckIntervalHours ?? raw.update_check_interval_hours);
+  const updateCheckIntervalHours =
+    updateIntervalRaw !== null && updateIntervalRaw >= 0 && updateIntervalRaw <= 168
+      ? Math.round(updateIntervalRaw)
+      : base.updateCheckIntervalHours ?? 4;
+
   const portNum = asNumber(raw.webPort);
   const webPort = portNum !== null && portNum >= 1 && portNum <= 65535 ? Math.round(portNum) : 8000;
 
@@ -1324,6 +1331,7 @@ export function normalizeUserPreferences(raw: Record<string, unknown>): UserPref
     chirpExportMode,
     cacheDir,
     channelTableColumns: sanitizeChannelTableColumns(raw.channelTableColumns ?? base.channelTableColumns),
+    updateCheckIntervalHours,
     webPort,
   };
 }

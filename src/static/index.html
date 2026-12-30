@@ -38,7 +38,7 @@
           <span class="brand-call">W5CDN</span>
           <span class="brand-title">RADIO PLANNER</span>
         </div>
-        <button type="button" class="app-version-pill mono" id="rpVersionPill" title="W5CDN RadioPlanner version — click to check for updates">v0.8.11</button>
+        <button type="button" class="app-version-pill mono" id="rpVersionPill" title="W5CDN RadioPlanner version — click to check for updates">v0.8.12</button>
         <button type="button" class="lookup-source-pill config-required hidden" id="lookupSourcePill" title="Click to configure QRZ XML credentials in Preferences">Configuration Required</button>
         <button type="button" class="lookup-source-pill update-available hidden" id="btnUpdateBanner" title="A newer version of W5CDN RadioPlanner is available — click to review and update">Update available</button>
       </div>
@@ -1337,7 +1337,7 @@
             <div class="system-card" id="updateSectionCard">
               <div class="plan-header-row">
                 <div class="plan-actions">
-                  <span class="pill pill-blue mono" id="updateVersionPill">v0.8.11</span>
+                  <span class="pill pill-blue mono" id="updateVersionPill">v0.8.12</span>
                 </div>
                 <div class="plan-actions">
                   <button type="button" class="btn btn-sm" id="btnCheckUpdate">Check for Updates</button>
@@ -1346,6 +1346,17 @@
                 </div>
               </div>
               <div id="updateStatusText" class="mgr-card-sub">Click "Check for Updates" to query GitHub Releases (offline-safe).</div>
+              <div class="update-schedule-row">
+                <label class="update-schedule-label" for="prefUpdateCheckInterval">Automatic Update Checks</label>
+                <select id="prefUpdateCheckInterval" class="select select-sm" aria-label="Automatic Update Check Interval">
+                  <option value="0">Manual only (disabled)</option>
+                  <option value="1">Every 1 hour</option>
+                  <option value="4" selected>Every 4 hours (Recommended)</option>
+                  <option value="12">Every 12 hours</option>
+                  <option value="24">Once daily (24 hours)</option>
+                </select>
+              </div>
+              <div id="updateScheduleMeta" class="mgr-card-sub mono"></div>
               <div id="updateProgressWrap" class="update-progress-wrap hidden">
                 <div class="update-progress-track">
                   <div id="updateProgressBar" class="update-progress-bar"></div>

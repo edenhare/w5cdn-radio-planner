@@ -51,6 +51,83 @@ import { WebWorkspace } from "./workspace";
 export const DEFAULT_UPDATE_REPO = "edenhare/w5cdn-radio-planner";
 const REPO_SLUG_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
+/**
+ * Cached GitHub Releases ETag response entry for rate-limit-free conditional polling (304 Not Modified).
+ */
+export interface UpdateEtagCacheEntry {
+  etag: string;
+  bodyText: string;
+  contentType: string;
+  cachedAt: string;
+}
+
+const defaultUpdateEtagCache = new Map<string, UpdateEtagCacheEntry>();
+
+/**
+ * Clears the process-wide update ETag cache (primarily for tests or forced cache invalidation).
+ */
+export function clearUpdateEtagCache(cache: Map<string, UpdateEtagCacheEntry> = defaultUpdateEtagCache): void {
+  cache.clear();
+}
+
+/**
+ * Wraps a fetch function with transparent HTTP ETag (`If-None-Match` / `304 Not Modified`) caching
+ * so periodic background checks against GitHub Releases do not consume unauthenticated API quota.
+ */
+export function createEtagCachingFetch(
+  baseFetch: typeof fetch,
+  cache: Map<string, UpdateEtagCacheEntry> = defaultUpdateEtagCache,
+  onMeta?: (meta: { fromCache: boolean; etag?: string }) => void,
+): typeof fetch {
+  return (async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const method = (init?.method || (typeof input === "object" && "method" in input ? input.method : "GET") || "GET").toUpperCase();
+    if (method !== "GET") {
+      return baseFetch(input, init);
+    }
+
+    const cached = cache.get(url);
+    const headers = new Headers(init?.headers || (typeof input === "object" && "headers" in input ? input.headers : undefined));
+    if (cached?.etag && !headers.has("If-None-Match")) {
+      headers.set("If-None-Match", cached.etag);
+    }
+
+    const res = await baseFetch(input, { ...init, headers });
+    if (res.status === 304 && cached) {
+      onMeta?.({ fromCache: true, etag: cached.etag });
+      return new Response(cached.bodyText, {
+        status: 200,
+        headers: {
+          "Content-Type": cached.contentType || "application/json; charset=utf-8",
+          "X-Update-Cache": "304-not-modified",
+        },
+      });
+    }
+
+    if (res.status === 200) {
+      const etag = res.headers.get("etag") || res.headers.get("ETag") || "";
+      if (etag) {
+        const bodyText = await res.text();
+        const contentType = res.headers.get("content-type") || "application/json; charset=utf-8";
+        cache.set(url, {
+          etag,
+          bodyText,
+          contentType,
+          cachedAt: new Date().toISOString(),
+        });
+        onMeta?.({ fromCache: false, etag });
+        return new Response(bodyText, {
+          status: 200,
+          headers: { "Content-Type": contentType, ETag: etag },
+        });
+      }
+    }
+
+    onMeta?.({ fromCache: false });
+    return res;
+  }) as typeof fetch;
+}
+
 export {
   ALLOWED_DOWNLOAD_HOSTS,
   MAX_UPDATE_ARCHIVE_BYTES,
@@ -115,17 +192,32 @@ export async function checkForUpdate(opts: {
   repo?: string;
   platformName?: string;
   fetchFn?: typeof fetch;
-}): Promise<UpdateCheckResult> {
+  etagCache?: Map<string, UpdateEtagCacheEntry>;
+  bypassEtagCache?: boolean;
+}): Promise<UpdateCheckResult & { from_cache?: boolean; checked_at: string }> {
   const targetRepo = opts.repo && REPO_SLUG_RE.test(opts.repo) ? opts.repo : getUpdateRepo();
-  return coreCheckForUpdate({
+  const baseFetch = opts.fetchFn ?? fetch;
+  const cache = opts.etagCache ?? defaultUpdateEtagCache;
+  let fromCache = false;
+  const effectiveFetch = opts.bypassEtagCache
+    ? baseFetch
+    : createEtagCachingFetch(baseFetch, cache, (meta) => {
+        fromCache = meta.fromCache;
+      });
+  const res = await coreCheckForUpdate({
     currentVersion: opts.currentVersion,
     repo: targetRepo,
     appName: "W5CDN RadioPlanner",
     projectDir: opts.projectDir,
     offlineOnly: opts.offlineOnly,
     platformName: opts.platformName,
-    fetchFn: opts.fetchFn,
+    fetchFn: effectiveFetch,
   });
+  return {
+    ...res,
+    from_cache: fromCache,
+    checked_at: new Date().toISOString(),
+  };
 }
 
 export async function applyStandaloneUpdate(opts: {

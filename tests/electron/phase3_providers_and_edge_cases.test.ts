@@ -61,6 +61,7 @@ import {
   sanitizeChannelsForRadio,
   sanitizeHttpUrl,
 } from "../../src/electron/shared/sanitize";
+import { normalizeUserPreferences } from "../../src/electron/shared/yamlDiagnostics";
 
 describe("Phase 3: Online Providers (Mocked Fetch), Session Persistence & Router Edge Cases", () => {
   afterEach(() => {
@@ -803,6 +804,182 @@ describe("Phase 3: Online Providers (Mocked Fetch), Session Persistence & Router
         if (prevMode === undefined) delete process.env.RADIOPLANNER_INSTALL_MODE;
         else process.env.RADIOPLANNER_INSTALL_MODE = prevMode;
       }
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("caches GitHub Releases ETag (If-None-Match / 304 Not Modified) and persists updateCheckIntervalHours preference", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rp_update_etag_"));
+    try {
+      const ws = new WebWorkspace({ baseDir: tmpDir, loadPersistedSession: false, offlineOnly: false });
+      const router = new ApiRouter(ws, "0.8.11");
+
+      // 1. Default updateCheckIntervalHours is 4; PUT /api/preferences persists 0 (manual) and 12 (hours)
+      const prefGet0 = await router.handle({ method: "GET", pathname: "/api/preferences", query: new URLSearchParams() });
+      expect(prefGet0.status).toBe(200);
+      expect(JSON.parse(String(prefGet0.body)).preferences.updateCheckIntervalHours).toBe(4);
+
+      const prefPutManual = await router.handle({
+        method: "PUT",
+        pathname: "/api/preferences",
+        query: new URLSearchParams(),
+        bodyText: JSON.stringify({ updateCheckIntervalHours: 0 }),
+      });
+      expect(prefPutManual.status).toBe(200);
+      expect(JSON.parse(String(prefPutManual.body)).preferences.updateCheckIntervalHours).toBe(0);
+
+      // Verify reload from preferences.yaml preserves 0 (manual only)
+      const wsReload = new WebWorkspace({ baseDir: tmpDir, loadPersistedSession: false, offlineOnly: false });
+      expect(wsReload.prefsMgr.preferences.updateCheckIntervalHours).toBe(0);
+
+      const prefPut12 = await router.handle({
+        method: "PUT",
+        pathname: "/api/preferences",
+        query: new URLSearchParams(),
+        bodyText: JSON.stringify({ updateCheckIntervalHours: 12 }),
+      });
+      expect(prefPut12.status).toBe(200);
+      expect(JSON.parse(String(prefPut12.body)).preferences.updateCheckIntervalHours).toBe(12);
+
+      // Out-of-range / invalid values are safely ignored by PUT /api/preferences and defaulted by normalizeUserPreferences
+      for (const badVal of [-5, 999, "bad"]) {
+        const badRes = await router.handle({
+          method: "PUT",
+          pathname: "/api/preferences",
+          query: new URLSearchParams(),
+          bodyText: JSON.stringify({ updateCheckIntervalHours: badVal }),
+        });
+        expect(badRes.status).toBe(200);
+        expect(JSON.parse(String(badRes.body)).preferences.updateCheckIntervalHours).toBe(12);
+      }
+      expect(normalizeUserPreferences({ updateCheckIntervalHours: -1 }).updateCheckIntervalHours).toBe(4);
+      expect(normalizeUserPreferences({ updateCheckIntervalHours: 500 }).updateCheckIntervalHours).toBe(4);
+      expect(normalizeUserPreferences({ updateCheckIntervalHours: "not-a-number" }).updateCheckIntervalHours).toBe(4);
+      expect(normalizeUserPreferences({ update_check_interval_hours: 24 }).updateCheckIntervalHours).toBe(24);
+
+      // Shared W5CDN/data/shared/config.txt UPDATE_CHECK_INTERVAL_HOURS fallback on first run
+      const suiteDir = fs.mkdtempSync(path.join(os.tmpdir(), "rp_suite_upd_"));
+      const prevSuiteDir = process.env.W5CDN_SUITE_DIR;
+      try {
+        const sharedDir = path.join(suiteDir, "data", "shared");
+        const freshRpDir = path.join(suiteDir, "data", "RadioPlanner");
+        fs.mkdirSync(sharedDir, { recursive: true });
+        fs.writeFileSync(path.join(sharedDir, "config.txt"), "UPDATE_CHECK_INTERVAL_HOURS=24\n", "utf-8");
+        process.env.W5CDN_SUITE_DIR = suiteDir;
+        const wsFromShared = new WebWorkspace({ baseDir: freshRpDir, loadPersistedSession: false, offlineOnly: true });
+        expect(wsFromShared.prefsMgr.preferences.updateCheckIntervalHours).toBe(24);
+      } finally {
+        if (prevSuiteDir === undefined) delete process.env.W5CDN_SUITE_DIR;
+        else process.env.W5CDN_SUITE_DIR = prevSuiteDir;
+        fs.rmSync(suiteDir, { recursive: true, force: true });
+      }
+
+      // 2. ETag conditional polling: 1st request 200+ETag, 2nd sends If-None-Match -> 304 cache hit, 3rd returns new release
+      let callCount = 0;
+      const seenIfNoneMatch: Array<string | null> = [];
+      router.updateFetchFn = async (_input: string | URL | Request, init?: RequestInit) => {
+        callCount += 1;
+        const hdrs = new Headers(init?.headers);
+        const inm = hdrs.get("If-None-Match");
+        seenIfNoneMatch.push(inm);
+        if (callCount === 1) {
+          return new Response(
+            JSON.stringify({
+              tag_name: "v0.8.12",
+              name: "W5CDN RadioPlanner v0.8.12",
+              html_url: "https://github.com/edenhare/w5cdn-radio-planner/releases/tag/v0.8.12",
+              body: "Release 0.8.12",
+              assets: [],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json", ETag: '"etag-0812"' } },
+          );
+        }
+        if (callCount === 2 && inm === '"etag-0812"') {
+          return new Response(null, { status: 304, headers: { ETag: '"etag-0812"' } });
+        }
+        return new Response(
+          JSON.stringify({
+            tag_name: "v0.8.13",
+            name: "W5CDN RadioPlanner v0.8.13",
+            html_url: "https://github.com/edenhare/w5cdn-radio-planner/releases/tag/v0.8.13",
+            body: "Release 0.8.13",
+            assets: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json", ETag: '"etag-0813"' } },
+        );
+      };
+
+      const r1 = JSON.parse(
+        String((await router.handle({ method: "GET", pathname: "/api/update/check", query: new URLSearchParams() })).body),
+      ) as Record<string, unknown>;
+      expect(r1.latest_version).toBe("0.8.12");
+      expect(r1.update_available).toBe(true);
+      expect(r1.from_cache).toBe(false);
+      expect(typeof r1.checked_at).toBe("string");
+
+      const r2 = JSON.parse(
+        String((await router.handle({ method: "GET", pathname: "/api/update/check", query: new URLSearchParams() })).body),
+      ) as Record<string, unknown>;
+      expect(r2.latest_version).toBe("0.8.12");
+      expect(r2.update_available).toBe(true);
+      expect(r2.from_cache).toBe(true);
+
+      const r3 = JSON.parse(
+        String((await router.handle({ method: "GET", pathname: "/api/update/check", query: new URLSearchParams() })).body),
+      ) as Record<string, unknown>;
+      expect(r3.latest_version).toBe("0.8.13");
+      expect(r3.from_cache).toBe(false);
+
+      expect(seenIfNoneMatch).toEqual([null, '"etag-0812"', '"etag-0812"']);
+
+      // 3. Verify release changelog generator preserves detailed commit body bullets & compare link while filtering noise
+      const changelogMod = (await import("../../scripts/generate-changelog.mjs")) as {
+        formatReleaseNotes: (opts: {
+          version: string;
+          commits: Array<{ sha: string; subject: string; body: string }>;
+          repo?: string;
+          fromRef?: string;
+          releaseDate?: string;
+        }) => string;
+      };
+      const notes = changelogMod.formatReleaseNotes({
+        version: "v0.8.12",
+        repo: "edenhare/w5cdn-radio-planner",
+        fromRef: "v0.8.11",
+        releaseDate: "2026-12-30",
+        commits: [
+          {
+            sha: "abc1234",
+            subject: "feat(updater): add periodic auto-update checks and strip map auto-fit",
+            body: [
+              "Detailed release highlights:",
+              "- Periodic GitHub Releases update checks with ETag 304 caching",
+              "  and configurable check interval in Preferences -> Updates",
+              "- Automatic Route Strip Map segment distance reduction so dense corridors fit on 1 printed page",
+              "",
+              "Also bumps project version to 0.8.12.",
+              "## Verification",
+              "- npm test 88/88",
+              "Signed-off-by: Test <test@example.com>",
+            ].join("\n"),
+          },
+          {
+            sha: "def5678",
+            subject: "chore(release): prepare v0.8.12",
+            body: "",
+          },
+        ],
+      });
+      expect(notes).toContain("## v0.8.12 (2026-12-30)");
+      expect(notes).toContain("### Features");
+      expect(notes).toContain("  - Periodic GitHub Releases update checks with ETag 304 caching and configurable check interval in Preferences -> Updates");
+      expect(notes).toContain("  - Automatic Route Strip Map segment distance reduction so dense corridors fit on 1 printed page");
+      expect(notes).not.toContain("chore(release)");
+      expect(notes).not.toContain("Also bumps project version");
+      expect(notes).not.toContain("Signed-off-by");
+      expect(notes).not.toContain("npm test 88/88");
+      expect(notes).toContain("https://github.com/edenhare/w5cdn-radio-planner/compare/v0.8.11...v0.8.12");
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

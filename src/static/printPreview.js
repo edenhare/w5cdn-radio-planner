@@ -120,16 +120,37 @@
     return pts;
   }
 
-  function formatDistLabel(miles, distanceUnit) {
-    if (String(distanceUnit || "MILES").toUpperCase() === "KILOMETERS") {
-      return `${Math.round(miles * 1.60934)} km`;
+  function formatDistLabel(miles, distanceUnit, precise = false) {
+    const isKm = String(distanceUnit || "MILES").toUpperCase() === "KILOMETERS";
+    const val = isKm ? miles * 1.60934 : miles;
+    const numStr = precise ? Number(val.toFixed(1)).toString() : String(Math.round(val));
+    return isKm ? `${numStr} km` : `${numStr} mi`;
+  }
+
+  /**
+   * Computes the maximum number of repeater table rows that fit alongside the map
+   * on a single printed Strip Map page without overflowing or clipping.
+   */
+  function computeStripMapMaxRows(opts) {
+    const orientation = opts?.orientation === "portrait" ? "portrait" : "landscape";
+    const pageSize = opts?.pageSize === "A4" ? "A4" : "Letter";
+    const density = opts?.density === "compact" ? "compact" : opts?.density === "large" ? "large" : "standard";
+    if (orientation === "portrait") {
+      const base = density === "compact" ? 14 : density === "large" ? 8 : 11;
+      return pageSize === "A4" ? base + 2 : base;
     }
-    return `${Math.round(miles)} mi`;
+    const base = density === "compact" ? 19 : density === "large" ? 11 : 15;
+    return pageSize === "A4" ? Math.max(8, base - 1) : base;
   }
 
   /**
    * Divides a route (or coverage area) into user-selectable strip-map segments and assigns
    * serving geolocated repeaters/channels to each segment in travel order.
+   *
+   * When `autoFitPage` is enabled (default for segmented route modes), any segment whose
+   * repeater list would overflow a single printed page is automatically reduced in distance
+   * (recursive bisection + sparse-neighbor coalescing) so each segment's map and full
+   * repeater list fit together on one page.
    */
   function computeRouteSegments(mapData, channels, opts) {
     const md = mapData && typeof mapData === "object" ? mapData : {};
@@ -137,6 +158,20 @@
     const splitMode = String(opts?.splitMode || "150").toLowerCase();
     const distanceUnit = String(opts?.distanceUnit || "MILES").toUpperCase() === "KILOMETERS" ? "KILOMETERS" : "MILES";
     const ringRadiusMiles = opts?.ringRadiusMiles ?? "auto";
+    const autoFitPage = opts?.autoFitPage !== false;
+    const explicitMaxRows = Number(opts?.maxRowsPerSegment);
+    const maxRowsPerSegment =
+      Number.isFinite(explicitMaxRows) && explicitMaxRows >= 1
+        ? Math.floor(explicitMaxRows)
+        : computeStripMapMaxRows({
+            orientation: opts?.orientation,
+            pageSize: opts?.pageSize,
+            density: opts?.density,
+          });
+    const minSegmentMiles =
+      Number.isFinite(Number(opts?.minSegmentMiles)) && Number(opts.minSegmentMiles) > 0
+        ? Math.max(0.25, Number(opts.minSegmentMiles))
+        : 1;
 
     const routeCoords = Array.isArray(md.route_coords)
       ? md.route_coords.filter((p) => Array.isArray(p) && Number.isFinite(Number(p[0])) && Number.isFinite(Number(p[1])))
@@ -188,7 +223,9 @@
           shortLabel: routeCoords.length >= 2 ? `Overview (${formatDistLabel(totalMi, distanceUnit)})` : "Coverage Overview",
           startMile: 0,
           endMile: totalMi,
+          spanMiles: totalMi,
           totalRouteMiles: totalMi,
+          autoReduced: false,
           route_coords: routeCoords,
           waypoints,
           rings: md.rings || [],
@@ -201,8 +238,8 @@
     const cumMiles = computeCumulativeMiles(routeCoords);
     const totalMiles = cumMiles[cumMiles.length - 1] || 0;
 
-    // Sample route points for fast nearest-mile projection (max ~240 samples)
-    const sampleStep = routeCoords.length > 240 ? Math.ceil(routeCoords.length / 240) : 1;
+    // Sample route points for accurate sub-mile nearest-mile projection (up to ~1200 samples)
+    const sampleStep = routeCoords.length > 1200 ? Math.ceil(routeCoords.length / 1200) : 1;
     const sampledRoute = [];
     for (let i = 0; i < routeCoords.length; i += sampleStep) {
       sampledRoute.push({ lat: Number(routeCoords[i][0]), lon: Number(routeCoords[i][1]), mile: cumMiles[i] });
@@ -223,15 +260,17 @@
           bestMile = sp.mile;
         }
       }
+      const exactMile = Math.max(0, Math.min(totalMiles, bestMile));
       return {
         ...ch,
-        routeMile: Math.round(bestMile),
+        routeMileExact: exactMile,
+        routeMile: Math.round(exactMile),
         distToRouteMi: bestDist,
         rangeMiles: resolveSiteRangeMiles(ch.band, ringRadiusMiles),
       };
     });
 
-    // Build segment mile ranges: either by Waypoint Legs or by Distance chunks
+    // Build initial segment mile ranges: either by Waypoint Legs or by Distance chunks
     const rawRanges = [];
     if (splitMode === "legs" && waypoints.length >= 2) {
       const wpMiles = [];
@@ -273,6 +312,7 @@
           startMile: a.mile,
           endMile: b.mile,
           legLabel: `${fromName} → ${toName}`,
+          autoReduced: false,
         });
       }
     }
@@ -280,7 +320,7 @@
     if (rawRanges.length === 0) {
       const chunkMi = Math.max(25, Math.min(600, Number(splitMode) || 150));
       if (totalMiles <= chunkMi * 1.15) {
-        rawRanges.push({ startMile: 0, endMile: totalMiles, legLabel: "" });
+        rawRanges.push({ startMile: 0, endMile: totalMiles, legLabel: "", autoReduced: false });
       } else {
         let cur = 0;
         while (cur < totalMiles - 1) {
@@ -289,50 +329,142 @@
           if (totalMiles - next > 0 && totalMiles - next < chunkMi * 0.25) {
             next = totalMiles;
           }
-          rawRanges.push({ startMile: cur, endMile: next, legLabel: "" });
+          rawRanges.push({ startMile: cur, endMile: next, legLabel: "", autoReduced: false });
           cur = next;
         }
       }
     }
 
-    const totalSegs = rawRanges.length;
-    return rawRanges.map((rng, idx) => {
+    // Strict-partition primary channel lookup so every channel belongs to exactly one range
+    const getPrimaryChannels = (startMi, endMi, isLast) =>
+      projectedChannels.filter((ch) =>
+        isLast ? ch.routeMileExact >= startMi && ch.routeMileExact <= endMi : ch.routeMileExact >= startMi && ch.routeMileExact < endMi,
+      );
+
+    // Automatically reduce distance for any overcrowded segment so repeater list + map fit on 1 page
+    const splitRangeToFit = (rng, isLast, depth = 0) => {
+      const primary = getPrimaryChannels(rng.startMile, rng.endMile, isLast);
+      const span = rng.endMile - rng.startMile;
+      if (primary.length <= maxRowsPerSegment || span <= minSegmentMiles || depth >= 14) {
+        return [{ ...rng, _isLast: isLast }];
+      }
+      const desiredParts = Math.min(8, Math.max(2, Math.ceil(primary.length / maxRowsPerSegment)));
+      const maxFeasibleParts = Math.max(2, Math.floor(span / minSegmentMiles));
+      const parts = Math.min(desiredParts, maxFeasibleParts);
+      const subSpan = span / parts;
+      const out = [];
+      for (let i = 0; i < parts; i += 1) {
+        const subStart = i === 0 ? rng.startMile : rng.startMile + i * subSpan;
+        const subEnd = i === parts - 1 ? rng.endMile : rng.startMile + (i + 1) * subSpan;
+        const subIsLast = isLast && i === parts - 1;
+        out.push(
+          ...splitRangeToFit(
+            { startMile: subStart, endMile: subEnd, legLabel: rng.legLabel, autoReduced: true },
+            subIsLast,
+            depth + 1,
+          ),
+        );
+      }
+      return out;
+    };
+
+    const fittedRanges = [];
+    for (let rIdx = 0; rIdx < rawRanges.length; rIdx += 1) {
+      const baseRng = rawRanges[rIdx];
+      const isLastBase = rIdx === rawRanges.length - 1;
+      if (!autoFitPage) {
+        fittedRanges.push({ ...baseRng, _isLast: isLastBase });
+        continue;
+      }
+      const parentSpan = baseRng.endMile - baseRng.startMile;
+      const pieces = splitRangeToFit(baseRng, isLastBase, 0);
+
+      // Coalesce adjacent sparse sub-segments within the same parent range to avoid wasted pages
+      const merged = [];
+      for (const piece of pieces) {
+        if (merged.length === 0) {
+          merged.push(piece);
+          continue;
+        }
+        const prev = merged[merged.length - 1];
+        const combinedSpan = piece.endMile - prev.startMile;
+        const combinedPrimary = getPrimaryChannels(prev.startMile, piece.endMile, piece._isLast);
+        if (combinedSpan <= parentSpan + 1e-6 && combinedPrimary.length <= maxRowsPerSegment) {
+          prev.endMile = piece.endMile;
+          prev._isLast = piece._isLast;
+        } else {
+          merged.push(piece);
+        }
+      }
+
+      if (merged.length > 1) {
+        merged.forEach((m, partIdx) => {
+          m.autoReduced = true;
+          if (baseRng.legLabel) {
+            m.legLabel = `${baseRng.legLabel} (Part ${partIdx + 1}/${merged.length})`;
+          }
+        });
+      }
+      fittedRanges.push(...merged);
+    }
+
+    const totalSegs = fittedRanges.length;
+    return fittedRanges.map((rng, idx) => {
       const segCoords = slicePolylineByMiles(routeCoords, cumMiles, rng.startMile, rng.endMile);
       const startPt = segCoords[0];
       const endPt = segCoords[segCoords.length - 1];
+      const segSpan = Math.max(0, rng.endMile - rng.startMile);
+      const usePreciseDist = segSpan < 10;
 
       // Include waypoints that fall within this segment (plus synthetic segment start/end mile markers)
       const segWaypoints = [];
+      const wpProxThreshold = Math.min(15, Math.max(4, segSpan * 0.4));
       for (const wp of waypoints) {
-        // Check if waypoint is close to segment polyline
         let minD = Infinity;
         for (let i = 0; i < segCoords.length; i += Math.max(1, Math.floor(segCoords.length / 40))) {
           const d = haversineMiles(Number(wp.lat), Number(wp.lon), segCoords[i][0], segCoords[i][1]);
           if (d < minD) minD = d;
         }
-        if (minD <= 15) {
+        if (minD <= wpProxThreshold) {
           segWaypoints.push(wp);
         }
       }
       if (segWaypoints.length === 0 && startPt && endPt) {
         segWaypoints.push(
-          { lat: startPt[0], lon: startPt[1], name: formatDistLabel(rng.startMile, distanceUnit) },
-          { lat: endPt[0], lon: endPt[1], name: formatDistLabel(rng.endMile, distanceUnit) },
+          { lat: startPt[0], lon: startPt[1], name: formatDistLabel(rng.startMile, distanceUnit, usePreciseDist) },
+          { lat: endPt[0], lon: endPt[1], name: formatDistLabel(rng.endMile, distanceUnit, usePreciseDist) },
         );
       }
 
-      // Select channels serving this segment (allowing ring-overlap handoffs across boundaries)
-      const segChannels = projectedChannels
+      // Select primary channels strictly in this segment, then add boundary handoff channels
+      // up to maxRowsPerSegment so handoff overlap never causes a segment to overflow a page.
+      const primaryChannels = getPrimaryChannels(rng.startMile, rng.endMile, Boolean(rng._isLast));
+      const primarySet = new Set(primaryChannels);
+      const overlapCandidates = projectedChannels
         .filter((ch) => {
-          const overlapMi = Math.min(25, Math.max(12, ch.rangeMiles * 0.6));
-          return ch.routeMile >= rng.startMile - overlapMi && ch.routeMile <= rng.endMile + overlapMi;
+          if (primarySet.has(ch)) return false;
+          const baseOverlap = Math.min(25, Math.max(12, ch.rangeMiles * 0.6));
+          const overlapMi = autoFitPage ? Math.min(baseOverlap, Math.max(4, segSpan * 0.35)) : baseOverlap;
+          return ch.routeMileExact >= rng.startMile - overlapMi && ch.routeMileExact <= rng.endMile + overlapMi;
         })
         .sort((a, b) => {
-          if (a.routeMile !== b.routeMile) return a.routeMile - b.routeMile;
+          const da = a.routeMileExact < rng.startMile ? rng.startMile - a.routeMileExact : a.routeMileExact - rng.endMile;
+          const db = b.routeMileExact < rng.startMile ? rng.startMile - b.routeMileExact : b.routeMileExact - rng.endMile;
+          if (da !== db) return da - db;
           return Number(a.number) - Number(b.number);
         });
 
-      const rangeText = `${formatDistLabel(rng.startMile, distanceUnit)} – ${formatDistLabel(rng.endMile, distanceUnit)}`;
+      const remainingBudget = autoFitPage ? Math.max(0, maxRowsPerSegment - primaryChannels.length) : overlapCandidates.length;
+      const segChannels = [...primaryChannels, ...overlapCandidates.slice(0, remainingBudget)].sort((a, b) => {
+        if (a.routeMileExact !== b.routeMileExact) return a.routeMileExact - b.routeMileExact;
+        return Number(a.number) - Number(b.number);
+      });
+
+      const rangeText = `${formatDistLabel(rng.startMile, distanceUnit, usePreciseDist)} – ${formatDistLabel(
+        rng.endMile,
+        distanceUnit,
+        usePreciseDist,
+      )}`;
       const title = rng.legLabel
         ? `Segment ${idx + 1} of ${totalSegs}: ${rng.legLabel} (${rangeText})`
         : `Segment ${idx + 1} of ${totalSegs} (${rangeText})`;
@@ -347,7 +479,9 @@
         shortLabel,
         startMile: rng.startMile,
         endMile: rng.endMile,
+        spanMiles: segSpan,
         totalRouteMiles: totalMiles,
+        autoReduced: Boolean(rng.autoReduced),
         route_coords: segCoords,
         waypoints: segWaypoints,
         rings: [],
@@ -1177,6 +1311,7 @@
         width: 100%;
         border-collapse: collapse;
         font-size: ${density === "compact" ? "7.2pt" : density === "large" ? "8.8pt" : "7.9pt"};
+        line-height: 1.24;
       }
       .strip-map-table th,
       .strip-map-table td {
@@ -1336,10 +1471,17 @@
     const splitMode = opts?.splitMode || "150";
     const channels = Array.isArray(report?.channels) ? report.channels : [];
 
+    const maxRightRows = computeStripMapMaxRows({ orientation, pageSize, density });
+
     const allSegments = computeRouteSegments(mapData, channels, {
       splitMode,
       ringRadiusMiles: opts?.ringRadiusMiles ?? "auto",
       distanceUnit: opts?.distanceUnit || "MILES",
+      orientation,
+      pageSize,
+      density,
+      maxRowsPerSegment: maxRightRows,
+      autoFitPage: opts?.autoFitPage !== false,
     });
 
     const segSel = opts?.selectedSegment;
@@ -1348,19 +1490,6 @@
         ? allSegments.filter((s) => s.index === Number(segSel))
         : allSegments;
     const targetSegments = chosenSegments.length > 0 ? chosenSegments : allSegments;
-
-    const maxRightRows =
-      orientation === "portrait"
-        ? density === "compact"
-          ? 20
-          : density === "large"
-            ? 12
-            : 16
-        : density === "compact"
-          ? 26
-          : density === "large"
-            ? 15
-            : 20;
 
     const builtEntries = [];
     for (const seg of targetSegments) {
@@ -1400,7 +1529,7 @@
             <div class="print-sheet-body">
               <div class="print-card-header">
                 <h2>Route Strip Map — ${escHtml(report?.name || "Codeplug")} · ${escHtml(seg.title)}</h2>
-                <div class="mono print-card-meta">${escHtml(metaLine)} | ${seg.channels.length} ${chWord} on segment</div>
+                <div class="mono print-card-meta">${escHtml(metaLine)} | ${seg.channels.length} ${chWord} on segment${seg.autoReduced ? " | auto-fit to 1 page" : ""}</div>
               </div>
               ${entry.blk.bodyHtml}
             </div>
@@ -1447,11 +1576,14 @@
 <body>${previewHtml}</body>
 </html>`;
 
+    const autoReducedCount = targetSegments.filter((s) => s.autoReduced).length;
     return {
       pageCount: totalPages,
       hasMapPage: true,
       segmentCount: targetSegments.length,
       totalSegments: allSegments.length,
+      autoReducedCount,
+      maxRowsPerSegment: maxRightRows,
       mapSiteCount: targetSegments.reduce((acc, s) => acc + s.channels.length, 0),
       previewHtml,
       standaloneHtml,
@@ -1691,6 +1823,7 @@
     haversineMiles,
     paginateItems,
     computeRowsPerPage,
+    computeStripMapMaxRows,
     computeRouteSegments,
     buildCoverageMapSvg,
     buildStripSegmentBlock,
