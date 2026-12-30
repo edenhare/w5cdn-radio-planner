@@ -38,7 +38,7 @@
           <span class="brand-call">W5CDN</span>
           <span class="brand-title">RADIO PLANNER</span>
         </div>
-        <button type="button" class="app-version-pill mono" id="rpVersionPill" title="W5CDN RadioPlanner version — click to check for updates">v0.8.12</button>
+        <button type="button" class="app-version-pill mono" id="rpVersionPill" title="W5CDN RadioPlanner version — click to check for updates">v0.8.13</button>
         <button type="button" class="lookup-source-pill config-required hidden" id="lookupSourcePill" title="Click to configure QRZ XML credentials in Preferences">Configuration Required</button>
         <button type="button" class="lookup-source-pill update-available hidden" id="btnUpdateBanner" title="A newer version of W5CDN RadioPlanner is available — click to review and update">Update available</button>
       </div>
@@ -1337,7 +1337,7 @@
             <div class="system-card" id="updateSectionCard">
               <div class="plan-header-row">
                 <div class="plan-actions">
-                  <span class="pill pill-blue mono" id="updateVersionPill">v0.8.12</span>
+                  <span class="pill pill-blue mono" id="updateVersionPill">v0.8.13</span>
                 </div>
                 <div class="plan-actions">
                   <button type="button" class="btn btn-sm" id="btnCheckUpdate">Check for Updates</button>
@@ -1773,7 +1773,7 @@
         </div>
         <button type="button" class="btn btn-ghost btn-sm" data-close-modal="templateEditorBackdrop" title="Close Preset Templates Window (Esc)">✕</button>
       </div>
-      <div class="manager-window-split">
+      <div class="manager-window-split" id="tplWindowSplit">
         <!-- Left Sidebar: Searchable Templates List -->
         <aside class="manager-window-sidebar" aria-label="Preset Templates List">
           <div class="manager-sidebar-toolbar">
@@ -1791,6 +1791,7 @@
           <form id="templateEditorForm" class="manager-editor-form">
             <div class="manager-editor-header">
               <div class="plan-title-block">
+                <button type="button" class="btn btn-ghost btn-xs" id="btnTplToggleSidebar" aria-expanded="true" title="Hide or show the Preset Templates list to widen the channel editor">◀ Hide List</button>
                 <h3 id="tplEditorTitle">Edit Preset Template</h3>
               </div>
               <div class="plan-actions">
@@ -1833,13 +1834,20 @@
                       <th style="width:68px;">Mode</th>
                       <th style="width:68px;">Power</th>
                       <th style="width:78px;">Tone</th>
-                      <th style="width:76px;">Value</th>
+                      <th style="width:90px;">Value</th>
                       <th>Comment</th>
                       <th style="width:36px;">Del</th>
                     </tr>
                   </thead>
                   <tbody id="tplEditorTbody"></tbody>
                 </table>
+              </div>
+              <div class="tpl-sheet-footer-bar">
+                <div class="plan-actions">
+                  <button type="button" class="btn btn-xs" id="btnTplAddRowBottom">+ Add Channel Row</button>
+                  <button type="button" class="btn btn-violet btn-xs" id="btnTplAddDmrRowBottom" title="Add a DMR digital channel row below">+ Add DMR Channel</button>
+                </div>
+                <span class="mgr-card-sub">Press <kbd>Enter</kbd> in any row to add a channel · Empty rows are removed on save</span>
               </div>
             </div>
             <div class="modal-footer modal-footer-split">

@@ -2811,7 +2811,9 @@
         selectedSegment: overrides.selectedSegment ?? "all",
         distanceUnit: state.prefs.distanceUnit || "MILES",
       });
-      $("printCardContainer").innerHTML = doc.previewHtml;
+      if (!overrides.skipPrintContainer) {
+        $("printCardContainer").innerHTML = doc.previewHtml;
+      }
       return doc;
     }
     $("printCardContainer").textContent = report.text || "";
@@ -2989,6 +2991,7 @@
       ringRadiusMiles,
       splitMode,
       selectedSegment,
+      skipPrintContainer: true,
     });
 
     if (!activePrintDoc) return;
@@ -3533,11 +3536,269 @@
   }
 
   /**
-   * Synchronizes analog tone lockouts and the inline DMR / D-STAR / optional detail strip
-   * when a template row's Mode or details toggle changes.
-   * @param tr — main channel row element.
-   * @param opts — optional behavior flags ({ modeChanged?: boolean }).
+   * Standard EIA/TIA 50 CTCSS tones and 104 DCS codes for Template Editor tone dropdowns.
    */
+  const STANDARD_CTCSS_TONES = [
+    "67.0", "69.3", "71.9", "74.4", "77.0", "79.7", "82.5", "85.4", "88.5", "91.5",
+    "94.8", "97.4", "100.0", "103.5", "107.2", "110.9", "114.8", "118.8", "123.0", "127.3",
+    "131.8", "136.5", "141.3", "146.2", "151.4", "156.7", "159.8", "162.2", "165.5", "167.9",
+    "171.3", "173.8", "177.3", "179.9", "183.5", "186.2", "189.9", "192.8", "196.6", "199.5",
+    "203.5", "206.5", "210.7", "218.1", "225.7", "229.1", "233.6", "241.8", "250.3", "254.1",
+  ];
+
+  const STANDARD_DCS_CODES = [
+    "023", "025", "026", "031", "032", "036", "043", "047", "051", "053", "054", "065", "071",
+    "072", "073", "074", "114", "115", "116", "122", "125", "131", "132", "134", "143", "145",
+    "152", "155", "156", "162", "165", "172", "174", "205", "212", "223", "225", "226", "243",
+    "244", "245", "246", "251", "252", "255", "261", "263", "265", "266", "271", "274", "306",
+    "311", "315", "325", "331", "332", "343", "346", "351", "356", "364", "365", "371", "411",
+    "412", "413", "423", "431", "432", "445", "446", "452", "454", "455", "462", "464", "465",
+    "466", "503", "506", "516", "523", "526", "532", "546", "565", "606", "612", "624", "627",
+    "631", "632", "654", "662", "664", "703", "712", "723", "731", "732", "734", "743", "754",
+  ];
+
+  /**
+   * Builds option HTML and resolves the active value for the Template Editor Tone Value dropdown.
+   */
+  function buildTplToneValOptions(toneMode, rawVal) {
+    const mode = String(toneMode || "None");
+    if (mode === "None") {
+      return { options: ["None"], selected: "None" };
+    }
+    const baseList = mode === "DCS" ? STANDARD_DCS_CODES : STANDARD_CTCSS_TONES;
+    const rawStr = String(rawVal ?? "").trim();
+    let normalized = rawStr;
+    if (mode === "DCS" && /^\d{1,3}$/.test(rawStr)) {
+      normalized = rawStr.padStart(3, "0");
+    } else if ((mode === "Tone" || mode === "TSQL") && /^\d+(?:\.\d+)?$/.test(rawStr)) {
+      const asOneDec = Number(rawStr).toFixed(1);
+      if (baseList.includes(asOneDec)) normalized = asOneDec;
+    }
+    const fallback = mode === "DCS" ? "023" : "100.0";
+    const selected = normalized && normalized !== "None" ? normalized : fallback;
+    const options = baseList.includes(selected) ? [...baseList] : [selected, ...baseList];
+    return { options, selected };
+  }
+
+  /**
+   * Updates a Template Editor Tone Value <select> element to match the active Tone Mode.
+   */
+  function syncTplToneValSelect(tvEl, toneMode, preferredVal) {
+    if (!tvEl) return;
+    const { options, selected } = buildTplToneValOptions(toneMode, preferredVal);
+    tvEl.innerHTML = options
+      .map((val) => `<option value="${escHtml(val)}"${val === selected ? " selected" : ""}>${escHtml(val)}</option>`)
+      .join("");
+    tvEl.value = selected;
+    tvEl.disabled = String(toneMode || "None") === "None";
+  }
+
+  /**
+   * Infers standard North American amateur / GMRS repeater duplex direction and offset (MHz)
+   * from an RX frequency. Simplex sub-bands, NOAA WX, and Airband default to Simplex (off / 0).
+   */
+  function inferStandardDuplexOffset(rxFreqMhz) {
+    const rx = Number(rxFreqMhz);
+    if (!Number.isFinite(rx) || rx <= 0) {
+      return { offsetDir: "off", offset: 0 };
+    }
+    // 10m FM repeaters (29.500 - 29.700 MHz, excluding 29.600 simplex calling)
+    if (rx >= 29.5 && rx <= 29.7) {
+      if (Math.abs(rx - 29.6) < 0.002) return { offsetDir: "off", offset: 0 };
+      return { offsetDir: "-", offset: 0.1 };
+    }
+    // 6m FM repeaters
+    if (rx >= 51.1 && rx < 52.5) return { offsetDir: "-", offset: 0.5 };
+    if (rx >= 52.5 && rx < 53.0) return { offsetDir: "off", offset: 0 };
+    if (rx >= 53.0 && rx <= 54.0) return { offsetDir: "-", offset: 1.0 };
+    // 2m FM repeaters & simplex sub-bands
+    if (rx >= 145.11 && rx < 145.5) return { offsetDir: "-", offset: 0.6 };
+    if (rx >= 146.4 && rx < 146.6) return { offsetDir: "off", offset: 0 };
+    if (rx >= 146.6 && rx < 147.0) return { offsetDir: "-", offset: 0.6 };
+    if (rx >= 147.0 && rx < 147.4) return { offsetDir: "+", offset: 0.6 };
+    if (rx >= 147.4 && rx < 147.6) return { offsetDir: "off", offset: 0 };
+    if (rx >= 147.6 && rx <= 148.0) return { offsetDir: "-", offset: 0.6 };
+    // 1.25m (220 MHz) FM repeaters
+    if (rx >= 223.82 && rx <= 225.0) return { offsetDir: "-", offset: 1.6 };
+    // 70cm (440 MHz) FM / DMR repeaters
+    if (rx >= 440.0 && rx < 445.0) return { offsetDir: "+", offset: 5.0 };
+    if (rx >= 445.0 && rx < 446.0) return { offsetDir: "-", offset: 5.0 };
+    if (rx >= 446.0 && rx <= 446.2) return { offsetDir: "off", offset: 0 };
+    if (rx > 446.2 && rx <= 450.0) return { offsetDir: "-", offset: 5.0 };
+    // GMRS standard repeater outputs (462.550 .. 462.725 in 25 kHz steps) vs interstitial simplex
+    if (rx >= 462.549 && rx <= 462.726) {
+      const steps = (rx - 462.55) / 0.025;
+      if (Math.abs(steps - Math.round(steps)) < 0.05) {
+        return { offsetDir: "+", offset: 5.0 };
+      }
+      return { offsetDir: "off", offset: 0 };
+    }
+    // 23cm (1.2 GHz) repeaters
+    if (rx >= 1270.0 && rx <= 1276.0) return { offsetDir: "+", offset: 12.0 };
+    if (rx >= 1282.0 && rx <= 1295.0) {
+      if (Math.abs(rx - 1294.5) < 0.005) return { offsetDir: "off", offset: 0 };
+      return { offsetDir: "-", offset: 12.0 };
+    }
+    return { offsetDir: "off", offset: 0 };
+  }
+
+  /**
+   * Auto-populates Duplex and Offset on a Template Editor row when its RX Frequency loses focus,
+   * unless the user has explicitly customized the row's Duplex/Offset manually.
+   */
+  function applyAutoDuplexOffsetToTplRow(tr, opts = {}) {
+    if (!tr) return;
+    const rxEl = tr.querySelector('[data-f="rxFreq"]');
+    const dirEl = tr.querySelector('[data-f="offsetDir"]');
+    const offEl = tr.querySelector('[data-f="offset"]');
+    if (!rxEl || !dirEl || !offEl) return;
+    const raw = rxEl.value.trim();
+    if (!raw) return;
+    const rx = Number(raw);
+    if (!Number.isFinite(rx) || rx <= 0) return;
+
+    const formattedRx = rx.toFixed(5);
+    rxEl.value = formattedRx;
+
+    if (!opts.force && tr.dataset.manualOffset === "true") {
+      return;
+    }
+    if (!opts.force && tr.dataset.lastAutoRx === formattedRx) {
+      return;
+    }
+
+    const inferred = inferStandardDuplexOffset(rx);
+    dirEl.value = inferred.offsetDir;
+    offEl.value = inferred.offset.toFixed(3);
+    offEl.readOnly = inferred.offsetDir === "off";
+    tr.dataset.lastAutoRx = formattedRx;
+  }
+
+  /**
+   * Reads Power and Tone Mode/Value from a preceding template row so newly added rows inherit them.
+   */
+  function getPreviousTplRowDefaults(anchorTr = null) {
+    let prev = anchorTr;
+    if (!prev) {
+      const rows = $("tplEditorTbody")?.querySelectorAll("tr.tpl-sheet-row");
+      prev = rows && rows.length ? rows[rows.length - 1] : null;
+    }
+    if (!prev) {
+      return { power: "High", toneMode: "None", toneVal: "None" };
+    }
+    const power = prev.querySelector('[data-f="power"]')?.value || "High";
+    const prevMode = String(prev.querySelector('[data-f="mode"]')?.value || "FM").toUpperCase();
+    const isDigital = prevMode === "DMR" || prevMode === "DV";
+    const toneMode = isDigital ? "None" : prev.querySelector('[data-f="toneMode"]')?.value || "None";
+    const toneVal = isDigital || toneMode === "None" ? "None" : prev.querySelector('[data-f="toneVal"]')?.value || "None";
+    return { power, toneMode, toneVal };
+  }
+
+  /**
+   * Returns true when a Template Editor row has no user-entered channel data (blank line to prune on save).
+   */
+  function isTplRowEmpty(tr) {
+    if (!tr) return true;
+    const name = (tr.querySelector('[data-f="name"]')?.value || "").trim();
+    const rxRaw = (tr.querySelector('[data-f="rxFreq"]')?.value || "").trim();
+    const rxNum = Number(rxRaw);
+    const hasRx = rxRaw !== "" && Number.isFinite(rxNum) && rxNum > 0;
+    const comment = (tr.querySelector('[data-f="comment"]')?.value || "").trim();
+    const detailTr = getTplDetailRow(tr);
+    const hasDetail = Boolean(
+      detailTr &&
+        [
+          detailTr.querySelector('[data-f="callsign"]')?.value,
+          detailTr.querySelector('[data-f="zoneName"]')?.value,
+          detailTr.querySelector('[data-f="dmrId"]')?.value,
+          detailTr.querySelector('[data-f="contact"]')?.value,
+          detailTr.querySelector('[data-f="urcall"]')?.value,
+          detailTr.querySelector('[data-f="rpt1Call"]')?.value,
+          detailTr.querySelector('[data-f="rpt2Call"]')?.value,
+        ].some((v) => String(v || "").trim() !== ""),
+    );
+    return !name && !hasRx && !comment && !hasDetail;
+  }
+
+  /**
+   * Appends (or inserts after a given row) a blank Template Editor channel row inheriting
+   * Power and Tone Mode/Value from the previous row.
+   */
+  function appendTemplateChannelRow(opts = {}) {
+    const tbody = $("tplEditorTbody");
+    if (!tbody) return null;
+    const inherited = getPreviousTplRowDefaults(opts.afterRow || null);
+    const html = createTplSheetRowHtml({
+      name: "",
+      rxFreq: "",
+      offsetDir: "off",
+      offset: 0,
+      mode: "FM",
+      power: inherited.power,
+      toneMode: inherited.toneMode,
+      toneVal: inherited.toneVal,
+      comment: "",
+      ...(opts.overrides || {}),
+    });
+    let newRow = null;
+    if (opts.afterRow) {
+      const anchor = getTplDetailRow(opts.afterRow) || opts.afterRow;
+      anchor.insertAdjacentHTML("afterend", html);
+      let cursor = anchor.nextElementSibling;
+      while (cursor && !cursor.classList.contains("tpl-sheet-row")) {
+        cursor = cursor.nextElementSibling;
+      }
+      newRow = cursor;
+    } else {
+      tbody.insertAdjacentHTML("beforeend", html);
+      const rows = tbody.querySelectorAll("tr.tpl-sheet-row");
+      newRow = rows[rows.length - 1] || null;
+    }
+    if (newRow && opts.focus !== false) {
+      const nameInput = newRow.querySelector('[data-f="name"]');
+      if (nameInput) {
+        nameInput.scrollIntoView({ block: "nearest" });
+        nameInput.focus();
+        nameInput.select();
+      }
+    }
+    return newRow;
+  }
+
+  /**
+   * Appends a DMR channel row inheriting Power from the previous row.
+   */
+  function appendTemplateDmrRow() {
+    const tbody = $("tplEditorTbody");
+    if (!tbody) return null;
+    const idx = tbody.querySelectorAll("tr.tpl-sheet-row").length + 1;
+    const inherited = getPreviousTplRowDefaults(null);
+    tbody.insertAdjacentHTML(
+      "beforeend",
+      createTplSheetRowHtml({
+        name: `DMR ${idx}`,
+        rxFreq: 444.0,
+        offsetDir: "+",
+        offset: 5.0,
+        mode: "DMR",
+        power: inherited.power,
+        bandwidth: "12.5KHz",
+        colorCode: 1,
+        timeSlot: 1,
+        dmrCallType: "Group",
+      }),
+    );
+    const rows = tbody.querySelectorAll("tr.tpl-sheet-row");
+    const newRow = rows[rows.length - 1] || null;
+    const nameInput = newRow?.querySelector('[data-f="name"]');
+    if (nameInput) {
+      nameInput.scrollIntoView({ block: "nearest" });
+      nameInput.focus();
+      nameInput.select();
+    }
+    return newRow;
+  }
+
   function syncTplRowModeUi(tr, opts = {}) {
     const modeSel = tr?.querySelector('[data-f="mode"]');
     if (!modeSel) return;
@@ -3552,16 +3813,10 @@
       if (isDigital) {
         tmEl.value = "None";
         tmEl.disabled = true;
-        tvEl.value = "None";
-        tvEl.readOnly = true;
+        syncTplToneValSelect(tvEl, "None", "None");
       } else {
         tmEl.disabled = false;
-        if (tmEl.value === "None") {
-          tvEl.value = "None";
-          tvEl.readOnly = true;
-        } else {
-          tvEl.readOnly = false;
-        }
+        syncTplToneValSelect(tvEl, tmEl.value, tvEl.value);
       }
     }
 
@@ -3677,8 +3932,17 @@
         ? "Configure D-STAR URCALL, RPT1/RPT2, and optional Digital Squelch"
         : "Optional callsign, Zone / Bank assignment, and channel bandwidth";
 
+    const hasRxVal = ch.rxFreq !== undefined && ch.rxFreq !== null && String(ch.rxFreq).trim() !== "" && Number.isFinite(Number(ch.rxFreq));
+    const rxDisplay = hasRxVal ? Number(ch.rxFreq).toFixed(5) : "";
+    const nameDisplay = ch.name !== undefined && ch.name !== null ? String(ch.name) : "";
+    const toneChoice = buildTplToneValOptions(toneMode, toneVal);
+    const toneValOptionsHtml = toneChoice.options
+      .map((val) => `<option value="${escHtml(val)}" ${toneChoice.selected === val ? "selected" : ""}>${escHtml(val)}</option>`)
+      .join("");
+    const existingAutoAttr = hasRxVal ? ` data-last-auto-rx="${escHtml(rxDisplay)}"` : "";
+
     return `
-      <tr class="tpl-sheet-row${showDetail ? " tpl-row-has-detail" : ""}"${metaAttr}>
+      <tr class="tpl-sheet-row${showDetail ? " tpl-row-has-detail" : ""}"${metaAttr}${existingAutoAttr}>
         <td>
           <div class="row-actions">
             <button type="button" class="btn btn-ghost btn-xs" data-tpl-row="up" title="Move Up">▲</button>
@@ -3686,8 +3950,8 @@
             <button type="button" class="btn btn-ghost btn-xs mono tpl-row-toggle-btn${toggleActiveClass}" data-tpl-row="details" aria-expanded="${showDetail ? "true" : "false"}" title="Toggle DMR / D-STAR / Zone &amp; Callsign fields">${toggleLabel}</button>
           </div>
         </td>
-        <td><input type="text" class="input input-sm mono" data-f="name" value="${escHtml(ch.name || "CH")}" required /></td>
-        <td><input type="number" class="input input-sm mono" data-f="rxFreq" step="0.00001" value="${Number(ch.rxFreq ?? 146.52).toFixed(5)}" required /></td>
+        <td><input type="text" class="input input-sm mono" data-f="name" value="${escHtml(nameDisplay)}" placeholder="Channel name" /></td>
+        <td><input type="number" class="input input-sm mono" data-f="rxFreq" step="0.00001" value="${escHtml(rxDisplay)}" placeholder="146.52000" /></td>
         <td>
           <select class="select select-sm" data-f="offsetDir">
             <option value="off" ${offDir === "off" ? "selected" : ""}>Simplex</option>
@@ -3711,7 +3975,11 @@
             ${toneModes.map((tm) => `<option value="${tm}" ${toneMode === tm ? "selected" : ""}>${tm}</option>`).join("")}
           </select>
         </td>
-        <td><input type="text" class="input input-sm mono" data-f="toneVal" list="standardTonesList" value="${escHtml(toneVal)}" ${isDigital || toneMode === "None" ? "readonly" : ""} /></td>
+        <td>
+          <select class="select select-sm mono" data-f="toneVal" ${isDigital || toneMode === "None" ? "disabled" : ""}>
+            ${toneValOptionsHtml}
+          </select>
+        </td>
         <td><input type="text" class="input input-sm" data-f="comment" value="${escHtml(ch.comment || "")}" /></td>
         <td><button type="button" class="btn btn-danger btn-xs" data-tpl-row="del" title="Remove row">✕</button></td>
       </tr>
@@ -7199,36 +7467,44 @@
       }
     });
 
-    $("btnTplAddRow").addEventListener("click", () => {
-      const idx = $("tplEditorTbody").querySelectorAll("tr.tpl-sheet-row").length + 1;
-      $("tplEditorTbody").insertAdjacentHTML("beforeend", createTplSheetRowHtml({ name: `CH ${idx}` }));
+    $("btnTplToggleSidebar")?.addEventListener("click", () => {
+      const split = $("tplWindowSplit");
+      const btn = $("btnTplToggleSidebar");
+      if (!split || !btn) return;
+      const isHidden = split.classList.toggle("sidebar-hidden");
+      btn.textContent = isHidden ? "▶ Show List" : "◀ Hide List";
+      btn.setAttribute("aria-expanded", isHidden ? "false" : "true");
     });
-    $("btnTplAddDmrRow")?.addEventListener("click", () => {
-      const tbody = $("tplEditorTbody");
-      const idx = tbody.querySelectorAll("tr.tpl-sheet-row").length + 1;
-      tbody.insertAdjacentHTML(
-        "beforeend",
-        createTplSheetRowHtml({
-          name: `DMR ${idx}`,
-          rxFreq: 444.0,
-          offsetDir: "+",
-          offset: 5.0,
-          mode: "DMR",
-          power: "High",
-          bandwidth: "12.5KHz",
-          colorCode: 1,
-          timeSlot: 1,
-          dmrCallType: "Group",
-        }),
-      );
-      const rows = tbody.querySelectorAll("tr.tpl-sheet-row");
-      const newRow = rows[rows.length - 1];
-      const nameInput = newRow?.querySelector('[data-f="name"]');
-      if (nameInput) {
-        nameInput.scrollIntoView({ block: "nearest" });
-        nameInput.focus();
-        nameInput.select();
+
+    $("btnTplAddRow").addEventListener("click", () => appendTemplateChannelRow({ focus: true }));
+    $("btnTplAddRowBottom")?.addEventListener("click", () => appendTemplateChannelRow({ focus: true }));
+    $("btnTplAddDmrRow")?.addEventListener("click", () => appendTemplateDmrRow());
+    $("btnTplAddDmrRowBottom")?.addEventListener("click", () => appendTemplateDmrRow());
+
+    $("tplEditorTbody").addEventListener("focusout", (e) => {
+      const el = e.target;
+      if (!el || el.dataset?.f !== "rxFreq") return;
+      const tr = el.closest("tr.tpl-sheet-row");
+      if (tr) applyAutoDuplexOffsetToTplRow(tr);
+    });
+
+    $("tplEditorTbody").addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+      const el = e.target;
+      if (!el || el.tagName === "BUTTON") return;
+      if (el.tagName !== "INPUT" && el.tagName !== "SELECT") return;
+      const detailRow = el.closest("tr.tpl-sheet-detail-row");
+      const tr = detailRow
+        ? detailRow.previousElementSibling?.classList.contains("tpl-sheet-row")
+          ? detailRow.previousElementSibling
+          : null
+        : el.closest("tr.tpl-sheet-row");
+      if (!tr) return;
+      e.preventDefault();
+      if (el.dataset?.f === "rxFreq") {
+        applyAutoDuplexOffsetToTplRow(tr);
       }
+      appendTemplateChannelRow({ afterRow: tr, focus: true });
     });
     $("tplEditorTbody").addEventListener("click", (e) => {
       const btn = e.target.closest("[data-tpl-row]");
@@ -7278,6 +7554,7 @@
         : el.closest("tr.tpl-sheet-row");
       if (!tr) return;
       if (el.dataset.f === "offsetDir") {
+        tr.dataset.manualOffset = "true";
         const off = tr.querySelector('[data-f="offset"]');
         if (el.value === "off") {
           off.value = "0.000";
@@ -7286,18 +7563,15 @@
           off.readOnly = false;
           if (Number(off.value || 0) === 0) {
             const rx = Number(tr.querySelector('[data-f="rxFreq"]').value || 146.52);
-            off.value = rx >= 420 && rx <= 470 ? "5.000" : "0.600";
+            const inferred = inferStandardDuplexOffset(rx);
+            off.value = (inferred.offset > 0 ? inferred.offset : rx >= 420 && rx <= 470 ? 5.0 : 0.6).toFixed(3);
           }
         }
+      } else if (el.dataset.f === "offset") {
+        tr.dataset.manualOffset = "true";
       } else if (el.dataset.f === "toneMode") {
         const tv = tr.querySelector('[data-f="toneVal"]');
-        if (el.value === "None") {
-          tv.value = "None";
-          tv.readOnly = true;
-        } else {
-          tv.readOnly = false;
-          if (!tv.value || tv.value === "None") tv.value = el.value === "DCS" ? "023" : "100.0";
-        }
+        syncTplToneValSelect(tv, el.value, tv?.value);
       } else if (el.dataset.f === "mode") {
         syncTplRowModeUi(tr, { modeChanged: true });
       } else if (el.dataset.f === "dmrId" && detailRow) {
@@ -7314,7 +7588,42 @@
     });
     $("templateEditorForm").addEventListener("submit", async (e) => {
       e.preventDefault();
-      const rows = Array.from($("tplEditorTbody").querySelectorAll("tr.tpl-sheet-row")).map((tr) => {
+      // Remove any completely empty rows before validating & saving
+      const allRowEls = Array.from($("tplEditorTbody").querySelectorAll("tr.tpl-sheet-row"));
+      const keptRowEls = [];
+      for (const tr of allRowEls) {
+        if (isTplRowEmpty(tr)) {
+          getTplDetailRow(tr)?.remove();
+          tr.remove();
+        } else {
+          keptRowEls.push(tr);
+        }
+      }
+      if (keptRowEls.length === 0) {
+        toast("Add at least one channel with a Name and RX Frequency before saving.", "warning");
+        appendTemplateChannelRow({ focus: true });
+        return;
+      }
+
+      const rows = [];
+      for (let i = 0; i < keptRowEls.length; i += 1) {
+        const tr = keptRowEls[i];
+        const nameEl = tr.querySelector('[data-f="name"]');
+        const rxEl = tr.querySelector('[data-f="rxFreq"]');
+        const nameVal = (nameEl?.value || "").trim();
+        const rxRaw = (rxEl?.value || "").trim();
+        const rxNum = Number(rxRaw);
+        if (!nameVal) {
+          toast(`Row ${i + 1}: enter a Channel Name (or clear the row to remove it).`, "warning");
+          nameEl?.focus();
+          return;
+        }
+        if (!rxRaw || !Number.isFinite(rxNum) || rxNum <= 0) {
+          toast(`Row ${i + 1} (${nameVal}): enter a valid RX Frequency in MHz.`, "warning");
+          rxEl?.focus();
+          return;
+        }
+
         const detailTr = getTplDetailRow(tr);
         let extraMeta = {};
         if (tr.dataset.tplMeta) {
@@ -7335,15 +7644,15 @@
 
         const row = {
           ...extraMeta,
-          name: tr.querySelector('[data-f="name"]').value.trim(),
-          rxFreq: Number(tr.querySelector('[data-f="rxFreq"]').value),
+          name: nameVal,
+          rxFreq: rxNum,
           offsetDir: tr.querySelector('[data-f="offsetDir"]').value,
           offset: Number(tr.querySelector('[data-f="offset"]').value || 0),
           mode,
           power: tr.querySelector('[data-f="power"]').value,
           bandwidth,
           toneMode: isDmr || isDv ? "None" : tr.querySelector('[data-f="toneMode"]').value,
-          toneVal: isDmr || isDv ? "None" : tr.querySelector('[data-f="toneVal"]').value.trim() || "None",
+          toneVal: isDmr || isDv ? "None" : (tr.querySelector('[data-f="toneVal"]').value || "None").trim() || "None",
           comment: tr.querySelector('[data-f="comment"]').value.trim(),
         };
         if (callsign) row.callsign = callsign;
@@ -7378,8 +7687,8 @@
           row.dvSquelch = dvSquelch;
           if (rawDvCode !== undefined && rawDvCode !== "") row.dvCode = Number(rawDvCode);
         }
-        return row;
-      });
+        rows.push(row);
+      }
       try {
         const savedId = $("tplEditId").value.trim();
         const res = await api("/api/templates", {
@@ -8589,7 +8898,7 @@
     try {
       await refreshSuiteAppSwitcher();
       const cfg = await api("/api/config");
-      state.appVersion = cfg.version || "0.8.12";
+      state.appVersion = cfg.version || "0.8.13";
       state.installMode = cfg.install_mode || "source";
       state.configDir = cfg.config_dir || "";
       if ($("rpVersionPill")) $("rpVersionPill").textContent = `v${state.appVersion}`;
