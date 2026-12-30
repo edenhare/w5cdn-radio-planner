@@ -55,6 +55,8 @@
     WX: 40,
   };
 
+  let nextMapClipSeq = 0;
+
   function escHtml(str) {
     return String(str ?? "")
       .replace(/&/g, "&amp;")
@@ -103,6 +105,37 @@
       }
     }
     return [Number(coords[lastIdx][0]), Number(coords[lastIdx][1])];
+  }
+
+  function normalizeRouteCoords(rawCoords, waypoints) {
+    const out = [];
+    if (Array.isArray(rawCoords)) {
+      for (const p of rawCoords) {
+        let lat = NaN;
+        let lon = NaN;
+        if (Array.isArray(p) && p.length >= 2) {
+          lat = Number(p[0]);
+          lon = Number(p[1]);
+        } else if (p && typeof p === "object") {
+          lat = Number(p.lat);
+          lon = Number(p.lon ?? p.lng);
+        }
+        if (Number.isFinite(lat) && Number.isFinite(lon)) {
+          out.push([lat, lon]);
+        }
+      }
+    }
+    if (out.length < 2 && Array.isArray(waypoints) && waypoints.length >= 2) {
+      out.length = 0;
+      for (const w of waypoints) {
+        const lat = Number(w?.lat);
+        const lon = Number(w?.lon ?? w?.lng);
+        if (Number.isFinite(lat) && Number.isFinite(lon)) {
+          out.push([lat, lon]);
+        }
+      }
+    }
+    return out;
   }
 
   function slicePolylineByMiles(coords, cumMiles, startMi, endMi) {
@@ -173,12 +206,10 @@
         ? Math.max(0.25, Number(opts.minSegmentMiles))
         : 1;
 
-    const routeCoords = Array.isArray(md.route_coords)
-      ? md.route_coords.filter((p) => Array.isArray(p) && Number.isFinite(Number(p[0])) && Number.isFinite(Number(p[1])))
-      : [];
     const waypoints = Array.isArray(md.waypoints)
       ? md.waypoints.filter((w) => w && Number.isFinite(Number(w.lat)) && Number.isFinite(Number(w.lon)))
       : [];
+    const routeCoords = normalizeRouteCoords(md.route_coords, waypoints);
 
     // Attach fallback coords from mapData.channels when needed
     const mapCoordBySlot = new Map();
@@ -483,6 +514,7 @@
         totalRouteMiles: totalMiles,
         autoReduced: Boolean(rng.autoReduced),
         route_coords: segCoords,
+        full_route_coords: routeCoords,
         waypoints: segWaypoints,
         rings: [],
         center: null,
@@ -681,12 +713,11 @@
           : REPEATER_RING_PALETTE[idx % REPEATER_RING_PALETTE.length];
     });
 
-    const routeCoords = Array.isArray(md.route_coords)
-      ? md.route_coords.filter((p) => Array.isArray(p) && Number.isFinite(Number(p[0])) && Number.isFinite(Number(p[1])))
-      : [];
     const waypoints = Array.isArray(md.waypoints)
       ? md.waypoints.filter((w) => w && Number.isFinite(Number(w.lat)) && Number.isFinite(Number(w.lon)))
       : [];
+    const routeCoords = normalizeRouteCoords(md.route_coords, waypoints);
+    const fullRouteCoords = normalizeRouteCoords(md.full_route_coords, []);
     const proxRings =
       Array.isArray(md.rings) && Array.isArray(md.center) && md.center.length >= 2
         ? md.rings
@@ -853,26 +884,40 @@
       }
     }
 
-    // Route polyline with high-contrast halo casing
-    const routeParts = [];
-    if (routeCoords.length >= 2) {
-      // Decimate very dense polylines gently for crisp lightweight SVG
-      const maxPts = 260;
-      const step = routeCoords.length > maxPts ? Math.ceil(routeCoords.length / maxPts) : 1;
+    // Full-route context continuation (dashed subtle blue) + active segment route polyline (bold high-contrast cobalt blue)
+    const buildProjectedPointsStr = (coords, maxPts = 260) => {
+      if (!Array.isArray(coords) || coords.length < 2) return "";
+      const step = coords.length > maxPts ? Math.ceil(coords.length / maxPts) : 1;
       const pts = [];
-      for (let i = 0; i < routeCoords.length; i += step) {
-        const p = proj(Number(routeCoords[i][0]), Number(routeCoords[i][1]));
+      for (let i = 0; i < coords.length; i += step) {
+        const p = proj(Number(coords[i][0]), Number(coords[i][1]));
         pts.push(`${p.x.toFixed(1)},${p.y.toFixed(1)}`);
       }
-      const lastCoord = routeCoords[routeCoords.length - 1];
+      const lastCoord = coords[coords.length - 1];
       const lastPt = proj(Number(lastCoord[0]), Number(lastCoord[1]));
       pts.push(`${lastPt.x.toFixed(1)},${lastPt.y.toFixed(1)}`);
-      const ptsStr = pts.join(" ");
+      return pts.join(" ");
+    };
+
+    const routeParts = [];
+    if (fullRouteCoords.length >= 2 && fullRouteCoords.length !== routeCoords.length) {
+      const fullPtsStr = buildProjectedPointsStr(fullRouteCoords, 360);
+      if (fullPtsStr) {
+        routeParts.push(
+          `<polyline class="map-route-context-halo" points="${fullPtsStr}" fill="none" stroke="#ffffff" stroke-width="5.4" stroke-linecap="round" stroke-linejoin="round" opacity="0.72" />`
+        );
+        routeParts.push(
+          `<polyline class="map-route-context" points="${fullPtsStr}" fill="none" stroke="#3b82f6" stroke-width="2.6" stroke-dasharray="7 5" stroke-linecap="round" stroke-linejoin="round" opacity="0.78" />`
+        );
+      }
+    }
+    if (routeCoords.length >= 2) {
+      const ptsStr = buildProjectedPointsStr(routeCoords, 260);
       routeParts.push(
-        `<polyline class="map-route-halo" points="${ptsStr}" fill="none" stroke="#ffffff" stroke-width="7.2" stroke-linecap="round" stroke-linejoin="round" />`
+        `<polyline class="map-route-halo" points="${ptsStr}" fill="none" stroke="#ffffff" stroke-width="8.4" stroke-linecap="round" stroke-linejoin="round" />`
       );
       routeParts.push(
-        `<polyline class="map-route-line" points="${ptsStr}" fill="none" stroke="#0f172a" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />`
+        `<polyline class="map-route-line" points="${ptsStr}" fill="none" stroke="#1d4ed8" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round" />`
       );
     }
 
@@ -945,7 +990,8 @@
       </g>`
         : "";
 
-    const clipId = `mapClip_${width}_${height}_${zoom}_${Math.round(Math.abs(minLat * 1000))}`;
+    nextMapClipSeq += 1;
+    const clipId = `mapClip_${nextMapClipSeq}_${width}_${height}_${zoom}`;
     const svgHtml = `
       <svg class="print-coverage-svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Route and Repeater Coverage Map">
         <defs>
@@ -1252,8 +1298,8 @@
       .print-legend-route-sample {
         display: inline-block;
         width: 14px;
-        height: 3px;
-        background: #0f172a;
+        height: 3.5px;
+        background: #1d4ed8;
         vertical-align: middle;
         margin-right: 2px;
       }
@@ -1370,6 +1416,7 @@
     const mapRes = buildCoverageMapSvg(
       {
         route_coords: segment.route_coords,
+        full_route_coords: segment.full_route_coords,
         waypoints: segment.waypoints,
         rings: segment.rings,
         center: segment.center,

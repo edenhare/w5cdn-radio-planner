@@ -593,6 +593,51 @@ describe("W5CDN Suite Print Preview, Multi-Page Numbering & Coverage Map SVG", (
       expect(m).not.toBeNull();
       expect(m![1].trim()).not.toBe(m![2].trim());
     }
+
+    // 6. East-west route segments with identical latitude bounds must generate strictly unique clipPath IDs
+    //    and always render both the active segment route line and full-route context line (plus waypoint fallback).
+    const ewRoute = Array.from({ length: 60 }, (_, i) => [32.5, -97.0 + (6.0 * i) / 59]);
+    const ewChannels = Array.from({ length: 8 }, (_, i) => ({
+      number: i + 1,
+      name: `I20 ${i + 1}`,
+      callsign: `W5EW${i + 1}`,
+      rxFreq: 146.7 + i * 0.02,
+      txFreq: 146.1 + i * 0.02,
+      offset: 0.6,
+      offsetDir: "-",
+      mode: "FM",
+      band: "2m",
+      city: `City ${i + 1}`,
+      state: "TX",
+      lat: 32.5,
+      lon: -96.8 + (5.6 * i) / 7,
+    }));
+    const ewDoc = pp.buildReportPrintDocument(
+      { ...report, channels: ewChannels },
+      { route_coords: ewRoute, waypoints: [{ lat: 32.5, lon: -97.0, name: "West" }, { lat: 32.5, lon: -91.0, name: "East" }], channels: ewChannels },
+      { view: "strip_map", splitMode: "100", orientation: "landscape", pageSize: "Letter" },
+    );
+    const clipIds = [...ewDoc.previewHtml.matchAll(/<clipPath id="([^"]+)"/g)].map((m) => m[1]);
+    expect(clipIds.length).toBeGreaterThanOrEqual(3);
+    expect(new Set(clipIds).size).toBe(clipIds.length);
+    const routeLines = [...ewDoc.previewHtml.matchAll(/class="map-route-line"/g)];
+    expect(routeLines.length).toBe(clipIds.length);
+    expect(ewDoc.previewHtml).toContain('class="map-route-context"');
+
+    // Waypoint-only fallback (when route_coords is empty) still renders a route polyline
+    const wpFallback = pp.buildCoverageMapSvg(
+      {
+        route_coords: [],
+        waypoints: [
+          { lat: 32.35, lon: -95.3, name: "Tyler, TX" },
+          { lat: 32.78, lon: -96.8, name: "Dallas, TX" },
+        ],
+        channels: ewChannels.slice(0, 2),
+      },
+      ewChannels.slice(0, 2),
+      { showBasemap: false },
+    );
+    expect(wpFallback.svgHtml).toContain('class="map-route-line"');
   });
 
   it("proxies, disk-caches, and validates OpenStreetMap tiles via GET /api/map/tile/:z/:x/:y.png", async () => {

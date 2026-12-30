@@ -455,8 +455,16 @@ async function run() {
         container.innerHTML = doc.previewHtml;
         const contCount = container.querySelectorAll(".print-sheet-strip-cont").length;
         const sheets = Array.from(container.querySelectorAll(".print-sheet.print-sheet-strip"));
+        const allClipIds = Array.from(document.querySelectorAll("clipPath[id]")).map((el) => el.id);
+        const duplicateClipIds = allClipIds.length - new Set(allClipIds).size;
+        let visibleRouteLines = 0;
         let maxOverflowPx = -999;
         for (const sheet of sheets) {
+          const routeLine = sheet.querySelector(".map-route-line");
+          if (routeLine) {
+            const r = routeLine.getBoundingClientRect();
+            if (r.width > 0 || r.height > 0) visibleRouteLines += 1;
+          }
           const footer = sheet.querySelector(".print-sheet-footer");
           const table = sheet.querySelector(".strip-map-table");
           if (footer && table) {
@@ -470,6 +478,8 @@ async function run() {
           segmentCount: doc.segmentCount,
           autoReducedCount: doc.autoReducedCount,
           contCount,
+          duplicateClipIds,
+          visibleRouteLines,
           maxOverflowPx: Number(maxOverflowPx.toFixed(1)),
         });
       }
@@ -479,6 +489,16 @@ async function run() {
       return results;
     });
     for (const res of stripOverflowAudit) {
+      assert.equal(
+        res.duplicateClipIds,
+        0,
+        `Dense ${res.orientation} strip map had ${res.duplicateClipIds} duplicate SVG clipPath IDs`,
+      );
+      assert.equal(
+        res.visibleRouteLines,
+        res.segmentCount,
+        `Every ${res.orientation} strip map segment must render a visible route polyline (${res.visibleRouteLines}/${res.segmentCount})`,
+      );
       assert.equal(
         res.contCount,
         0,
@@ -579,6 +599,93 @@ async function run() {
     assert.equal(await reloadedFirstDetail.locator('[data-f="zoneName"]').inputValue(), "East TX DMR");
     assert.equal(await reloadedFirstDetail.locator('[data-f="callsign"]').inputValue(), "W5ETX");
     assert.equal(await reloadedFirstDetail.locator('[data-f="bandwidth"]').inputValue(), "12.5KHz");
+
+    // Verify all 7 Template Editor UX upgrades on a fresh analog repeater template:
+    // 1. Hide/show template list sidebar widens the editor
+    await page.click("#btnTplToggleSidebar");
+    assert.ok(
+      await page.locator("#tplWindowSplit").evaluate((el) => el.classList.contains("sidebar-hidden")),
+      "Clicking Hide List should collapse the template sidebar",
+    );
+    assert.equal(
+      await page.locator("#templatesList").isVisible(),
+      false,
+      "Templates list should be hidden while sidebar is collapsed",
+    );
+    await page.click("#btnTplToggleSidebar");
+    assert.equal(
+      await page.locator("#templatesList").isVisible(),
+      true,
+      "Clicking Show List should restore the template sidebar",
+    );
+
+    // 2. Tone value dropdown (CTCSS/DCS), auto duplex+offset on RX blur, power+tone reuse,
+    //    bottom "+ Add Channel Row" button, Enter key creates new row, and empty lines auto-delete on save
+    await page.click("#btnNewTemplate");
+    await page.fill("#tplEditId", "e2e_ux_template");
+    await page.fill("#tplEditName", "E2E UX Template");
+
+    const uxRow1 = page.locator("#tplEditorTbody tr.tpl-sheet-row").first();
+    await uxRow1.locator('[data-f="name"]').fill("Tyler 2m");
+    await uxRow1.locator('[data-f="rxFreq"]').fill("147.200");
+    await uxRow1.locator('[data-f="rxFreq"]').blur();
+    assert.equal(await uxRow1.locator('[data-f="offsetDir"]').inputValue(), "+", "147.200 MHz should auto-set + offset");
+    assert.equal(await uxRow1.locator('[data-f="offset"]').inputValue(), "0.600", "147.200 MHz should auto-set 0.600 offset");
+
+    // Tone Value is a <select> dropdown populated with standard CTCSS tones and DCS codes
+    const toneValTag = await uxRow1.locator('[data-f="toneVal"]').evaluate((el) => el.tagName);
+    assert.equal(toneValTag, "SELECT", "Template Editor Tone Value should be a <select> dropdown");
+    await uxRow1.locator('[data-f="power"]').selectOption("Mid");
+    await uxRow1.locator('[data-f="toneMode"]').selectOption("Tone");
+    assert.equal(await uxRow1.locator('[data-f="toneVal"]').isDisabled(), false, "Tone Value dropdown should enable for Tone mode");
+    await uxRow1.locator('[data-f="toneVal"]').selectOption("136.5");
+
+    // Click bottom "+ Add Channel Row" -> inherits Power (Mid), Tone Mode (Tone), Tone Value (136.5)
+    await page.click("#btnTplAddRowBottom");
+    assert.equal(await page.locator("#tplEditorTbody tr.tpl-sheet-row").count(), 2, "Bottom Add button should append row 2");
+    const uxRow2 = page.locator("#tplEditorTbody tr.tpl-sheet-row").nth(1);
+    assert.equal(await uxRow2.locator('[data-f="power"]').inputValue(), "Mid", "New row should inherit Power from previous row");
+    assert.equal(await uxRow2.locator('[data-f="toneMode"]').inputValue(), "Tone", "New row should inherit Tone Mode from previous row");
+    assert.equal(await uxRow2.locator('[data-f="toneVal"]').inputValue(), "136.5", "New row should inherit Tone Value from previous row");
+
+    // Fill 70cm repeater frequency -> blur auto-sets + 5.000, switch to DCS dropdown, press Enter to create row 3
+    await uxRow2.locator('[data-f="name"]').fill("Tyler UHF");
+    await uxRow2.locator('[data-f="rxFreq"]').fill("444.200");
+    await uxRow2.locator('[data-f="rxFreq"]').blur();
+    assert.equal(await uxRow2.locator('[data-f="offsetDir"]').inputValue(), "+", "444.200 MHz should auto-set + offset");
+    assert.equal(await uxRow2.locator('[data-f="offset"]').inputValue(), "5.000", "444.200 MHz should auto-set 5.000 offset");
+    await uxRow2.locator('[data-f="toneMode"]').selectOption("DCS");
+    await uxRow2.locator('[data-f="toneVal"]').selectOption("047");
+    await uxRow2.locator('[data-f="comment"]').focus();
+    await page.keyboard.press("Enter");
+
+    assert.equal(await page.locator("#tplEditorTbody tr.tpl-sheet-row").count(), 3, "Pressing Enter in a row should create row 3");
+    const uxRow3 = page.locator("#tplEditorTbody tr.tpl-sheet-row").nth(2);
+    assert.equal(await uxRow3.locator('[data-f="power"]').inputValue(), "Mid", "Enter-created row should inherit Power");
+    assert.equal(await uxRow3.locator('[data-f="toneMode"]').inputValue(), "DCS", "Enter-created row should inherit DCS Tone Mode");
+    assert.equal(await uxRow3.locator('[data-f="toneVal"]').inputValue(), "047", "Enter-created row should inherit DCS code 047");
+
+    // Leave row 3 empty (and add another empty row 4), then Save -> empty rows must be deleted before saving
+    await page.click("#btnTplAddRowBottom");
+    assert.equal(await page.locator("#tplEditorTbody tr.tpl-sheet-row").count(), 4);
+    await page.click('#templateEditorForm button[type="submit"]');
+    await page.waitForSelector('#templatesList [data-tpl-id="e2e_ux_template"]');
+    await page.click('#templatesList [data-tpl-id="e2e_ux_template"] [data-tpl-action="edit"]');
+    assert.equal(
+      await page.locator("#tplEditorTbody tr.tpl-sheet-row").count(),
+      2,
+      "Empty rows should be automatically deleted before saving the template",
+    );
+    assert.equal(
+      await page.locator("#tplEditorTbody tr.tpl-sheet-row").first().locator('[data-f="toneVal"]').inputValue(),
+      "136.5",
+      "Saved CTCSS tone 136.5 should round-trip in the dropdown",
+    );
+    assert.equal(
+      await page.locator("#tplEditorTbody tr.tpl-sheet-row").nth(1).locator('[data-f="toneVal"]').inputValue(),
+      "047",
+      "Saved DCS code 047 should round-trip in the dropdown",
+    );
 
     await page.click('#templateEditorBackdrop .modal-header [data-close-modal="templateEditorBackdrop"]');
     await page.waitForSelector("#templateEditorBackdrop", { state: "hidden" });

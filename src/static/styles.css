@@ -2640,6 +2640,29 @@ table.channels-table tbody tr.selected:hover td.col-act {
   background: var(--bg-app);
 }
 
+.tpl-sheet-footer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-chrome);
+}
+
+.tpl-sheet-footer-bar kbd {
+  display: inline-block;
+  padding: 0 5px;
+  font-size: 0.85em;
+  font-family: var(--font-mono);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--bg-panel);
+  color: var(--text-primary);
+}
+
 table.tpl-sheet-table {
   width: 100%;
   min-width: 820px;
@@ -2931,6 +2954,14 @@ tr.tpl-sheet-detail-row td {
   flex: 1;
   min-height: 0;
   overflow: hidden;
+}
+
+.manager-window-split.sidebar-hidden {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.manager-window-split.sidebar-hidden > .manager-window-sidebar {
+  display: none;
 }
 
 .manager-window-sidebar {
