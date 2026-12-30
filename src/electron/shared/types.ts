@@ -537,6 +537,8 @@ export interface UserPreferences {
   cacheDir?: string;
   /** User-configurable column visibility and pixel widths for the Route / Proximity / Aviation channel table. */
   channelTableColumns?: ChannelTableColumnsConfig;
+  /** Automatic GitHub Releases update check interval in hours (0 = manual only, 1–168 hours, default 4). */
+  updateCheckIntervalHours?: number;
   webPort: number;
 }
 

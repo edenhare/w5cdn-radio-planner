@@ -129,6 +129,8 @@ describe("UI Integrity & Offline Assets", () => {
       "lookupSourcePill",
       "qrzStatusPill",
       "btnUpdateBanner",
+      "prefUpdateCheckInterval",
+      "updateScheduleMeta",
       "suiteAppSwitcher",
       "btnImportRadioYaml",
       "radioImportYamlFile",

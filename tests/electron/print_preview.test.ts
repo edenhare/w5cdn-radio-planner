@@ -20,6 +20,7 @@ interface PrintPreviewGlobal {
   haversineMiles: (lat1: number, lon1: number, lat2: number, lon2: number) => number;
   paginateItems: <T>(items: T[], rowsPerPage: number, firstPageRows?: number) => T[][];
   computeRowsPerPage: (opts?: Record<string, unknown>) => { perPage: number; firstPage: number };
+  computeStripMapMaxRows: (opts?: Record<string, unknown>) => number;
   computeRouteSegments: (
     mapData: Record<string, unknown> | null,
     channels: Array<Record<string, unknown>>,
@@ -31,6 +32,8 @@ interface PrintPreviewGlobal {
     shortLabel: string;
     startMile: number;
     endMile: number;
+    spanMiles?: number;
+    autoReduced?: boolean;
     route_coords: number[][];
     channels: Array<Record<string, unknown>>;
   }>;
@@ -56,6 +59,8 @@ interface PrintPreviewGlobal {
     hasMapPage: boolean;
     segmentCount?: number;
     totalSegments?: number;
+    autoReducedCount?: number;
+    maxRowsPerSegment?: number;
     mapSiteCount: number;
     previewHtml: string;
     standaloneHtml: string;
@@ -358,6 +363,236 @@ describe("W5CDN Suite Print Preview, Multi-Page Numbering & Coverage Map SVG", (
     expect(singleSegDoc.segmentCount).toBe(1);
     expect(singleSegDoc.previewHtml).toContain("Memphis");
     expect(singleSegDoc.previewHtml).toContain("Page 1 of 1");
+  });
+
+  it("automatically reduces Strip Map segment distances when repeaters would overflow a single printed page", () => {
+    const pp = loadPrintPreviewInSandbox();
+    // Build a straight ~300-mile north-south route (lat 32.0 -> 36.35 at lon -96.0, ~69 mi/deg)
+    const routeCoords: number[][] = [];
+    for (let i = 0; i <= 120; i += 1) {
+      routeCoords.push([32.0 + (4.35 * i) / 120, -96.0]);
+    }
+    const waypoints = [
+      { lat: 32.0, lon: -96.0, name: "South Metro, TX" },
+      { lat: 34.175, lon: -96.0, name: "Midway, OK" },
+      { lat: 36.35, lon: -96.0, name: "North End, KS" },
+    ];
+
+    // Pack 42 repeaters densely across the first ~145 miles (lat 32.02..34.10) + 6 sparse repeaters in miles 155..295
+    const channels: Array<Record<string, unknown>> = [];
+    for (let i = 1; i <= 42; i += 1) {
+      const lat = 32.02 + (2.08 * (i - 1)) / 41;
+      channels.push({
+        number: i,
+        name: `Metro ${i}`,
+        callsign: `W5M${String(i).padStart(2, "0")}`,
+        rxFreq: 146.5 + i * 0.015,
+        txFreq: 145.9 + i * 0.015,
+        offset: 0.6,
+        offsetDir: "-",
+        mode: "FM",
+        band: "2m",
+        toneMode: "Tone",
+        ctcss: "110.9",
+        city: `MetroCity ${i}`,
+        state: "TX",
+        lat,
+        lon: -96.0 + (i % 2 === 0 ? 0.02 : -0.02),
+      });
+    }
+    for (let j = 1; j <= 6; j += 1) {
+      const lat = 34.28 + (2.0 * (j - 1)) / 5;
+      channels.push({
+        number: 42 + j,
+        name: `Rural ${j}`,
+        callsign: `W5R${j}`,
+        rxFreq: 444.0 + j * 0.05,
+        txFreq: 449.0 + j * 0.05,
+        offset: 5.0,
+        offsetDir: "+",
+        mode: "FM",
+        band: "70cm",
+        toneMode: "Tone",
+        ctcss: "136.5",
+        city: `RuralTown ${j}`,
+        state: "OK",
+        lat,
+        lon: -96.0,
+      });
+    }
+
+    const mapData = { route_coords: routeCoords, waypoints, channels };
+    const report = {
+      name: "Dense Corridor Auto-Fit",
+      mode: "ROUTE_CORRIDOR",
+      scope_label: "All Channels (48)",
+      radio: "AnyTone AT-D890UV",
+      radio_id: "anytone_atd890uv",
+      operator: "W5CDN",
+      generated_at: "2026-12-30T14:00:00Z",
+      channels,
+    };
+
+    // 1. Landscape Letter Standard (max 15 rows/page) with 150-mi split:
+    //    Dense 0-150 mi segment is automatically reduced into shorter sub-segments so EVERY segment fits on 1 page.
+    const maxLand = pp.computeStripMapMaxRows({ orientation: "landscape", pageSize: "Letter", density: "standard" });
+    expect(maxLand).toBe(15);
+    const segsLand = pp.computeRouteSegments(mapData, channels, {
+      splitMode: "150",
+      orientation: "landscape",
+      pageSize: "Letter",
+      density: "standard",
+      maxRowsPerSegment: maxLand,
+    });
+    expect(segsLand.length).toBeGreaterThanOrEqual(4);
+    for (const seg of segsLand) {
+      expect(seg.channels.length).toBeLessThanOrEqual(maxLand);
+    }
+    // Dense sub-segments were reduced (< 150 mi) and flagged autoReduced; sparse trailing rural segment stayed ~150 mi intact
+    expect(segsLand.some((s) => s.autoReduced && (s.spanMiles || 0) < 100)).toBe(true);
+    expect(segsLand[segsLand.length - 1].autoReduced).toBe(false);
+    // Every single repeater on the route is covered with zero dropped channels
+    const coveredNums = new Set(segsLand.flatMap((s) => s.channels.map((c) => Number(c.number))));
+    expect(coveredNums.size).toBe(48);
+
+    const landDoc = pp.buildReportPrintDocument(report, mapData, {
+      view: "strip_map",
+      splitMode: "150",
+      selectedSegment: "all",
+      orientation: "landscape",
+      pageSize: "Letter",
+      density: "standard",
+    });
+    expect(landDoc.pageCount).toBe(landDoc.segmentCount);
+    expect(landDoc.previewHtml).not.toContain("print-sheet-strip-cont");
+    expect((landDoc.autoReducedCount || 0)).toBeGreaterThanOrEqual(2);
+    expect(landDoc.previewHtml).toContain("auto-fit to 1 page");
+
+    // 2. Portrait Letter Standard (max 12 rows/page) reduces distances even further so portrait ALSO fits 1 page/segment
+    const portDoc = pp.buildReportPrintDocument(report, mapData, {
+      view: "strip_map",
+      splitMode: "150",
+      selectedSegment: "all",
+      orientation: "portrait",
+      pageSize: "Letter",
+      density: "standard",
+    });
+    expect(portDoc.pageCount).toBe(portDoc.segmentCount);
+    expect(portDoc.segmentCount).toBeGreaterThan(landDoc.segmentCount || 0);
+    expect(portDoc.previewHtml).not.toContain("print-sheet-strip-cont");
+
+    // 3. Waypoint Legs mode labels auto-split dense legs as Part 1/N .. Part N/N
+    const legSegs = pp.computeRouteSegments(mapData, channels, {
+      splitMode: "legs",
+      orientation: "landscape",
+      pageSize: "Letter",
+      density: "standard",
+    });
+    expect(legSegs.some((s) => s.title.includes("(Part 1/"))).toBe(true);
+    for (const seg of legSegs) {
+      expect(seg.channels.length).toBeLessThanOrEqual(maxLand);
+    }
+
+    // 4. Co-located tower edge case (25 channels on identical lat/lon) terminates cleanly and drops zero channels
+    const colocated = Array.from({ length: 25 }, (_, i) => ({
+      number: i + 1,
+      name: `TowerTG ${i + 1}`,
+      callsign: "W5TWR",
+      rxFreq: 444.5,
+      txFreq: 449.5,
+      offset: 5.0,
+      offsetDir: "+",
+      mode: "DMR",
+      band: "70cm",
+      colorCode: 1,
+      timeSlot: 1,
+      city: "Downtown",
+      state: "TX",
+      lat: 33.0,
+      lon: -96.0,
+    }));
+    const colocatedDoc = pp.buildReportPrintDocument(
+      { ...report, channels: colocated },
+      { route_coords: routeCoords, waypoints, channels: colocated },
+      { view: "strip_map", splitMode: "150", orientation: "landscape", pageSize: "Letter", density: "standard" },
+    );
+    expect(colocatedDoc.pageCount).toBeGreaterThanOrEqual(2);
+    expect(colocatedDoc.previewHtml).toContain("TowerTG 1");
+    expect(colocatedDoc.previewHtml).toContain("TowerTG 25");
+
+    // 5. Full A4 vs. Letter & Density row-budget matrix + ultra-dense <10 mi sub-segments (miles & km precision)
+    expect(pp.computeStripMapMaxRows({ orientation: "landscape", pageSize: "Letter", density: "compact" })).toBe(19);
+    expect(pp.computeStripMapMaxRows({ orientation: "landscape", pageSize: "Letter", density: "standard" })).toBe(15);
+    expect(pp.computeStripMapMaxRows({ orientation: "landscape", pageSize: "Letter", density: "large" })).toBe(11);
+    expect(pp.computeStripMapMaxRows({ orientation: "landscape", pageSize: "A4", density: "standard" })).toBe(14);
+    expect(pp.computeStripMapMaxRows({ orientation: "portrait", pageSize: "Letter", density: "standard" })).toBe(11);
+    expect(pp.computeStripMapMaxRows({ orientation: "portrait", pageSize: "A4", density: "standard" })).toBe(13);
+    expect(pp.computeStripMapMaxRows({ orientation: "portrait", pageSize: "Letter", density: "large" })).toBe(8);
+
+    // 12-mile dense urban route with 30 repeaters -> sub-10-mile segments use 1-decimal precision (no colliding rounded labels)
+    const shortRoute: number[][] = [];
+    for (let i = 0; i <= 40; i += 1) {
+      shortRoute.push([32.7 + (0.174 * i) / 40, -96.8]);
+    }
+    const shortChannels = Array.from({ length: 30 }, (_, i) => ({
+      number: i + 1,
+      name: `DFW ${i + 1}`,
+      callsign: `W5D${String(i + 1).padStart(2, "0")}`,
+      rxFreq: 444.0 + i * 0.025,
+      txFreq: 449.0 + i * 0.025,
+      offset: 5.0,
+      offsetDir: "+",
+      mode: "FM",
+      band: "70cm",
+      toneMode: "Tone",
+      ctcss: "110.9",
+      city: `Dallas ${i + 1}`,
+      state: "TX",
+      lat: 32.702 + (0.17 * i) / 29,
+      lon: -96.8,
+    }));
+    const shortMap = {
+      route_coords: shortRoute,
+      waypoints: [
+        { lat: 32.7, lon: -96.8, name: "South Dallas, TX" },
+        { lat: 32.874, lon: -96.8, name: "North Dallas, TX" },
+      ],
+      channels: shortChannels,
+    };
+
+    const a4LandDoc = pp.buildReportPrintDocument(
+      { ...report, channels: shortChannels },
+      shortMap,
+      {
+        view: "strip_map",
+        splitMode: "50",
+        orientation: "landscape",
+        pageSize: "A4",
+        density: "standard",
+        distanceUnit: "MILES",
+      },
+    );
+    expect(a4LandDoc.pageCount).toBe(a4LandDoc.segmentCount);
+    expect(a4LandDoc.previewHtml).not.toContain("print-sheet-strip-cont");
+    expect((a4LandDoc.autoReducedCount || 0)).toBeGreaterThanOrEqual(2);
+
+    const kmSegs = pp.computeRouteSegments(shortMap, shortChannels, {
+      splitMode: "50",
+      orientation: "portrait",
+      pageSize: "A4",
+      density: "large",
+      distanceUnit: "KILOMETERS",
+    });
+    expect(kmSegs.length).toBeGreaterThanOrEqual(3);
+    const kmTitles = kmSegs.map((s) => s.title);
+    expect(new Set(kmTitles).size).toBe(kmSegs.length);
+    expect(kmSegs.every((s) => s.title.includes(" km"))).toBe(true);
+    // Confirm start and end labels on each sub-10-mile segment never collide identically
+    for (const seg of kmSegs) {
+      const m = seg.title.match(/\(([^–]+)–([^)]+)\)/);
+      expect(m).not.toBeNull();
+      expect(m![1].trim()).not.toBe(m![2].trim());
+    }
   });
 
   it("proxies, disk-caches, and validates OpenStreetMap tiles via GET /api/map/tile/:z/:x/:y.png", async () => {

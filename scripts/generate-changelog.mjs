@@ -93,16 +93,105 @@ export function collectCommits(fromRef, toRef, cwd) {
   return entries;
 }
 
+const TRAILER_RE = /^(?:Signed-off-by|Co-authored-by|Reviewed-by|Acked-by|Change-Id):/i;
+const VERSION_BUMP_NOISE_RE = /^(?:Also\s+)?bumps?\s+(?:project\s+)?version\s+to\s+v?\d+\.\d+\.\d+\.?$/i;
+const INTERNAL_SECTION_HEADING_RE = /^#{1,6}\s*(?:Verification|Testing|Release\s*\/\s*Operational|Operational\s+Notes|Checklist|PR\s+Checklist)\b/i;
+const RELEASE_PREP_SUBJECT_RE = /^chore\(release\):\s*(?:prepare|bump|release)\b/i;
+
+/**
+ * Extracts clean, user-facing release-note sub-bullets from a Conventional Commit body.
+ * Preserves Markdown bullets (unwrapping line-wrapped continuations), falls back to concise
+ * summary paragraphs when no bullets are present, and strips Git trailers or internal PR sections.
+ */
+export function extractBodyDetails(body) {
+  const raw = String(body || "").replace(/\r\n/g, "\n").trim();
+  if (!raw) return [];
+
+  const bullets = [];
+  const paragraphs = [];
+  let currentBullet = null;
+  let currentPara = [];
+
+  const flushBullet = () => {
+    if (currentBullet !== null) {
+      const cleaned = currentBullet.replace(/\s+/g, " ").trim();
+      if (cleaned && !VERSION_BUMP_NOISE_RE.test(cleaned)) {
+        bullets.push(cleaned);
+      }
+      currentBullet = null;
+    }
+  };
+
+  const flushPara = () => {
+    if (currentPara.length > 0) {
+      const cleaned = currentPara.join(" ").replace(/\s+/g, " ").trim();
+      if (cleaned && !VERSION_BUMP_NOISE_RE.test(cleaned)) {
+        paragraphs.push(cleaned);
+      }
+      currentPara = [];
+    }
+  };
+
+  for (const rawLine of raw.split("\n")) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      flushBullet();
+      flushPara();
+      continue;
+    }
+    if (INTERNAL_SECTION_HEADING_RE.test(trimmed)) {
+      flushBullet();
+      flushPara();
+      break;
+    }
+    if (TRAILER_RE.test(trimmed) || /^BREAKING CHANGE:/i.test(trimmed)) {
+      flushBullet();
+      flushPara();
+      continue;
+    }
+    if (/^#{1,6}\s+/.test(trimmed)) {
+      flushBullet();
+      flushPara();
+      continue;
+    }
+    const bulletMatch = /^[-*•]\s+(?:\[[ xX]\]\s+)?(.+)$/.exec(trimmed);
+    if (bulletMatch) {
+      flushPara();
+      flushBullet();
+      currentBullet = bulletMatch[1].trim();
+      continue;
+    }
+    if (currentBullet !== null) {
+      currentBullet += ` ${trimmed}`;
+    } else {
+      currentPara.push(trimmed);
+    }
+  }
+  flushBullet();
+  flushPara();
+
+  if (bullets.length > 0) {
+    return bullets.slice(0, 12);
+  }
+  return paragraphs.slice(0, 2);
+}
+
 /**
  * Formats release notes.
  */
-export function formatReleaseNotes({ version, commits, repo = "", releaseDate = null }) {
+export function formatReleaseNotes({ version, commits, repo = "", fromRef = "", releaseDate = null }) {
   const dateStr = releaseDate || new Date().toISOString().slice(0, 10);
   const buckets = Object.fromEntries(SECTION_ORDER.map(([k]) => [k, []]));
 
-  for (const entry of commits) {
+  const substantiveCommits = commits.filter((c) => !RELEASE_PREP_SUBJECT_RE.test(c.subject));
+  const effectiveCommits = substantiveCommits.length > 0 ? substantiveCommits : commits;
+
+  for (const entry of effectiveCommits) {
     const m = CONVENTIONAL_RE.exec(entry.subject);
     const shaLink = repo ? `[\`${entry.sha}\`](https://github.com/${repo}/commit/${entry.sha})` : `\`${entry.sha}\``;
+    const details = extractBodyDetails(entry.body);
+    const detailLines = details.map((d) => `  - ${d}`);
+
     if (m?.groups) {
       const ctype = m.groups.type.toLowerCase();
       const scope = (m.groups.scope || "").trim();
@@ -110,9 +199,9 @@ export function formatReleaseNotes({ version, commits, repo = "", releaseDate = 
       const desc = m.groups.desc.trim();
       const prefix = scope ? `**${scope}:** ` : "";
       const section = breaking ? "breaking" : TYPE_TO_SECTION[ctype] || "other";
-      buckets[section].push(`- ${prefix}${desc} (${shaLink})`);
+      buckets[section].push(`- ${prefix}${desc} (${shaLink})`, ...detailLines);
     } else {
-      buckets.other.push(`- ${entry.subject} (${shaLink})`);
+      buckets.other.push(`- ${entry.subject} (${shaLink})`, ...detailLines);
     }
   }
 
@@ -126,6 +215,9 @@ export function formatReleaseNotes({ version, commits, repo = "", releaseDate = 
   }
   if (!anySection) {
     lines.push("- Maintenance release.", "");
+  }
+  if (repo && fromRef && version && version !== "Unreleased") {
+    lines.push(`**Full Changelog:** https://github.com/${repo}/compare/${fromRef}...${version}`, "");
   }
   return `${lines.join("\n").trimEnd()}\n`;
 }
@@ -147,7 +239,7 @@ function main(argv) {
   const output = getOpt("--output", "");
 
   const commits = collectCommits(fromRef, toRef, process.cwd());
-  const notes = formatReleaseNotes({ version, commits, repo });
+  const notes = formatReleaseNotes({ version, commits, repo, fromRef: fromRef || "" });
   if (output) {
     fs.writeFileSync(path.resolve(output), notes, "utf-8");
   } else {

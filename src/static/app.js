@@ -224,6 +224,7 @@
       channelNamingFormat: "CITY_FREQ",
       repeaterAccess: ["OPEN"],
       repeaterMaxAgeDays: 30,
+      updateCheckIntervalHours: 4,
       webPort: 8000,
       theme: "shack-dark",
       ui_font: "system",
@@ -268,6 +269,12 @@
     appVersion: "0.2.0",
     installMode: "source",
     updateInfo: null,
+    updateCheckTimer: null,
+    updateCheckInFlight: null,
+    lastUpdateCheckAt: 0,
+    nextUpdateCheckAt: null,
+    lastNotifiedUpdateVersion: "",
+    updateWakeListenersBound: false,
     nwsBriefingText: "",
     draftTheme: "shack-dark",
     radios: [],
@@ -1122,6 +1129,7 @@
       }
     }
     updateLookupSourcePill();
+    schedulePeriodicUpdateChecks();
   }
 
   /**
@@ -2861,6 +2869,14 @@
     if ($("stripRingColorSelect")) $("stripRingColorSelect").disabled = !showRangeRings;
     if ($("stripRingRadiusSelect")) $("stripRingRadiusSelect").disabled = !showRangeRings;
 
+    const stripMaxRows =
+      typeof window.W5cdnPrintPreview.computeStripMapMaxRows === "function"
+        ? window.W5cdnPrintPreview.computeStripMapMaxRows({
+            orientation: "landscape",
+            pageSize: "Letter",
+            density: "standard",
+          })
+        : 18;
     const segments = window.W5cdnPrintPreview.computeRouteSegments(
       state.activePlan?.map_data || state.activePlan?.map || null,
       state.activeReport.channels || [],
@@ -2868,6 +2884,11 @@
         splitMode,
         ringRadiusMiles,
         distanceUnit: state.prefs.distanceUnit || "MILES",
+        orientation: "landscape",
+        pageSize: "Letter",
+        density: "standard",
+        maxRowsPerSegment: stripMaxRows,
+        autoFitPage: true,
       }
     );
     const prevSel = $("stripSegmentSelect")?.value || "all";
@@ -2892,11 +2913,14 @@
           distanceUnit: state.prefs.distanceUnit || "MILES",
         });
         const chWord = seg.channels.length === 1 ? "channel" : "channels";
+        const autoFitTag = seg.autoReduced
+          ? ` <span class="strip-autofit-badge" title="Segment distance automatically reduced so repeater list and map fit on one printed page">auto-fit</span>`
+          : "";
         return `
-          <article class="strip-map-card" data-segment-index="${seg.index}">
+          <article class="strip-map-card" data-segment-index="${seg.index}" data-auto-reduced="${seg.autoReduced ? "true" : "false"}">
             <div class="strip-map-card-header">
               <strong>${escHtml(seg.title)}</strong>
-              <span class="mono">${seg.channels.length} ${chWord}</span>
+              <span class="mono">${seg.channels.length} ${chWord}${autoFitTag}</span>
             </div>
             ${blk.bodyHtml}
           </article>`;
@@ -2933,6 +2957,10 @@
 
     let selectedSegment = "all";
     if (isStrip && window.W5cdnPrintPreview?.computeRouteSegments) {
+      const ppMaxRows =
+        typeof window.W5cdnPrintPreview.computeStripMapMaxRows === "function"
+          ? window.W5cdnPrintPreview.computeStripMapMaxRows({ orientation, pageSize, density })
+          : undefined;
       const segs = window.W5cdnPrintPreview.computeRouteSegments(
         state.activePlan?.map_data || state.activePlan?.map || null,
         state.activeReport.channels || [],
@@ -2940,6 +2968,11 @@
           splitMode,
           ringRadiusMiles,
           distanceUnit: state.prefs.distanceUnit || "MILES",
+          orientation,
+          pageSize,
+          density,
+          maxRowsPerSegment: ppMaxRows,
+          autoFitPage: true,
         }
       );
       selectedSegment = populateSegmentSelect($("ppStripSegmentSelect"), segs, $("ppStripSegmentSelect")?.value || "all");
@@ -2961,8 +2994,9 @@
     if (!activePrintDoc) return;
     $("printPreviewPages").innerHTML = activePrintDoc.previewHtml;
     const pageWord = activePrintDoc.pageCount === 1 ? "page" : "pages";
+    const autoFitNote = isStrip && activePrintDoc.autoReducedCount > 0 ? " · auto-fit" : "";
     const mapTag = isStrip
-      ? ` · ${activePrintDoc.segmentCount || 1} segment${(activePrintDoc.segmentCount || 1) === 1 ? "" : "s"}`
+      ? ` · ${activePrintDoc.segmentCount || 1} segment${(activePrintDoc.segmentCount || 1) === 1 ? "" : "s"}${autoFitNote}`
       : activePrintDoc.hasMapPage
         ? ` · Map (${activePrintDoc.mapSiteCount} sites)`
         : "";
@@ -4329,6 +4363,18 @@
     if ($("btnBrowseCacheDir")) $("btnBrowseCacheDir").classList.toggle("hidden", !canPickDir);
     renderPrefChannelColumnsEditor(state.prefs.channelTableColumns);
     $("prefWebPort").value = String(state.prefs.webPort || 8000);
+    if ($("prefUpdateCheckInterval")) {
+      const intervalVal = String(getUpdateCheckIntervalHours());
+      const sel = $("prefUpdateCheckInterval");
+      if (!Array.from(sel.options).some((opt) => opt.value === intervalVal)) {
+        const customOpt = document.createElement("option");
+        customOpt.value = intervalVal;
+        customOpt.textContent = `Every ${intervalVal} hours (custom)`;
+        sel.appendChild(customOpt);
+      }
+      sel.value = intervalVal;
+    }
+    renderUpdateScheduleMeta();
 
     syncSecretFieldIndicator(
       "prefRbKey",
@@ -5069,31 +5115,144 @@
   }
 
   /**
-   * Checks app updates asynchronously.
+   * Returns the normalized automatic update check interval in hours (0 = manual only).
+   */
+  function getUpdateCheckIntervalHours() {
+    const raw = state.prefs?.updateCheckIntervalHours;
+    const n = Number(raw);
+    if (raw !== undefined && raw !== null && Number.isFinite(n) && n >= 0 && n <= 168) {
+      return Math.round(n);
+    }
+    return 4;
+  }
+
+  /**
+   * Updates the last-checked / next-check schedule metadata line in Preferences -> Updates.
+   */
+  function renderUpdateScheduleMeta() {
+    const el = $("updateScheduleMeta");
+    if (!el) return;
+    const intervalHours = getUpdateCheckIntervalHours();
+    const lastStr = state.lastUpdateCheckAt
+      ? new Date(state.lastUpdateCheckAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+      : "Not checked yet";
+    if (intervalHours <= 0) {
+      el.textContent = `Last checked: ${lastStr} · Automatic checks disabled (manual only)`;
+      return;
+    }
+    const nextStr = state.nextUpdateCheckAt
+      ? new Date(state.nextUpdateCheckAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+      : `in ${intervalHours}h`;
+    const unit = intervalHours === 1 ? "hour" : "hours";
+    el.textContent = `Last checked: ${lastStr} · Next auto-check: ${nextStr} (every ${intervalHours} ${unit}, ETag cached)`;
+  }
+
+  /**
+   * Runs a quiet background update check when the periodic timer fires or after sleep/wake.
+   */
+  function runPeriodicUpdateCheck() {
+    const intervalHours = getUpdateCheckIntervalHours();
+    if (intervalHours <= 0) return;
+    const applyBtn = $("btnApplyUpdate");
+    if (applyBtn && applyBtn.disabled && !applyBtn.classList.contains("hidden")) {
+      schedulePeriodicUpdateChecks();
+      return;
+    }
+    if (state.updateCheckInFlight) return;
+    checkAppUpdates(true);
+  }
+
+  /**
+   * Schedules periodic background update checks and binds wake-from-sleep / focus catch-up listeners.
+   */
+  function schedulePeriodicUpdateChecks() {
+    if (state.updateCheckTimer) {
+      clearTimeout(state.updateCheckTimer);
+      state.updateCheckTimer = null;
+    }
+    const intervalHours = getUpdateCheckIntervalHours();
+    if (intervalHours <= 0) {
+      state.nextUpdateCheckAt = null;
+      renderUpdateScheduleMeta();
+      return;
+    }
+
+    const intervalMs = intervalHours * 3600 * 1000;
+    const now = Date.now();
+    const elapsed = state.lastUpdateCheckAt > 0 ? Math.max(0, now - state.lastUpdateCheckAt) : 0;
+    const delayMs = state.lastUpdateCheckAt > 0 ? Math.max(5000, intervalMs - elapsed) : intervalMs;
+    state.nextUpdateCheckAt = now + delayMs;
+    state.updateCheckTimer = setTimeout(() => {
+      state.updateCheckTimer = null;
+      runPeriodicUpdateCheck();
+    }, delayMs);
+
+    if (!state.updateWakeListenersBound) {
+      state.updateWakeListenersBound = true;
+      const checkIfOverdue = () => {
+        if (document.visibilityState === "hidden") return;
+        const hrs = getUpdateCheckIntervalHours();
+        if (hrs <= 0) return;
+        const ms = hrs * 3600 * 1000;
+        if (state.lastUpdateCheckAt > 0 && Date.now() - state.lastUpdateCheckAt >= ms) {
+          runPeriodicUpdateCheck();
+        }
+      };
+      document.addEventListener("visibilitychange", checkIfOverdue);
+      window.addEventListener("focus", checkIfOverdue);
+    }
+
+    renderUpdateScheduleMeta();
+  }
+
+  /**
+   * Checks app updates asynchronously (single-flight guarded with ETag caching on server).
    * @param quiet — quiet input parameter.
    */
   async function checkAppUpdates(quiet = false) {
+    if (state.updateCheckInFlight) {
+      return state.updateCheckInFlight;
+    }
     const btn = $("btnCheckUpdate");
     if (btn && !quiet) {
       btn.disabled = true;
       btn.textContent = "Checking...";
     }
     if (!quiet) $("updateStatusText").textContent = "Checking GitHub Releases...";
-    try {
-      const info = await api("/api/update/check");
-      renderUpdateState(info);
-      if (!quiet) toast(info.message || "Update check complete", info.update_available ? "success" : "info");
-    } catch (err) {
-      if (!quiet) {
-        $("updateStatusText").textContent = `Update check failed: ${err.message}`;
-        toast(`Update check failed: ${err.message}`, "error");
+    const run = (async () => {
+      try {
+        const info = await api("/api/update/check");
+        state.lastUpdateCheckAt = Date.now();
+        renderUpdateState(info);
+        if (!quiet) {
+          toast(info.message || "Update check complete", info.update_available ? "success" : "info");
+        } else if (
+          info.update_available &&
+          info.latest_version &&
+          info.latest_version !== state.lastNotifiedUpdateVersion
+        ) {
+          state.lastNotifiedUpdateVersion = info.latest_version;
+          toast(`Update v${String(info.latest_version).replace(/^v/i, "")} is available`, "info");
+        }
+        return info;
+      } catch (err) {
+        state.lastUpdateCheckAt = Date.now();
+        if (!quiet) {
+          $("updateStatusText").textContent = `Update check failed: ${err.message}`;
+          toast(`Update check failed: ${err.message}`, "error");
+        }
+        return null;
+      } finally {
+        state.updateCheckInFlight = null;
+        if (btn && !quiet) {
+          btn.disabled = false;
+          btn.textContent = "Check for Updates";
+        }
+        schedulePeriodicUpdateChecks();
       }
-    } finally {
-      if (btn && !quiet) {
-        btn.disabled = false;
-        btn.textContent = "Check for Updates";
-      }
-    }
+    })();
+    state.updateCheckInFlight = run;
+    return run;
   }
 
   function renderUpdateProgress(prog) {
@@ -7648,6 +7807,7 @@
             chirpExportMode: $("prefChirpExportMode") ? $("prefChirpExportMode").value : undefined,
             cacheDir: $("prefCacheDir") ? $("prefCacheDir").value.trim() : undefined,
             channelTableColumns: $("prefChannelColumnsList") ? readPrefChannelColumnsFromDom() : undefined,
+            updateCheckIntervalHours: $("prefUpdateCheckInterval") ? Number($("prefUpdateCheckInterval").value) : undefined,
             webPort: Number($("prefWebPort").value) || 8000,
             repeaterBookApiKey: $("prefRbKey").value.trim() || null,
             repeaterBookUserAgent: $("prefRbUserAgent") ? $("prefRbUserAgent").value.trim() : "",
@@ -8429,7 +8589,7 @@
     try {
       await refreshSuiteAppSwitcher();
       const cfg = await api("/api/config");
-      state.appVersion = cfg.version || "0.8.11";
+      state.appVersion = cfg.version || "0.8.12";
       state.installMode = cfg.install_mode || "source";
       state.configDir = cfg.config_dir || "";
       if ($("rpVersionPill")) $("rpVersionPill").textContent = `v${state.appVersion}`;
@@ -8451,7 +8611,11 @@
       } else {
         ensureLeafletMap();
       }
-      checkAppUpdates(true);
+      if (getUpdateCheckIntervalHours() > 0) {
+        checkAppUpdates(true);
+      } else {
+        schedulePeriodicUpdateChecks();
+      }
     } catch (err) {
       toast(`Startup error: ${err.message}`, "error");
     }

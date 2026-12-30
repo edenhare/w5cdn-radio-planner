@@ -394,6 +394,111 @@ async function run() {
       (await page.locator("#printPreviewPages > .print-sheet").count()) >= 1,
       "Switching Print Preview segment filter to All Segments should render all strip map sheets",
     );
+
+    // Real Chromium visual overflow verification: render a dense 42-repeater corridor in Print Preview
+    // across both Landscape & Portrait and verify every strip-map table fits strictly above the page footer.
+    const stripOverflowAudit = await page.evaluate(() => {
+      const routeCoords = [];
+      for (let i = 0; i <= 120; i += 1) {
+        routeCoords.push([32.0 + (4.35 * i) / 120, -96.0]);
+      }
+      const channels = Array.from({ length: 42 }, (_, idx) => ({
+        number: idx + 1,
+        name: `Metro Rpt ${idx + 1}`,
+        callsign: `W5M${String(idx + 1).padStart(2, "0")}`,
+        rxFreq: 146.5 + idx * 0.015,
+        txFreq: 145.9 + idx * 0.015,
+        offset: 0.6,
+        offsetDir: "-",
+        mode: "FM",
+        band: "2m",
+        toneMode: "Tone",
+        ctcss: "110.9",
+        city: `Metro City ${idx + 1}`,
+        state: "TX",
+        lat: 32.02 + (2.08 * idx) / 41,
+        lon: -96.0,
+      }));
+      const mapData = {
+        route_coords: routeCoords,
+        waypoints: [
+          { lat: 32.0, lon: -96.0, name: "Start Metro, TX" },
+          { lat: 36.35, lon: -96.0, name: "End Point, KS" },
+        ],
+        channels,
+      };
+      const report = {
+        name: "Dense Corridor Overflow Audit",
+        mode: "ROUTE_CORRIDOR",
+        radio: "AnyTone AT-D890UV",
+        operator: "W5CDN",
+        generated_at: "2026-12-30T14:00:00Z",
+        channels,
+      };
+
+      const container = document.getElementById("printPreviewPages");
+      const prevHtml = container.innerHTML;
+      const prevTransform = container.style.transform;
+      container.style.transform = "none";
+
+      const results = [];
+      for (const orientation of ["landscape", "portrait"]) {
+        const doc = window.W5cdnPrintPreview.buildReportPrintDocument(report, mapData, {
+          view: "strip_map",
+          splitMode: "150",
+          selectedSegment: "all",
+          orientation,
+          pageSize: "Letter",
+          density: "standard",
+          showBasemap: false,
+        });
+        container.innerHTML = doc.previewHtml;
+        const contCount = container.querySelectorAll(".print-sheet-strip-cont").length;
+        const sheets = Array.from(container.querySelectorAll(".print-sheet.print-sheet-strip"));
+        let maxOverflowPx = -999;
+        for (const sheet of sheets) {
+          const footer = sheet.querySelector(".print-sheet-footer");
+          const table = sheet.querySelector(".strip-map-table");
+          if (footer && table) {
+            const overflow = table.getBoundingClientRect().bottom - footer.getBoundingClientRect().top;
+            if (overflow > maxOverflowPx) maxOverflowPx = overflow;
+          }
+        }
+        results.push({
+          orientation,
+          pageCount: doc.pageCount,
+          segmentCount: doc.segmentCount,
+          autoReducedCount: doc.autoReducedCount,
+          contCount,
+          maxOverflowPx: Number(maxOverflowPx.toFixed(1)),
+        });
+      }
+
+      container.innerHTML = prevHtml;
+      container.style.transform = prevTransform;
+      return results;
+    });
+    for (const res of stripOverflowAudit) {
+      assert.equal(
+        res.contCount,
+        0,
+        `Dense ${res.orientation} strip map should auto-reduce distance with zero continuation pages`,
+      );
+      assert.equal(
+        res.pageCount,
+        res.segmentCount,
+        `Dense ${res.orientation} strip map should fit 1 segment per page`,
+      );
+      assert.ok(
+        res.autoReducedCount >= 2,
+        `Dense ${res.orientation} strip map should report auto-reduced segments, got ${res.autoReducedCount}`,
+      );
+      assert.ok(
+        res.maxOverflowPx <= 2,
+        `Dense ${res.orientation} strip map table overflowed into footer by ${res.maxOverflowPx}px`,
+      );
+    }
+
     await page.click('#printPreviewBackdrop [data-close-modal="printPreviewBackdrop"]');
     await page.waitForSelector("#printPreviewBackdrop", { state: "hidden" });
 
@@ -580,7 +685,44 @@ async function run() {
       () => !document.getElementById("prefTabUpdates").classList.contains("hidden"),
     );
     assert.ok(updatesTabVisible, "Clicking #rpVersionPill should open Preferences directly to Updates");
-    await page.click("#btnCancelPrefs");
+    assert.equal(
+      await page.locator("#prefUpdateCheckInterval").inputValue(),
+      "4",
+      "Default automatic update check interval should be 4 hours",
+    );
+    await page.selectOption("#prefUpdateCheckInterval", "12");
+    await page.click('#prefsForm button[type="submit"]');
+    await page.waitForSelector("#prefsModalBackdrop", { state: "hidden" });
+    await page.click("#rpVersionPill");
+    await page.waitForSelector("#prefsModalBackdrop:not(.hidden)");
+    assert.equal(
+      await page.locator("#prefUpdateCheckInterval").inputValue(),
+      "12",
+      "Saved automatic update check interval should persist at 12 hours",
+    );
+    const scheduleMetaTxt = await page.locator("#updateScheduleMeta").textContent();
+    assert.ok(
+      scheduleMetaTxt && scheduleMetaTxt.includes("every 12 hours"),
+      `Expected schedule meta to report every 12 hours, got: ${scheduleMetaTxt}`,
+    );
+    // Verify switching to Manual only (0) persists and displays disabled status cleanly, then restore 4 hours
+    await page.selectOption("#prefUpdateCheckInterval", "0");
+    await page.click('#prefsForm button[type="submit"]');
+    await page.waitForSelector("#prefsModalBackdrop", { state: "hidden" });
+    await page.click("#rpVersionPill");
+    await page.waitForSelector("#prefsModalBackdrop:not(.hidden)");
+    assert.equal(
+      await page.locator("#prefUpdateCheckInterval").inputValue(),
+      "0",
+      "Manual-only (0) update check interval should persist",
+    );
+    const manualMetaTxt = await page.locator("#updateScheduleMeta").textContent();
+    assert.ok(
+      manualMetaTxt && manualMetaTxt.includes("Automatic checks disabled (manual only)"),
+      `Expected manual-only schedule meta, got: ${manualMetaTxt}`,
+    );
+    await page.selectOption("#prefUpdateCheckInterval", "4");
+    await page.click('#prefsForm button[type="submit"]');
     await page.waitForSelector("#prefsModalBackdrop", { state: "hidden" });
 
     const activeTheme = await page.evaluate(() => document.documentElement.getAttribute("data-theme"));

@@ -587,6 +587,12 @@ export class PreferencesManager {
       if (shared.RP_DEFAULT_EXPORTS_DIR) {
         prefs.defaultExportsDir = shared.RP_DEFAULT_EXPORTS_DIR;
       }
+      if (shared.UPDATE_CHECK_INTERVAL_HOURS !== undefined && shared.UPDATE_CHECK_INTERVAL_HOURS !== "") {
+        const parsedInt = Number(shared.UPDATE_CHECK_INTERVAL_HOURS);
+        if (Number.isFinite(parsedInt) && parsedInt >= 0 && parsedInt <= 168) {
+          prefs.updateCheckIntervalHours = Math.round(parsedInt);
+        }
+      }
     }
     this.preferences = prefs;
     return prefs;

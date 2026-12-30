@@ -137,6 +137,7 @@ import {
   identifyStatesForRoute,
 } from "./providers/repeaterbook";
 import {
+  type UpdateEtagCacheEntry,
   UpdateError,
   type UpdateProgressEvent,
   applyGitUpdate,
@@ -787,6 +788,7 @@ export class ApiRouter {
   updateFetchFn?: typeof fetch;
   tileFetchFn?: typeof fetch;
   onUpdateRestartRequested?: () => void;
+  private updateEtagCache = new Map<string, UpdateEtagCacheEntry>();
   private updateProgress: UpdateProgressEvent = {
     stage: "idle",
     percent: null,
@@ -966,6 +968,7 @@ export class ApiRouter {
       cacheDir: prefs.cacheDir || "",
       effectiveCacheDir: getCacheDir(this.workspace.baseDir, prefs.cacheDir),
       channelTableColumns: sanitizeChannelTableColumns(prefs.channelTableColumns),
+      updateCheckIntervalHours: prefs.updateCheckIntervalHours ?? 4,
       webPort: prefs.webPort,
       theme: resolveCockpitTheme(prefs.colorTheme),
       ui_font: resolveUiFont(prefs.fontFamily),
@@ -1468,6 +1471,13 @@ export class ApiRouter {
         if (body.repeaterMaxAgeDays !== undefined && body.repeaterMaxAgeDays !== null) {
           const n = Number(body.repeaterMaxAgeDays);
           if (Number.isFinite(n) && n >= 1 && n <= 365) nextPrefs.repeaterMaxAgeDays = Math.round(n);
+        }
+        const updateIntervalIn = body.updateCheckIntervalHours ?? body.update_check_interval_hours;
+        if (updateIntervalIn !== undefined && updateIntervalIn !== null) {
+          const n = Number(updateIntervalIn);
+          if (Number.isFinite(n) && n >= 0 && n <= 168) {
+            nextPrefs.updateCheckIntervalHours = Math.round(n);
+          }
         }
         if (body.webPort !== undefined && body.webPort !== null) {
           const n = Number(body.webPort);
@@ -5182,6 +5192,7 @@ export class ApiRouter {
       currentVersion: this.appVersion,
       offlineOnly: this.workspace.offlineOnly,
       fetchFn: this.updateFetchFn,
+      etagCache: this.updateEtagCache,
     });
     return { ...res };
   }
