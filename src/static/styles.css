@@ -2665,7 +2665,7 @@ table.channels-table tbody tr.selected:hover td.col-act {
 
 table.tpl-sheet-table {
   width: 100%;
-  min-width: 820px;
+  min-width: 920px;
   border-collapse: collapse;
 }
 
@@ -2686,6 +2686,122 @@ table.tpl-sheet-table td {
   padding: 4px 5px;
   font-size: 1rem;
   border-bottom: 1px solid var(--row-border);
+  transition: background-color 0.12s ease;
+}
+
+/* Active / selected row highlight across all spreadsheet-style editors */
+table.tpl-sheet-table tbody tr.sheet-row-active > td,
+table.tpl-sheet-table tbody tr:not(.tpl-sheet-detail-row):focus-within > td {
+  background: var(--accent-blue-bg);
+}
+
+table.tpl-sheet-table tbody tr.sheet-row-active > td:first-child,
+table.tpl-sheet-table tbody tr:not(.tpl-sheet-detail-row):focus-within > td:first-child {
+  box-shadow: inset 3px 0 0 var(--accent-blue);
+}
+
+table.tpl-sheet-table tbody tr.tpl-sheet-row.sheet-row-active + tr.tpl-sheet-detail-row:not(.hidden) > td {
+  box-shadow: inset 3px 0 0 var(--accent-blue);
+}
+
+.sheet-drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 3px;
+  cursor: grab;
+  color: var(--text-muted);
+  user-select: none;
+  font-size: 0.9em;
+  line-height: 1;
+}
+
+.sheet-drag-handle:hover {
+  color: var(--text-primary);
+}
+
+.sheet-drag-handle:active {
+  cursor: grabbing;
+}
+
+table.tpl-sheet-table tbody tr.sheet-row-dragging > td {
+  opacity: 0.45;
+}
+
+table.tpl-sheet-table tbody tr.sheet-row-drag-over > td {
+  border-top: 2px solid var(--accent-blue);
+}
+
+/* Edit Channel Multi-Zone / Bank Chip Picker */
+.zone-chip-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-app);
+}
+
+.zone-chips-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+}
+
+.zone-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.84em;
+  font-weight: 600;
+  background: var(--accent-blue-bg);
+  color: var(--accent-blue);
+  border: 1px solid var(--accent-blue);
+}
+
+.zone-chip-remove {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 0 2px;
+  font-size: 1.05em;
+  line-height: 1;
+  opacity: 0.8;
+}
+
+.zone-chip-remove:hover {
+  opacity: 1;
+}
+
+.zone-chips-empty {
+  font-size: 0.84em;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.zone-picker-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  gap: 8px;
+  align-items: center;
+}
+
+.zone-picker-new {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.zone-picker-new .input {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 tr.tpl-sheet-row.tpl-row-has-detail td {

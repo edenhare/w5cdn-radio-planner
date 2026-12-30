@@ -1013,7 +1013,7 @@ export async function syncHotspotChannels(opts: HotspotSyncOptions): Promise<Hot
   }
 
   const channels: RadioChannel[] = talkgroups.map((tg, idx) => {
-    const rawName = `HS ${tg.name.slice(0, 12)}`.trim();
+    const rawName = cleanSingleLine(tg.name || `TG ${tg.tg}`, 48) || `TG ${tg.tg}`;
     const chName = opts.radioSpec ? NameCondenser.condense(rawName, opts.radioSpec, false) : rawName;
     const rxGroup = isSimplexRf ? HOTSPOT_RX_GROUP_NAME : `My Hotspot TS${tg.ts}`.slice(0, 16);
     return createRadioChannel({
@@ -1148,7 +1148,7 @@ export function buildFallbackHotspotChannels(opts: {
   }));
 
   return fallbackTgs.map((tg, idx) => {
-    const rawName = `HS ${tg.name.slice(0, 12)}`.trim();
+    const rawName = cleanSingleLine(tg.name || `TG ${tg.tg}`, 48) || `TG ${tg.tg}`;
     const chName = opts.radioSpec ? NameCondenser.condense(rawName, opts.radioSpec, false) : rawName;
     const rxGroup = isSimplexRf ? HOTSPOT_RX_GROUP_NAME : `My Hotspot TS${tg.ts}`.slice(0, 16);
     return createRadioChannel({
@@ -1312,8 +1312,7 @@ export function buildCustomHotspotChannels(opts: {
     const effectiveTs: 1 | 2 = isSimplexRf ? normalizeSimplexHotspotSlot(entry.ts) : entry.ts === 1 ? 1 : 2;
     const callType: DmrCallType = entry.call_type === "Private" ? "Private" : "Group";
     const cleanName = cleanSingleLine(entry.name || `TG ${entry.tg}`, 48) || `TG ${entry.tg}`;
-    const rawChName = `HS ${cleanName.slice(0, 13)}`.trim();
-    const chName = opts.radioSpec ? NameCondenser.condense(rawChName, opts.radioSpec, false) : rawChName;
+    const chName = opts.radioSpec ? NameCondenser.condense(cleanName, opts.radioSpec, false) : cleanName;
     const hsId = netLabel.toLowerCase() === "tgif" ? tgifId || genericId : bmId || genericId;
     const rxGroup = isSimplexRf ? HOTSPOT_RX_GROUP_NAME : `My Hotspot TS${effectiveTs}`.slice(0, 16);
     const prefixNote = dialedTg !== Math.round(entry.tg) ? ` (base TG ${Math.round(entry.tg)})` : "";
