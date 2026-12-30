@@ -37,6 +37,7 @@ import {
   CustomColumnMapping,
   DEFAULT_PANEL_LAYOUT,
   DmrCallType,
+  HotspotTalkgroupEntry,
   PresetTemplateFile,
   RadioPlannerRecipe,
   RecipeMode,
@@ -995,6 +996,31 @@ export function sanitizeChannelTableColumns(raw: unknown): ChannelTableColumnsCo
 /**
  * Handles default user preferences.
  */
+export function sanitizeHotspotTalkgroups(rawList: unknown): HotspotTalkgroupEntry[] {
+  const out: HotspotTalkgroupEntry[] = [];
+  if (!Array.isArray(rawList)) return out;
+  const seen = new Set<string>();
+  for (const item of rawList) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    const tgNum = asNumber(obj.tg ?? obj.id ?? obj.tgId);
+    if (tgNum === null || tgNum < 1 || tgNum > 16777215) continue;
+    const tg = Math.round(tgNum);
+    const name = asString(obj.name ?? obj.label).slice(0, 48) || `TG ${tg}`;
+    const network = asString(obj.network).slice(0, 32) || "BrandMeister";
+    const tsNum = asNumber(obj.ts ?? obj.timeslot ?? obj.timeSlot);
+    const ts: 1 | 2 = tsNum === 1 ? 1 : 2;
+    const ctRaw = asString(obj.call_type ?? obj.callType).toLowerCase();
+    const call_type: DmrCallType = ctRaw === "private" ? "Private" : "Group";
+    const enabled = obj.enabled !== false;
+    const dedupeKey = `${tg}|${network.toLowerCase()}|${call_type}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    out.push({ tg, name, network, ts, call_type, enabled });
+  }
+  return out;
+}
+
 export function defaultUserPreferences(): UserPreferences {
   return {
     callsign: "N0CALL",
@@ -1039,6 +1065,7 @@ export function defaultUserPreferences(): UserPreferences {
     hotspotPower: "Low",
     hotspotColorCode: 1,
     hotspotNetworkPrefixes: {},
+    hotspotTalkgroups: [],
     defaultDstarUrcall: "CQCQCQ",
     defaultDstarRpt2Mode: "GATEWAY",
     defaultDstarDigitalSquelch: "Off",
@@ -1213,6 +1240,7 @@ export function normalizeUserPreferences(raw: Record<string, unknown>): UserPref
       }
     }
   }
+  const hotspotTalkgroups = sanitizeHotspotTalkgroups(raw.hotspotTalkgroups ?? raw.hotspot_talkgroups);
   const defaultDstarUrcall =
     formatDstarUrcall(raw.defaultDstarUrcall !== undefined ? String(raw.defaultDstarUrcall ?? "") : base.defaultDstarUrcall) ||
     "CQCQCQ";
@@ -1285,6 +1313,7 @@ export function normalizeUserPreferences(raw: Record<string, unknown>): UserPref
     hotspotPower,
     hotspotColorCode,
     hotspotNetworkPrefixes,
+    hotspotTalkgroups,
     defaultDstarUrcall,
     defaultDstarRpt2Mode,
     defaultDstarDigitalSquelch,

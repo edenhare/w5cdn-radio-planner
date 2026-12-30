@@ -35,6 +35,7 @@ import {
   DmrTalkgroupEntry,
   DmrZone,
   DmrZoneStrategy,
+  HotspotTalkgroupEntry,
   RadioChannel,
   TargetRadioSpec,
   createRadioChannel,
@@ -1174,6 +1175,173 @@ export function buildFallbackHotspotChannels(opts: {
       zoneName: HOTSPOT_ZONE_NAME,
       radioId: primaryDmrId,
       comment: `${networkLabel} Hotspot${cleanHotspotId ? ` ${cleanHotspotId}` : ""} (${mode}, ${power}) TG ${tg.tg} (${tg.name}) TS${tg.ts} [Default TGs]`,
+    });
+  });
+}
+
+/**
+ * Parses bulk multi-line or comma-separated hotspot talkgroup text into HotspotTalkgroupEntry items.
+ * Supports formats like:
+ *   - `3148, Texas, BrandMeister, 2, Group`
+ *   - `3100 = USA Nationwide`
+ *   - `9990 Parrot Private`
+ *   - `31665=TGIF Main:TGIF:2`
+ */
+export function parseBulkHotspotTalkgroupsText(
+  rawText: string,
+  defaultNetwork = "BrandMeister",
+): HotspotTalkgroupEntry[] {
+  const text = String(rawText || "").trim();
+  if (!text) return [];
+  const out: HotspotTalkgroupEntry[] = [];
+  const seen = new Set<string>();
+  const lines = text.split(/[\r\n;]+/).map((l) => l.trim()).filter(Boolean);
+
+  for (const line of lines) {
+    if (line.startsWith("#")) continue;
+    let tgNum: number | null = null;
+    let name = "";
+    let network = defaultNetwork || "BrandMeister";
+    let ts: 1 | 2 = 2;
+    let callType: DmrCallType = "Group";
+
+    if (line.includes(",")) {
+      const parts = line.split(",").map((p) => p.trim());
+      const parsedId = Number(parts[0].replace(/\D+/g, ""));
+      if (Number.isFinite(parsedId) && parsedId >= 1 && parsedId <= 16777215) {
+        tgNum = Math.round(parsedId);
+        name = parts[1] || `TG ${tgNum}`;
+        if (parts[2]) network = parts[2].slice(0, 32);
+        if (parts[3] === "1" || parts[3] === "2") ts = Number(parts[3]) as 1 | 2;
+        if (parts[4] && parts[4].toLowerCase().startsWith("priv")) callType = "Private";
+      }
+    } else if (line.includes("=")) {
+      const [left, right] = line.split("=", 2).map((p) => p.trim());
+      const leftDigits = Number(left.replace(/\D+/g, ""));
+      const rightParts = right.split(":").map((p) => p.trim());
+      const rightDigits = Number(rightParts[0].replace(/\D+/g, ""));
+      if (Number.isFinite(leftDigits) && leftDigits >= 1 && leftDigits <= 16777215 && /^\d+$/.test(left)) {
+        // Format: 3148 = Texas[:BrandMeister[:2[:Private]]]
+        tgNum = Math.round(leftDigits);
+        name = rightParts[0] || `TG ${tgNum}`;
+        if (rightParts[1]) network = rightParts[1].slice(0, 32);
+        if (rightParts[2] === "1" || rightParts[2] === "2") ts = Number(rightParts[2]) as 1 | 2;
+        if (rightParts[3] && rightParts[3].toLowerCase().startsWith("priv")) callType = "Private";
+      } else if (Number.isFinite(rightDigits) && rightDigits >= 1 && rightDigits <= 16777215) {
+        // Format: Texas = 3148[:2[:BrandMeister]]
+        tgNum = Math.round(rightDigits);
+        name = left || `TG ${tgNum}`;
+        if (rightParts[1] === "1" || rightParts[1] === "2") ts = Number(rightParts[1]) as 1 | 2;
+        if (rightParts[2]) network = rightParts[2].slice(0, 32);
+      }
+    } else {
+      const m = /^(\d{1,8})\s+(.+)$/.exec(line);
+      if (m) {
+        const parsedId = Number(m[1]);
+        if (Number.isFinite(parsedId) && parsedId >= 1 && parsedId <= 16777215) {
+          tgNum = Math.round(parsedId);
+          let rest = m[2].trim();
+          if (/\bprivate\b/i.test(rest)) {
+            callType = "Private";
+            rest = rest.replace(/\bprivate\b/gi, "").trim();
+          }
+          const tsMatch = /\bTS([12])\b/i.exec(rest);
+          if (tsMatch) {
+            ts = Number(tsMatch[1]) as 1 | 2;
+            rest = rest.replace(tsMatch[0], "").trim();
+          }
+          name = rest || `TG ${tgNum}`;
+        }
+      }
+    }
+
+    if (tgNum === null) continue;
+    if (tgNum === 9990 || tgNum === 4000) callType = "Private";
+    const cleanName = cleanSingleLine(name, 48) || `TG ${tgNum}`;
+    const key = `${tgNum}|${network.toLowerCase()}|${callType}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ tg: tgNum, name: cleanName, network, ts, call_type: callType, enabled: true });
+  }
+  return out;
+}
+
+/**
+ * Builds RadioChannels for the `My Hotspot` zone from the user's curated Hotspot Talkgroup Builder list,
+ * automatically applying Hotspot RF settings (simplex/duplex, CC, power) and per-network DMRGateway prefixes.
+ */
+export function buildCustomHotspotChannels(opts: {
+  talkgroups: HotspotTalkgroupEntry[];
+  rxFreqMhz?: number;
+  txFreqMhz?: number;
+  mode?: DmrHotspotMode;
+  power?: "Low" | "Mid" | "High";
+  colorCode?: number;
+  primaryDmrId?: string | null;
+  bmHotspotDmrId?: string | null;
+  tgifHotspotDmrId?: string | null;
+  hotspotDmrId?: string | null;
+  radioSpec?: TargetRadioSpec | null;
+  networkPrefixes?: Record<string, string>;
+}): RadioChannel[] {
+  const enabledTgs = (opts.talkgroups || []).filter((t) => t && t.enabled !== false && Number(t.tg) >= 1);
+  if (enabledTgs.length === 0) return [];
+
+  const mode: DmrHotspotMode = opts.mode === "duplex" ? "duplex" : "simplex";
+  const power: "Low" | "Mid" | "High" = opts.power === "High" ? "High" : opts.power === "Mid" ? "Mid" : "Low";
+  const rxFreq = Number.isFinite(Number(opts.rxFreqMhz)) && Number(opts.rxFreqMhz) > 0 ? Number(Number(opts.rxFreqMhz).toFixed(5)) : 438.8;
+  const txFreq =
+    mode === "simplex"
+      ? rxFreq
+      : Number.isFinite(Number(opts.txFreqMhz)) && Number(opts.txFreqMhz) > 0
+        ? Number(Number(opts.txFreqMhz).toFixed(5))
+        : rxFreq;
+  const offset = Number(Math.abs(txFreq - rxFreq).toFixed(5));
+  const isSimplexRf = mode === "simplex" || offset < 1e-5;
+  const offsetDir = isSimplexRf ? "off" : txFreq > rxFreq ? "+" : "-";
+  const colorCode = Number.isFinite(Number(opts.colorCode)) ? Math.max(0, Math.min(15, Math.round(Number(opts.colorCode)))) : 1;
+  const primaryDmrId = opts.primaryDmrId ? cleanSingleLine(opts.primaryDmrId, 16) : null;
+  const bmId = String(opts.bmHotspotDmrId || opts.hotspotDmrId || "").replace(/\D+/g, "");
+  const tgifId = String(opts.tgifHotspotDmrId || opts.hotspotDmrId || "").replace(/\D+/g, "");
+  const genericId = String(opts.hotspotDmrId || bmId || tgifId || "").replace(/\D+/g, "");
+  const prefixes: Record<string, string> = { ...(opts.networkPrefixes || {}) };
+
+  return enabledTgs.map((entry, idx) => {
+    const netLabel = cleanSingleLine(entry.network || "BrandMeister", 32) || "BrandMeister";
+    const dialedTg = applyDmrGatewayPrefix(Math.round(entry.tg), netLabel, prefixes);
+    const effectiveTs: 1 | 2 = isSimplexRf ? normalizeSimplexHotspotSlot(entry.ts) : entry.ts === 1 ? 1 : 2;
+    const callType: DmrCallType = entry.call_type === "Private" ? "Private" : "Group";
+    const cleanName = cleanSingleLine(entry.name || `TG ${entry.tg}`, 48) || `TG ${entry.tg}`;
+    const rawChName = `HS ${cleanName.slice(0, 13)}`.trim();
+    const chName = opts.radioSpec ? NameCondenser.condense(rawChName, opts.radioSpec, false) : rawChName;
+    const hsId = netLabel.toLowerCase() === "tgif" ? tgifId || genericId : bmId || genericId;
+    const rxGroup = isSimplexRf ? HOTSPOT_RX_GROUP_NAME : `My Hotspot TS${effectiveTs}`.slice(0, 16);
+    const prefixNote = dialedTg !== Math.round(entry.tg) ? ` (base TG ${Math.round(entry.tg)})` : "";
+
+    return createRadioChannel({
+      number: idx + 1,
+      name: chName,
+      callsign: hsId ? `HS${hsId.slice(-4)}` : "HOTSPOT",
+      rxFreq,
+      txFreq,
+      offset,
+      offsetDir,
+      mode: "DMR",
+      power,
+      toneMode: "None",
+      bandwidth: "12.5KHz",
+      specialType: mode === "simplex" ? "SIMPLEX" : "REPEATERS",
+      colorCode,
+      timeSlot: effectiveTs,
+      dmrId: String(dialedTg),
+      contact: cleanName,
+      dmrRepeaterId: hsId || null,
+      dmrCallType: callType,
+      dmrNetwork: netLabel,
+      rxGroupList: rxGroup,
+      zoneName: HOTSPOT_ZONE_NAME,
+      radioId: primaryDmrId,
+      comment: `${netLabel} Hotspot${hsId ? ` ${hsId}` : ""} (${mode}, ${power}) TG ${dialedTg}${prefixNote} (${cleanName}) TS${effectiveTs} [${callType}]`,
     });
   });
 }
