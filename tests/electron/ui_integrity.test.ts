@@ -215,6 +215,8 @@ describe("UI Integrity & Offline Assets", () => {
       "btnDmrHsImportNetwork",
       "dmrHsTgCountPill",
       "btnDmrHsAddRow",
+      "btnDmrHsAddRowBottom",
+      "dmrHsSortSelect",
       "btnDmrHsAddEssentials",
       "btnDmrHsToggleBulk",
       "btnDmrHsSaveList",
@@ -274,6 +276,9 @@ describe("UI Integrity & Offline Assets", () => {
     expect(html).toContain('id="templateEditorBackdrop"');
     expect(html).toContain('id="tplWindowSplit"');
     expect(html).toContain('id="btnTplToggleSidebar"');
+    expect(html).toContain('id="tplDefaultZone"');
+    expect(html).toContain('id="btnTplApplyDefaultZone"');
+    expect(html).toContain('id="tplZoneColHeader"');
     expect(html).toContain('id="btnTplAddRowBottom"');
     expect(html).toContain('id="btnTplAddDmrRow"');
     expect(html).toContain('id="btnTplAddDmrRowBottom"');
@@ -370,6 +375,10 @@ describe("UI Integrity & Offline Assets", () => {
       "btnOpenZonesBanks",
       "btnAssignZoneSelected",
       "editChZoneName",
+      "editChZoneChips",
+      "editChZoneSelect",
+      "editChZoneNewInput",
+      "btnEditChZoneAdd",
       "activeZoneBankDatalist",
       "zbRuleSelect",
       "zbManualNameInput",

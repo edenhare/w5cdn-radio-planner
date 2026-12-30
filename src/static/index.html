@@ -38,7 +38,7 @@
           <span class="brand-call">W5CDN</span>
           <span class="brand-title">RADIO PLANNER</span>
         </div>
-        <button type="button" class="app-version-pill mono" id="rpVersionPill" title="W5CDN RadioPlanner version — click to check for updates">v0.8.13</button>
+        <button type="button" class="app-version-pill mono" id="rpVersionPill" title="W5CDN RadioPlanner version — click to check for updates">v0.8.14</button>
         <button type="button" class="lookup-source-pill config-required hidden" id="lookupSourcePill" title="Click to configure QRZ XML credentials in Preferences">Configuration Required</button>
         <button type="button" class="lookup-source-pill update-available hidden" id="btnUpdateBanner" title="A newer version of W5CDN RadioPlanner is available — click to review and update">Update available</button>
       </div>
@@ -1337,7 +1337,7 @@
             <div class="system-card" id="updateSectionCard">
               <div class="plan-header-row">
                 <div class="plan-actions">
-                  <span class="pill pill-blue mono" id="updateVersionPill">v0.8.13</span>
+                  <span class="pill pill-blue mono" id="updateVersionPill">v0.8.14</span>
                 </div>
                 <div class="plan-actions">
                   <button type="button" class="btn btn-sm" id="btnCheckUpdate">Check for Updates</button>
@@ -1458,7 +1458,7 @@
           <div class="form-grid-3">
             <div class="field">
               <label for="editChToneVal">CTCSS / DCS Value</label>
-              <input type="text" id="editChToneVal" class="input mono" list="standardTonesList" />
+              <select id="editChToneVal" class="select mono"></select>
             </div>
             <div class="field">
               <label for="editChCity">City / QTH</label>
@@ -1535,8 +1535,20 @@
           </div>
 
           <div class="field">
-            <label for="editChZoneName" id="editChZoneLabel">Zone / Bank (Optional — comma-separated for multiple)</label>
-            <input type="text" id="editChZoneName" class="input" list="activeZoneBankDatalist" maxlength="120" placeholder="Leave blank, or enter one or more names separated by commas (e.g. Calling, East TX)" />
+            <label for="editChZoneSelect" id="editChZoneLabel">Zones / Banks (Optional)</label>
+            <input type="hidden" id="editChZoneName" />
+            <div class="zone-chip-picker" id="editChZonePicker">
+              <div class="zone-chips-list" id="editChZoneChips"></div>
+              <div class="zone-picker-controls">
+                <select id="editChZoneSelect" class="select select-sm" aria-label="Add existing Zone or Bank">
+                  <option value="">+ Add existing Zone…</option>
+                </select>
+                <div class="zone-picker-new">
+                  <input type="text" id="editChZoneNewInput" class="input input-sm mono" maxlength="16" placeholder="Or type new Zone name…" aria-label="New Zone or Bank name" />
+                  <button type="button" class="btn btn-xs" id="btnEditChZoneAdd">+ Add</button>
+                </div>
+              </div>
+            </div>
           </div>
 
           <div class="field">
@@ -1817,24 +1829,34 @@
                   </div>
                 </div>
               </div>
-              <div class="field">
-                <label for="tplEditDesc">Description</label>
-                <input type="text" id="tplEditDesc" class="input" placeholder="Purpose or region of this template" />
+              <div class="form-grid-2">
+                <div class="field">
+                  <label for="tplEditDesc">Description</label>
+                  <input type="text" id="tplEditDesc" class="input" placeholder="Purpose or region of this template" />
+                </div>
+                <div class="field">
+                  <label for="tplDefaultZone" id="tplDefaultZoneLabel">Default Zone / Bank (Optional)</label>
+                  <div class="secret-input-wrap">
+                    <input type="text" id="tplDefaultZone" class="input mono" list="activeZoneBankDatalist" maxlength="32" placeholder="e.g. East TX Skywarn" />
+                    <button type="button" class="btn btn-xs" id="btnTplApplyDefaultZone" title="Apply this Zone / Bank to all channel rows">Apply to All</button>
+                  </div>
+                </div>
               </div>
-              <div class="mgr-card-sub">Select <strong>DMR</strong> or <strong>DV</strong> in Mode (or click <strong>+ Add DMR Channel</strong>) to enter Color Code, Time Slot, Talkgroup, Contact, Repeater ID, RX Group, and Zone fields. Use <strong>⋯</strong> on any row for Callsign, Zone, and Bandwidth.</div>
+              <div class="mgr-card-sub" id="tplZoneModeHint">Select <strong>DMR</strong> or <strong>DV</strong> in Mode (or click <strong>+ Add DMR Channel</strong>) to enter Color Code, Time Slot, Talkgroup, Contact, Repeater ID, and RX Group fields. Use <strong>⋯</strong> on any row for Callsign and Bandwidth.</div>
               <div class="tpl-sheet-wrap">
                 <table class="tpl-sheet-table">
                   <thead>
                     <tr>
                       <th style="width:94px;">Order</th>
-                      <th style="width:125px;">Name</th>
+                      <th style="width:120px;">Name</th>
                       <th style="width:105px;">RX (MHz)</th>
                       <th style="width:86px;">Duplex</th>
-                      <th style="width:76px;">Offset</th>
-                      <th style="width:68px;">Mode</th>
-                      <th style="width:68px;">Power</th>
-                      <th style="width:78px;">Tone</th>
-                      <th style="width:90px;">Value</th>
+                      <th style="width:74px;">Offset</th>
+                      <th style="width:66px;">Mode</th>
+                      <th style="width:66px;">Power</th>
+                      <th style="width:76px;">Tone</th>
+                      <th style="width:88px;">Value</th>
+                      <th id="tplZoneColHeader" style="width:116px;">Zone / Bank</th>
                       <th>Comment</th>
                       <th style="width:36px;">Del</th>
                     </tr>
@@ -2286,6 +2308,16 @@
                   <button type="button" class="btn btn-xs btn-primary" id="btnDmrHsAddRow" title="Add a blank talkgroup row">+ Add Talkgroup</button>
                   <button type="button" class="btn btn-xs" id="btnDmrHsAddEssentials" title="Add common hotspot talkgroups (Parrot 9990, Disconnect 4000, Local 9, Worldwide 91, USA 3100, TAC 310)">+ Essentials</button>
                   <button type="button" class="btn btn-xs" id="btnDmrHsToggleBulk" title="Paste multiple talkgroups at once">📋 Bulk Paste</button>
+                  <select id="dmrHsSortSelect" class="select select-sm" aria-label="Sort Hotspot Talkgroups" title="Sort talkgroup list order">
+                    <option value="">Sort…</option>
+                    <option value="tg_asc">TG ID (Low → High)</option>
+                    <option value="tg_desc">TG ID (High → Low)</option>
+                    <option value="name_asc">Name (A → Z)</option>
+                    <option value="name_desc">Name (Z → A)</option>
+                    <option value="network_asc">Network (A → Z)</option>
+                    <option value="ts_asc">Timeslot (TS1 → TS2)</option>
+                    <option value="enabled_first">Enabled First</option>
+                  </select>
                   <button type="button" class="btn btn-xs" id="btnDmrHsSaveList" title="Save your hotspot talkgroup list to preferences.yaml">💾 Save List</button>
                 </div>
               </div>
@@ -2303,17 +2335,24 @@
                 <table class="tpl-sheet-table">
                   <thead>
                     <tr>
+                      <th style="width:88px;" title="Drag handle or click arrows to reorder talkgroups">Order</th>
                       <th style="width:38px;" title="Include this talkgroup when building My Hotspot">On</th>
                       <th style="width:105px;">TG ID *</th>
                       <th>Talkgroup Name *</th>
-                      <th style="width:140px;">Network</th>
-                      <th style="width:76px;">Timeslot</th>
-                      <th style="width:94px;">Call Type</th>
-                      <th style="width:86px;">Order / Del</th>
+                      <th style="width:136px;">Network</th>
+                      <th style="width:74px;">Timeslot</th>
+                      <th style="width:92px;">Call Type</th>
+                      <th style="width:38px;">Del</th>
                     </tr>
                   </thead>
                   <tbody id="dmrHsTgsTbody"></tbody>
                 </table>
+              </div>
+              <div class="tpl-sheet-footer-bar">
+                <div class="plan-actions">
+                  <button type="button" class="btn btn-xs btn-primary" id="btnDmrHsAddRowBottom" title="Add a new talkgroup row at the bottom">+ Add Talkgroup</button>
+                </div>
+                <span class="mgr-card-sub">Drag <strong>⋮⋮</strong> or use <strong>▲ / ▼</strong> to reorder manually, or pick a Sort option above.</span>
               </div>
               <div class="mgr-card-sub" id="dmrHsPrefixHint">Tip: DMRGateway network prefixes from Preferences → DMR are applied automatically when building channels. Simplex hotspots always use TS2.</div>
             </div>

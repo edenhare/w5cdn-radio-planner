@@ -2618,25 +2618,17 @@
 
     const modeUp = String($("editChMode").value || "").toUpperCase();
     const isDmr = modeUp === "DMR";
+    const isDv = modeUp === "DV";
+    const isDigital = isDmr || isDv;
     const tmEl = $("editChToneMode");
     const tv = $("editChToneVal");
-    if (isDmr) {
+    if (isDigital) {
       tmEl.value = "None";
       tmEl.disabled = true;
-      tv.value = "None";
-      tv.readOnly = true;
+      syncTplToneValSelect(tv, "None", "None");
     } else {
       tmEl.disabled = false;
-      const tm = tmEl.value;
-      if (tm === "None") {
-        tv.value = "None";
-        tv.readOnly = true;
-      } else {
-        tv.readOnly = false;
-        if (!tv.value || tv.value === "None") {
-          tv.value = tm === "DCS" ? "023" : "100.0";
-        }
-      }
+      syncTplToneValSelect(tv, tmEl.value, tv?.value);
     }
 
     const dmrSection = $("editChDmrSection");
@@ -2700,6 +2692,109 @@
   }
 
   /**
+   * Parses a comma-separated Zone/Bank string into unique trimmed names (preserving order).
+   */
+  function parseZoneChipList(raw) {
+    const out = [];
+    const seen = new Set();
+    for (const part of String(raw || "").split(",")) {
+      const cleaned = part.trim();
+      if (!cleaned) continue;
+      const key = cleaned.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(cleaned);
+    }
+    return out;
+  }
+
+  let editChZoneChipsState = [];
+
+  function getActiveEditChannelZoneProfile() {
+    return (
+      state.activePlan?.zone_bank_profile || {
+        kind: "zone",
+        label: "Zone",
+        pluralLabel: "Zones",
+        maxNameLength: 16,
+        supportsZonesOrBanks: true,
+      }
+    );
+  }
+
+  function renderEditChZonePicker() {
+    const zbProf = getActiveEditChannelZoneProfile();
+    const chipsEl = $("editChZoneChips");
+    const hiddenEl = $("editChZoneName");
+    const selectEl = $("editChZoneSelect");
+    const newInputEl = $("editChZoneNewInput");
+    const labelEl = $("editChZoneLabel");
+
+    if (hiddenEl) {
+      hiddenEl.value = editChZoneChipsState.join(", ");
+    }
+    if (labelEl) {
+      labelEl.textContent = `${zbProf.pluralLabel || `${zbProf.label}s`} (Optional — max ${zbProf.maxNameLength} chars each)`;
+    }
+    if (newInputEl) {
+      newInputEl.maxLength = zbProf.maxNameLength || 16;
+      newInputEl.placeholder = `Or type new ${zbProf.label} name…`;
+    }
+    if (chipsEl) {
+      if (editChZoneChipsState.length === 0) {
+        chipsEl.innerHTML = `<span class="zone-chips-empty">No ${escHtml(zbProf.label)} assigned</span>`;
+      } else {
+        chipsEl.innerHTML = editChZoneChipsState
+          .map(
+            (name) =>
+              `<span class="zone-chip mono">${escHtml(name)}<button type="button" class="zone-chip-remove" data-remove-zone="${escHtml(name)}" aria-label="Remove ${escHtml(name)}" title="Remove ${escHtml(name)}">×</button></span>`,
+          )
+          .join("");
+      }
+    }
+    if (selectEl) {
+      const groups = state.activePlan?.zone_bank_groups || [];
+      const activeLower = new Set(editChZoneChipsState.map((z) => z.toLowerCase()));
+      const available = groups.filter((g) => g && g.name && !activeLower.has(String(g.name).toLowerCase()));
+      const opts = [
+        `<option value="">${
+          available.length > 0
+            ? `+ Add existing ${escHtml(zbProf.label)}…`
+            : groups.length > 0
+              ? `All existing ${escHtml(zbProf.pluralLabel || `${zbProf.label}s`)} added`
+              : `No existing ${escHtml(zbProf.pluralLabel || `${zbProf.label}s`)} yet`
+        }</option>`,
+        ...available.map(
+          (g) => `<option value="${escHtml(g.name)}">${escHtml(g.name)} (${Number(g.count || 0)} ch)</option>`,
+        ),
+      ];
+      selectEl.innerHTML = opts.join("");
+      selectEl.value = "";
+      selectEl.disabled = available.length === 0;
+    }
+  }
+
+  function addEditChZoneNames(raw) {
+    const zbProf = getActiveEditChannelZoneProfile();
+    const maxLen = zbProf.maxNameLength || 16;
+    const incoming = parseZoneChipList(raw);
+    if (incoming.length === 0) return false;
+    const existingLower = new Set(editChZoneChipsState.map((z) => z.toLowerCase()));
+    let changed = false;
+    for (const item of incoming) {
+      const trimmed = item.slice(0, maxLen).trim();
+      if (!trimmed) continue;
+      if (!existingLower.has(trimmed.toLowerCase())) {
+        editChZoneChipsState.push(trimmed);
+        existingLower.add(trimmed.toLowerCase());
+        changed = true;
+      }
+    }
+    if (changed) renderEditChZonePicker();
+    return changed;
+  }
+
+  /**
    * Opens edit channel modal.
    * @param slot — slot input parameter.
    */
@@ -2719,13 +2814,15 @@
     $("editChOffset").value = ch.is_simplex ? "0.000" : Number(ch.offset || 0).toFixed(3);
     $("editChMode").value = ch.mode || "FM";
     $("editChPower").value = ch.power || "High";
-    $("editChToneMode").value = ch.toneMode || "None";
-    $("editChToneVal").value =
-      ch.toneMode === "DCS" || ch.toneMode === "DTCS"
+    const initToneMode = ch.toneMode || "None";
+    $("editChToneMode").value = initToneMode;
+    const initToneVal =
+      initToneMode === "DCS" || initToneMode === "DTCS"
         ? ch.dcs || "023"
-        : ch.toneMode === "Tone" || ch.toneMode === "TSQL"
+        : initToneMode === "Tone" || initToneMode === "TSQL"
           ? ch.ctcss || "88.5"
           : "None";
+    syncTplToneValSelect($("editChToneVal"), initToneMode === "DTCS" ? "DCS" : initToneMode, initToneVal);
     $("editChCity").value = ch.city || "";
     $("editChState").value = ch.state || "";
     if ($("editChColorCode")) {
@@ -2755,15 +2852,9 @@
           ? String(ch.dvCode)
           : String(state.prefs?.defaultDstarDvCode ?? 0);
     }
-    const zbProf = state.activePlan.zone_bank_profile || { label: "Zone", maxNameLength: 16 };
-    if ($("editChZoneLabel")) {
-      $("editChZoneLabel").textContent = `${zbProf.label} (Optional — comma-separated for multiple, max ${zbProf.maxNameLength} chars each)`;
-    }
-    if ($("editChZoneName")) {
-      $("editChZoneName").value = ch.zoneName || "";
-      $("editChZoneName").maxLength = 120;
-      $("editChZoneName").placeholder = `Leave blank or enter one or more ${zbProf.label} names (e.g. Calling, East TX)`;
-    }
+    editChZoneChipsState = parseZoneChipList(ch.zoneName || "");
+    if ($("editChZoneNewInput")) $("editChZoneNewInput").value = "";
+    renderEditChZonePicker();
     $("editChComment").value = ch.comment || "";
 
     updateEditChannelNameCounter();
@@ -3526,6 +3617,61 @@
   }
 
   /**
+   * Highlights the active/selected row in any spreadsheet-style table editor, ensures it is
+   * scrolled into view inside its scroll wrapper, and optionally focuses & selects its first input.
+   */
+  function activateSheetRow(tr, opts = {}) {
+    if (!tr) return;
+    let targetTr = tr;
+    if (targetTr.classList.contains("tpl-sheet-detail-row")) {
+      const prev = targetTr.previousElementSibling;
+      if (prev && prev.classList.contains("tpl-sheet-row")) {
+        targetTr = prev;
+      }
+    }
+    const tbody = targetTr.parentElement;
+    if (tbody) {
+      tbody.querySelectorAll("tr.sheet-row-active").forEach((row) => {
+        if (row !== targetTr) row.classList.remove("sheet-row-active");
+      });
+    }
+    targetTr.classList.add("sheet-row-active");
+
+    if (opts.scroll !== false) {
+      targetTr.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+
+    if (opts.focus) {
+      const focusTarget =
+        (opts.focusSelector && targetTr.querySelector(opts.focusSelector)) ||
+        targetTr.querySelector("input:not([type='checkbox']):not([readonly]):not([disabled]), select:not([disabled])");
+      if (focusTarget) {
+        focusTarget.focus();
+        if (typeof focusTarget.select === "function") {
+          focusTarget.select();
+        }
+      }
+    }
+  }
+
+  /**
+   * Delegates click and focusin events on a spreadsheet <tbody> so whichever row the user is
+   * editing stays visibly highlighted with .sheet-row-active.
+   */
+  function bindSheetRowSelection(tbody) {
+    if (!tbody || tbody.dataset.sheetRowBound === "1") return;
+    tbody.dataset.sheetRowBound = "1";
+    const markFromEvent = (e) => {
+      const tr = e.target?.closest?.("tr");
+      if (!tr || tr.parentElement !== tbody) return;
+      if (!tr.querySelector("input, select, button")) return;
+      activateSheetRow(tr, { focus: false, scroll: false });
+    };
+    tbody.addEventListener("focusin", markFromEvent);
+    tbody.addEventListener("click", markFromEvent);
+  }
+
+  /**
    * Returns the paired detail sub-row for a template spreadsheet channel row, if present.
    * @param tr — main channel row element.
    */
@@ -3675,27 +3821,97 @@
   }
 
   /**
-   * Reads Power and Tone Mode/Value from a preceding template row so newly added rows inherit them.
+   * Resolves the active radio's Zone vs. Bank profile for the Template Editor so labels,
+   * column headers, placeholders, and max lengths automatically match the selected radio.
+   */
+  function getActiveTemplateZoneBankProfile() {
+    const selectedRadioId = $("targetRadioSelect")?.value || state.activePlan?.radio_spec?.id || state.prefs?.defaultRadioId || "";
+    const radioObj = (state.radios || []).find((r) => r.id === selectedRadioId) || null;
+    const prof = radioObj?.zone_bank_profile || state.activePlan?.zone_bank_profile || null;
+    const radioLabel = radioObj ? `${radioObj.brand} ${radioObj.model}` : state.activePlan?.radio_spec ? `${state.activePlan.radio_spec.brand} ${state.activePlan.radio_spec.model}` : "";
+    if (prof) {
+      return {
+        kind: prof.kind || "zone",
+        label: prof.label || "Zone",
+        pluralLabel: prof.pluralLabel || "Zones",
+        maxNameLength: Number(prof.maxNameLength) || 16,
+        supportsZonesOrBanks: prof.supportsZonesOrBanks !== false,
+        radioLabel,
+      };
+    }
+    return {
+      kind: "zone",
+      label: "Zone",
+      pluralLabel: "Zones",
+      maxNameLength: 16,
+      supportsZonesOrBanks: true,
+      radioLabel,
+    };
+  }
+
+  /**
+   * Updates Template Editor Zone/Bank labels, column header, and row input constraints to match
+   * the currently selected radio hardware profile.
+   */
+  function syncTemplateEditorZoneLabels() {
+    const prof = getActiveTemplateZoneBankProfile();
+    const colHeader = $("tplZoneColHeader");
+    const defaultLabel = $("tplDefaultZoneLabel");
+    const defaultInput = $("tplDefaultZone");
+    const applyBtn = $("btnTplApplyDefaultZone");
+    const displayLabel = prof.supportsZonesOrBanks ? prof.label : "Zone / Bank";
+
+    if (colHeader) {
+      colHeader.textContent = displayLabel;
+      colHeader.title = prof.supportsZonesOrBanks
+        ? `${prof.label} name for ${prof.radioLabel || "selected radio"} (max ${prof.maxNameLength} chars)`
+        : `${prof.radioLabel || "Selected radio"} does not use Zones/Banks; saved for Zone/Bank radios`;
+    }
+    if (defaultLabel) {
+      defaultLabel.textContent = prof.supportsZonesOrBanks
+        ? `Default ${prof.label} (Optional — ${prof.radioLabel || "active radio"}, max ${prof.maxNameLength} chars)`
+        : `Default Zone / Bank (Optional — saved for Zone/Bank radios)`;
+    }
+    if (defaultInput) {
+      defaultInput.maxLength = Math.max(16, prof.maxNameLength * 2);
+      defaultInput.placeholder = prof.kind === "bank" && prof.supportsZonesOrBanks ? "e.g. Bank 1 or Calling" : "e.g. East TX Skywarn";
+    }
+    if (applyBtn) {
+      applyBtn.title = `Apply this ${displayLabel} to all channel rows`;
+    }
+    $("tplEditorTbody")
+      ?.querySelectorAll('input[data-f="zoneName"]')
+      .forEach((inp) => {
+        inp.placeholder = displayLabel;
+        inp.maxLength = Math.max(16, prof.maxNameLength * 2);
+      });
+  }
+
+  /**
+   * Reads Power, Tone Mode/Value, and Zone/Bank from a preceding template row so newly added rows inherit them.
    */
   function getPreviousTplRowDefaults(anchorTr = null) {
+    const fallbackZone = ($("tplDefaultZone")?.value || "").trim();
     let prev = anchorTr;
     if (!prev) {
       const rows = $("tplEditorTbody")?.querySelectorAll("tr.tpl-sheet-row");
       prev = rows && rows.length ? rows[rows.length - 1] : null;
     }
     if (!prev) {
-      return { power: "High", toneMode: "None", toneVal: "None" };
+      return { power: "High", toneMode: "None", toneVal: "None", zoneName: fallbackZone };
     }
     const power = prev.querySelector('[data-f="power"]')?.value || "High";
     const prevMode = String(prev.querySelector('[data-f="mode"]')?.value || "FM").toUpperCase();
     const isDigital = prevMode === "DMR" || prevMode === "DV";
     const toneMode = isDigital ? "None" : prev.querySelector('[data-f="toneMode"]')?.value || "None";
     const toneVal = isDigital || toneMode === "None" ? "None" : prev.querySelector('[data-f="toneVal"]')?.value || "None";
-    return { power, toneMode, toneVal };
+    const zoneName = (prev.querySelector('[data-f="zoneName"]')?.value || "").trim() || fallbackZone;
+    return { power, toneMode, toneVal, zoneName };
   }
 
   /**
    * Returns true when a Template Editor row has no user-entered channel data (blank line to prune on save).
+   * Note: inherited Power, Tone, and Zone/Bank alone do not prevent an otherwise blank row from pruning.
    */
   function isTplRowEmpty(tr) {
     if (!tr) return true;
@@ -3709,7 +3925,6 @@
       detailTr &&
         [
           detailTr.querySelector('[data-f="callsign"]')?.value,
-          detailTr.querySelector('[data-f="zoneName"]')?.value,
           detailTr.querySelector('[data-f="dmrId"]')?.value,
           detailTr.querySelector('[data-f="contact"]')?.value,
           detailTr.querySelector('[data-f="urcall"]')?.value,
@@ -3722,7 +3937,7 @@
 
   /**
    * Appends (or inserts after a given row) a blank Template Editor channel row inheriting
-   * Power and Tone Mode/Value from the previous row.
+   * Power, Tone Mode/Value, and Zone/Bank from the previous row.
    */
   function appendTemplateChannelRow(opts = {}) {
     const tbody = $("tplEditorTbody");
@@ -3737,6 +3952,7 @@
       power: inherited.power,
       toneMode: inherited.toneMode,
       toneVal: inherited.toneVal,
+      zoneName: inherited.zoneName,
       comment: "",
       ...(opts.overrides || {}),
     });
@@ -3754,13 +3970,11 @@
       const rows = tbody.querySelectorAll("tr.tpl-sheet-row");
       newRow = rows[rows.length - 1] || null;
     }
-    if (newRow && opts.focus !== false) {
-      const nameInput = newRow.querySelector('[data-f="name"]');
-      if (nameInput) {
-        nameInput.scrollIntoView({ block: "nearest" });
-        nameInput.focus();
-        nameInput.select();
-      }
+    if (newRow) {
+      activateSheetRow(newRow, {
+        focus: opts.focus !== false,
+        focusSelector: '[data-f="name"]',
+      });
     }
     return newRow;
   }
@@ -3782,6 +3996,7 @@
         offset: 5.0,
         mode: "DMR",
         power: inherited.power,
+        zoneName: inherited.zoneName,
         bandwidth: "12.5KHz",
         colorCode: 1,
         timeSlot: 1,
@@ -3790,11 +4005,8 @@
     );
     const rows = tbody.querySelectorAll("tr.tpl-sheet-row");
     const newRow = rows[rows.length - 1] || null;
-    const nameInput = newRow?.querySelector('[data-f="name"]');
-    if (nameInput) {
-      nameInput.scrollIntoView({ block: "nearest" });
-      nameInput.focus();
-      nameInput.select();
+    if (newRow) {
+      activateSheetRow(newRow, { focus: true, focusSelector: '[data-f="name"]' });
     }
     return newRow;
   }
@@ -3866,10 +4078,7 @@
         detailTr.classList.remove("hidden");
       } else {
         if (bwEl) bwEl.value = modeUp === "NFM" ? "12.5KHz" : "25KHz";
-        const hasExtra = Boolean(
-          detailTr.querySelector('[data-f="callsign"]')?.value.trim() ||
-            detailTr.querySelector('[data-f="zoneName"]')?.value.trim(),
-        );
+        const hasExtra = Boolean(detailTr.querySelector('[data-f="callsign"]')?.value.trim());
         if (!hasExtra) {
           detailTr.classList.add("hidden");
         }
@@ -3980,11 +4189,12 @@
             ${toneValOptionsHtml}
           </select>
         </td>
+        <td><input type="text" class="input input-sm mono" data-f="zoneName" list="activeZoneBankDatalist" maxlength="${Math.max(16, getActiveTemplateZoneBankProfile().maxNameLength * 2)}" value="${escHtml(ch.zoneName || "")}" placeholder="${escHtml(getActiveTemplateZoneBankProfile().supportsZonesOrBanks ? getActiveTemplateZoneBankProfile().label : "Zone / Bank")}" /></td>
         <td><input type="text" class="input input-sm" data-f="comment" value="${escHtml(ch.comment || "")}" /></td>
         <td><button type="button" class="btn btn-danger btn-xs" data-tpl-row="del" title="Remove row">✕</button></td>
       </tr>
       <tr class="tpl-sheet-detail-row${showDetail ? "" : " hidden"}">
-        <td colspan="11">
+        <td colspan="12">
           <div class="tpl-detail-strip${stripModeClass}">
             <div class="tpl-detail-header">
               <span class="tpl-detail-badge mono">${detailBadge}</span>
@@ -4049,10 +4259,6 @@
                 <input type="number" class="input input-sm mono" data-f="dvCode" min="0" max="99" value="${escHtml(dvCodeVal)}" />
               </div>
               <div class="tpl-detail-field">
-                <label>Zone / Bank</label>
-                <input type="text" class="input input-sm" data-f="zoneName" value="${escHtml(ch.zoneName || "")}" placeholder="e.g. East TX DMR" />
-              </div>
-              <div class="tpl-detail-field">
                 <label>Callsign</label>
                 <input type="text" class="input input-sm mono" data-f="callsign" value="${escHtml(ch.callsign || "")}" placeholder="e.g. W5ETX" style="text-transform:uppercase;" />
               </div>
@@ -4086,7 +4292,17 @@
     const channels = tpl && tpl.channels?.length
       ? tpl.channels
       : [{ name: "2m CALL", rxFreq: 146.52, offsetDir: "off", offset: 0, mode: "FM", power: "High", toneMode: "None", toneVal: "None", comment: "Simplex" }];
+    if ($("tplDefaultZone")) {
+      const nonEmptyZones = Array.from(
+        new Set(channels.map((c) => String(c.zoneName || "").trim()).filter(Boolean)),
+      );
+      $("tplDefaultZone").value =
+        nonEmptyZones.length === 1 && channels.every((c) => String(c.zoneName || "").trim() === nonEmptyZones[0])
+          ? nonEmptyZones[0]
+          : "";
+    }
     $("tplEditorTbody").innerHTML = channels.map((c) => createTplSheetRowHtml(c)).join("");
+    syncTemplateEditorZoneLabels();
     renderTemplatesPanel();
   }
 
@@ -5727,9 +5943,9 @@
       : `<div class="table-empty">No custom DMR repeater profiles yet. BrandMeister repeaters resolve automatically; click "+ New" or "Import YAML" to add a custom or non-BM repeater profile.</div>`;
   }
 
-  function addDmrTalkgroupRow(tg = null) {
+  function addDmrTalkgroupRow(tg = null, opts = {}) {
     const tbody = $("dmrOvTgsTbody");
-    if (!tbody) return;
+    if (!tbody) return null;
     const tr = document.createElement("tr");
     const callType = tg?.call_type === "Private" ? "Private" : "Group";
     const ts = Number(tg?.ts) === 2 ? 2 : 1;
@@ -5755,6 +5971,10 @@
       <td><button type="button" class="btn btn-danger btn-xs" data-dmr-tg-del="1" title="Remove talkgroup">✕</button></td>
     `;
     tbody.appendChild(tr);
+    if (opts.activate) {
+      activateSheetRow(tr, { focus: true, focusSelector: '[data-dmr-tg-field="tg"]' });
+    }
+    return tr;
   }
 
   function populateDmrOverrideEditor(entry = null) {
@@ -6162,33 +6382,74 @@
     return `${pfx}${raw}`;
   }
 
-  function readHotspotTalkgroupsFromDom() {
+  function readHotspotTalkgroupsFromDom(includeDrafts = false) {
     const tbody = $("dmrHsTgsTbody");
     if (!tbody) return [];
     const rows = Array.from(tbody.querySelectorAll("tr[data-hs-tg-row]"));
     const out = [];
     for (const tr of rows) {
-      const tg = Number(tr.querySelector(".hs-tg-id")?.value || 0);
-      if (!Number.isFinite(tg) || tg < 1) continue;
-      const name = (tr.querySelector(".hs-tg-name")?.value || "").trim() || `TG ${Math.round(tg)}`;
+      const rawTg = (tr.querySelector(".hs-tg-id")?.value || "").trim();
+      const tg = Number(rawTg || 0);
+      const validTg = rawTg !== "" && Number.isFinite(tg) && tg >= 1;
+      if (!validTg && !includeDrafts) continue;
+      const rawName = (tr.querySelector(".hs-tg-name")?.value || "").trim();
+      const name = validTg ? rawName || `TG ${Math.round(tg)}` : rawName;
       const network = (tr.querySelector(".hs-tg-net")?.value || "").trim() || "BrandMeister";
       const ts = Number(tr.querySelector(".hs-tg-ts")?.value) === 1 ? 1 : 2;
       const call_type = tr.querySelector(".hs-tg-ct")?.value === "Private" ? "Private" : "Group";
       const enabled = Boolean(tr.querySelector(".hs-tg-en")?.checked);
-      out.push({ tg: Math.round(tg), name, network, ts, call_type, enabled });
+      out.push({ tg: validTg ? Math.round(tg) : "", name, network, ts, call_type, enabled });
     }
     return out;
   }
 
   function updateHotspotTgCountPill() {
-    const list = readHotspotTalkgroupsFromDom();
+    const list = readHotspotTalkgroupsFromDom(false);
     const enabledCnt = list.filter((t) => t.enabled !== false).length;
     if ($("dmrHsTgCountPill")) {
       $("dmrHsTgCountPill").textContent = `${enabledCnt} enabled / ${list.length} total`;
     }
   }
 
-  function renderHotspotTalkgroupsTable(list) {
+  let hsDragFromIdx = null;
+
+  function sortHotspotTalkgroups(mode) {
+    if (!mode) return;
+    const all = readHotspotTalkgroupsFromDom(true);
+    if (all.length <= 1) return;
+    const populated = all.filter((item) => Number(item.tg) >= 1);
+    const drafts = all.filter((item) => !(Number(item.tg) >= 1));
+
+    const cmpStr = (a, b) => String(a || "").localeCompare(String(b || ""), undefined, { sensitivity: "base", numeric: true });
+    populated.sort((a, b) => {
+      if (mode === "tg_asc") return Number(a.tg) - Number(b.tg);
+      if (mode === "tg_desc") return Number(b.tg) - Number(a.tg);
+      if (mode === "name_asc") return cmpStr(a.name, b.name) || Number(a.tg) - Number(b.tg);
+      if (mode === "name_desc") return cmpStr(b.name, a.name) || Number(a.tg) - Number(b.tg);
+      if (mode === "network_asc") return cmpStr(a.network, b.network) || Number(a.tg) - Number(b.tg);
+      if (mode === "ts_asc") return Number(a.ts) - Number(b.ts) || Number(a.tg) - Number(b.tg);
+      if (mode === "enabled_first") {
+        const ae = a.enabled !== false ? 0 : 1;
+        const be = b.enabled !== false ? 0 : 1;
+        return ae - be || Number(a.tg) - Number(b.tg);
+      }
+      return 0;
+    });
+
+    renderHotspotTalkgroupsTable([...populated, ...drafts], { activeIndex: 0, focusActive: false });
+    const labels = {
+      tg_asc: "TG ID (Low → High)",
+      tg_desc: "TG ID (High → Low)",
+      name_asc: "Name (A → Z)",
+      name_desc: "Name (Z → A)",
+      network_asc: "Network (A → Z)",
+      ts_asc: "Timeslot (TS1 → TS2)",
+      enabled_first: "Enabled First",
+    };
+    toast(`Sorted hotspot talkgroups by ${labels[mode] || mode}`, "info");
+  }
+
+  function renderHotspotTalkgroupsTable(list, opts = {}) {
     const tbody = $("dmrHsTgsTbody");
     if (!tbody) return;
     const items = Array.isArray(list) ? list : [];
@@ -6197,7 +6458,7 @@
     if (items.length === 0) {
       tbody.innerHTML = `
         <tr>
-          <td colspan="7" class="mgr-card-sub" style="text-align:center; padding:14px;">
+          <td colspan="8" class="mgr-card-sub" style="text-align:center; padding:14px;">
             No custom hotspot talkgroups yet — click <strong>+ Add Talkgroup</strong>, <strong>+ Essentials</strong>, <strong>📋 Bulk Paste</strong>, or <strong>⬇ Pull &amp; Merge Static TGs</strong>.
           </td>
         </tr>`;
@@ -6214,7 +6475,14 @@
             ? `<div class="mgr-card-sub mono" style="font-size:0.75em;">Dials ${escHtml(dialed)}</div>`
             : "";
         return `
-          <tr data-hs-tg-row="${idx}">
+          <tr data-hs-tg-row="${idx}" draggable="true">
+            <td style="white-space:nowrap;">
+              <div class="row-actions">
+                <span class="sheet-drag-handle" title="Drag to reorder talkgroup" aria-hidden="true">⋮⋮</span>
+                <button type="button" class="btn btn-ghost btn-xs hs-tg-up" title="Move up" ${idx === 0 ? "disabled" : ""}>▲</button>
+                <button type="button" class="btn btn-ghost btn-xs hs-tg-down" title="Move down" ${idx === items.length - 1 ? "disabled" : ""}>▼</button>
+              </div>
+            </td>
             <td style="text-align:center;">
               <input type="checkbox" class="hs-tg-en" aria-label="Enable talkgroup" ${item.enabled !== false ? "checked" : ""} />
             </td>
@@ -6240,16 +6508,15 @@
                 <option value="Private" ${item.call_type === "Private" ? "selected" : ""}>Private</option>
               </select>
             </td>
-            <td style="white-space:nowrap;">
-              <button type="button" class="btn btn-ghost btn-xs hs-tg-up" title="Move up" ${idx === 0 ? "disabled" : ""}>↑</button>
-              <button type="button" class="btn btn-ghost btn-xs hs-tg-down" title="Move down" ${idx === items.length - 1 ? "disabled" : ""}>↓</button>
-              <button type="button" class="btn btn-ghost btn-xs hs-tg-del" title="Remove talkgroup">✕</button>
+            <td style="text-align:center;">
+              <button type="button" class="btn btn-danger btn-xs hs-tg-del" title="Remove talkgroup">✕</button>
             </td>
           </tr>`;
       })
       .join("");
 
-    tbody.querySelectorAll("tr[data-hs-tg-row]").forEach((tr, idx) => {
+    const rowEls = Array.from(tbody.querySelectorAll("tr[data-hs-tg-row]"));
+    rowEls.forEach((tr, idx) => {
       tr.querySelector(".hs-tg-en")?.addEventListener("change", updateHotspotTgCountPill);
       tr.querySelector(".hs-tg-id")?.addEventListener("change", () => {
         const tgNum = Number(tr.querySelector(".hs-tg-id")?.value || 0);
@@ -6259,31 +6526,78 @@
         updateHotspotTgCountPill();
       });
       tr.querySelector(".hs-tg-up")?.addEventListener("click", () => {
-        const cur = readHotspotTalkgroupsFromDom();
+        const cur = readHotspotTalkgroupsFromDom(true);
         if (idx > 0 && idx < cur.length) {
           [cur[idx - 1], cur[idx]] = [cur[idx], cur[idx - 1]];
-          renderHotspotTalkgroupsTable(cur);
+          renderHotspotTalkgroupsTable(cur, { activeIndex: idx - 1, focusActive: false });
         }
       });
       tr.querySelector(".hs-tg-down")?.addEventListener("click", () => {
-        const cur = readHotspotTalkgroupsFromDom();
+        const cur = readHotspotTalkgroupsFromDom(true);
         if (idx >= 0 && idx < cur.length - 1) {
           [cur[idx], cur[idx + 1]] = [cur[idx + 1], cur[idx]];
-          renderHotspotTalkgroupsTable(cur);
+          renderHotspotTalkgroupsTable(cur, { activeIndex: idx + 1, focusActive: false });
         }
       });
       tr.querySelector(".hs-tg-del")?.addEventListener("click", () => {
-        const cur = readHotspotTalkgroupsFromDom();
+        const cur = readHotspotTalkgroupsFromDom(true);
         cur.splice(idx, 1);
-        renderHotspotTalkgroupsTable(cur);
+        const nextIdx = cur.length > 0 ? Math.min(idx, cur.length - 1) : -1;
+        renderHotspotTalkgroupsTable(cur, nextIdx >= 0 ? { activeIndex: nextIdx, focusActive: false } : {});
+      });
+
+      tr.addEventListener("dragstart", (e) => {
+        if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "SELECT")) {
+          e.preventDefault();
+          return;
+        }
+        hsDragFromIdx = idx;
+        tr.classList.add("sheet-row-dragging");
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData("text/plain", String(idx));
+        }
+      });
+      tr.addEventListener("dragover", (e) => {
+        if (hsDragFromIdx === null || hsDragFromIdx === idx) return;
+        e.preventDefault();
+        tr.classList.add("sheet-row-drag-over");
+      });
+      tr.addEventListener("dragleave", () => {
+        tr.classList.remove("sheet-row-drag-over");
+      });
+      tr.addEventListener("drop", (e) => {
+        e.preventDefault();
+        tr.classList.remove("sheet-row-drag-over");
+        if (hsDragFromIdx === null || hsDragFromIdx === idx) return;
+        const cur = readHotspotTalkgroupsFromDom(true);
+        if (hsDragFromIdx >= 0 && hsDragFromIdx < cur.length && idx >= 0 && idx < cur.length) {
+          const [moved] = cur.splice(hsDragFromIdx, 1);
+          cur.splice(idx, 0, moved);
+          hsDragFromIdx = null;
+          renderHotspotTalkgroupsTable(cur, { activeIndex: idx, focusActive: false });
+        }
+      });
+      tr.addEventListener("dragend", () => {
+        hsDragFromIdx = null;
+        tbody.querySelectorAll(".sheet-row-dragging, .sheet-row-drag-over").forEach((el) => {
+          el.classList.remove("sheet-row-dragging", "sheet-row-drag-over");
+        });
       });
     });
+
+    if (typeof opts.activeIndex === "number" && rowEls[opts.activeIndex]) {
+      activateSheetRow(rowEls[opts.activeIndex], {
+        focus: Boolean(opts.focusActive),
+        focusSelector: ".hs-tg-id",
+      });
+    }
 
     updateHotspotTgCountPill();
   }
 
   function appendHotspotTalkgroupRow(entry = null) {
-    const cur = readHotspotTalkgroupsFromDom();
+    const cur = readHotspotTalkgroupsFromDom(true);
     const defaultNet = $("dmrHsNetwork")?.value === "TGIF" ? "TGIF" : "BrandMeister";
     cur.push(
       entry || {
@@ -6295,10 +6609,7 @@
         enabled: true,
       }
     );
-    renderHotspotTalkgroupsTable(cur);
-    const rows = $("dmrHsTgsTbody")?.querySelectorAll("tr[data-hs-tg-row]");
-    const lastRow = rows && rows.length ? rows[rows.length - 1] : null;
-    lastRow?.querySelector(".hs-tg-id")?.focus();
+    renderHotspotTalkgroupsTable(cur, { activeIndex: cur.length - 1, focusActive: true });
   }
 
   function syncDmrHotspotFormDefaults(reloadTable = false) {
@@ -6707,7 +7018,10 @@
     });
 
     // Live Target Radio / Naming / Bands / Modes Controls
-    $("targetRadioSelect").addEventListener("change", () => updateCodeplugTarget(true));
+    $("targetRadioSelect").addEventListener("change", () => {
+      syncTemplateEditorZoneLabels();
+      updateCodeplugTarget(true);
+    });
     $("targetNamingSelect").addEventListener("change", () => updateCodeplugTarget(false));
     $("targetBandsRow").addEventListener("change", (e) => {
       const target = e.target;
@@ -7136,6 +7450,35 @@
     $("editChOffsetDir").addEventListener("change", syncEditChannelControls);
     $("editChToneMode").addEventListener("change", syncEditChannelControls);
     $("editChMode").addEventListener("change", syncEditChannelControls);
+    $("editChZoneSelect")?.addEventListener("change", (e) => {
+      const val = (e.target.value || "").trim();
+      if (!val) return;
+      addEditChZoneNames(val);
+      e.target.value = "";
+    });
+    const commitEditChNewZoneInput = () => {
+      const inp = $("editChZoneNewInput");
+      if (!inp) return;
+      const val = inp.value.trim();
+      if (!val) return;
+      addEditChZoneNames(val);
+      inp.value = "";
+      inp.focus();
+    };
+    $("btnEditChZoneAdd")?.addEventListener("click", commitEditChNewZoneInput);
+    $("editChZoneNewInput")?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        commitEditChNewZoneInput();
+      }
+    });
+    $("editChZoneChips")?.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-remove-zone]");
+      if (!btn) return;
+      const target = btn.dataset.removeZone;
+      editChZoneChipsState = editChZoneChipsState.filter((z) => z !== target);
+      renderEditChZonePicker();
+    });
     $("btnEditLookupCall").addEventListener("click", async () => {
       const res = await lookupCallsign($("editChCallsign").value);
       if (res && res.found) {
@@ -7150,6 +7493,12 @@
     });
     $("editChannelForm").addEventListener("submit", async (e) => {
       e.preventDefault();
+      // Auto-commit any typed text left in the New Zone/Bank input before saving
+      const pendingZone = ($("editChZoneNewInput")?.value || "").trim();
+      if (pendingZone) {
+        addEditChZoneNames(pendingZone);
+        $("editChZoneNewInput").value = "";
+      }
       const slot = Number($("editChSlot").value);
       const toneMode = $("editChToneMode").value;
       const toneVal = $("editChToneVal").value.trim();
@@ -7467,6 +7816,26 @@
       }
     });
 
+    $("btnTplApplyDefaultZone")?.addEventListener("click", () => {
+      const val = ($("tplDefaultZone")?.value || "").trim();
+      const prof = getActiveTemplateZoneBankProfile();
+      const rows = Array.from($("tplEditorTbody")?.querySelectorAll("tr.tpl-sheet-row") || []);
+      let count = 0;
+      for (const tr of rows) {
+        const inp = tr.querySelector('[data-f="zoneName"]');
+        if (inp) {
+          inp.value = val;
+          count += 1;
+        }
+      }
+      toast(
+        val
+          ? `Applied ${prof.label} '${val}' to ${count} channel row${count === 1 ? "" : "s"}`
+          : `Cleared ${prof.label} on ${count} channel row${count === 1 ? "" : "s"}`,
+        "info",
+      );
+    });
+
     $("btnTplToggleSidebar")?.addEventListener("click", () => {
       const split = $("tplWindowSplit");
       const btn = $("btnTplToggleSidebar");
@@ -7530,6 +7899,7 @@
         if (prev) {
           tbody.insertBefore(tr, prev);
           if (detailTr) tbody.insertBefore(detailTr, prev);
+          activateSheetRow(tr, { focus: false });
         }
       } else if (act === "down") {
         let next = (detailTr || tr).nextElementSibling;
@@ -7541,6 +7911,7 @@
           const anchor = (nextDetail || next).nextElementSibling;
           tbody.insertBefore(tr, anchor);
           if (detailTr) tbody.insertBefore(detailTr, anchor);
+          activateSheetRow(tr, { focus: false });
         }
       }
     });
@@ -7638,7 +8009,8 @@
         const isDmr = modeUp === "DMR";
         const isDv = modeUp === "DV";
         const callsign = detailTr?.querySelector('[data-f="callsign"]')?.value.trim().toUpperCase() || "";
-        const zoneName = detailTr?.querySelector('[data-f="zoneName"]')?.value.trim() || "";
+        const rowZoneName = (tr.querySelector('[data-f="zoneName"]')?.value || "").trim();
+        const zoneName = rowZoneName || ($("tplDefaultZone")?.value || "").trim();
         const bandwidth =
           detailTr?.querySelector('[data-f="bandwidth"]')?.value || (isDmr || modeUp === "NFM" ? "12.5KHz" : "25KHz");
 
@@ -7812,8 +8184,13 @@
     });
     // Radio Editor Custom Output Column Mapping Controls
     $("btnRadMapAddRow")?.addEventListener("click", () => {
-      $("radColMapTbody").insertAdjacentHTML("beforeend", createRadColMapRowHtml({ header: "", source: "static" }));
+      const tbody = $("radColMapTbody");
+      if (!tbody) return;
+      tbody.insertAdjacentHTML("beforeend", createRadColMapRowHtml({ header: "", source: "static" }));
       updateRadColMapPreview();
+      const rows = tbody.querySelectorAll("tr.rad-map-row");
+      const newRow = rows[rows.length - 1] || null;
+      if (newRow) activateSheetRow(newRow, { focus: true });
     });
     $("btnRadMapClear")?.addEventListener("click", () => {
       $("radColMapTbody").innerHTML = "";
@@ -7929,8 +8306,13 @@
       const tbody = $("radColMapTbody");
       const act = btn.dataset.radMapRow;
       if (act === "del") tr.remove();
-      else if (act === "up" && tr.previousElementSibling) tbody.insertBefore(tr, tr.previousElementSibling);
-      else if (act === "down" && tr.nextElementSibling) tbody.insertBefore(tr.nextElementSibling, tr);
+      else if (act === "up" && tr.previousElementSibling) {
+        tbody.insertBefore(tr, tr.previousElementSibling);
+        activateSheetRow(tr, { focus: false });
+      } else if (act === "down" && tr.nextElementSibling) {
+        tbody.insertBefore(tr.nextElementSibling, tr);
+        activateSheetRow(tr, { focus: false });
+      }
       updateRadColMapPreview();
     });
     $("radColMapTbody")?.addEventListener("input", updateRadColMapPreview);
@@ -7945,6 +8327,9 @@
       const used = new Set(Array.from(tbody.querySelectorAll(".rc-role")).map((el) => el.value));
       const nextRole = (RAD_CPS_FILE_ROLES.find(([k]) => !used.has(k)) || ["channel"])[0];
       tbody.insertAdjacentHTML("beforeend", createRadCpsFileRowHtml(nextRole, { filename: `${nextRole}.CSV`, columns: [] }));
+      const rows = tbody.querySelectorAll("tr.rad-cps-file-row");
+      const newRow = rows[rows.length - 1] || null;
+      if (newRow) activateSheetRow(newRow, { focus: true, focusSelector: ".rc-filename" });
     });
     $("btnRadCpsClear")?.addEventListener("click", () => {
       if ($("radCpsFilesTbody")) $("radCpsFilesTbody").innerHTML = "";
@@ -8392,7 +8777,7 @@
       populateDmrOverrideEditor(null);
       $("dmrOvCallsign")?.focus();
     });
-    $("btnDmrAddTgRow")?.addEventListener("click", () => addDmrTalkgroupRow());
+    $("btnDmrAddTgRow")?.addEventListener("click", () => addDmrTalkgroupRow(null, { activate: true }));
     $("dmrOvTgsTbody")?.addEventListener("click", (e) => {
       const delBtn = e.target.closest("[data-dmr-tg-del]");
       if (!delBtn) return;
@@ -8563,6 +8948,18 @@
       syncDmrHotspotFormDefaults(false);
     });
     $("btnDmrHsAddRow")?.addEventListener("click", () => appendHotspotTalkgroupRow());
+    $("btnDmrHsAddRowBottom")?.addEventListener("click", () => appendHotspotTalkgroupRow());
+    $("dmrHsSortSelect")?.addEventListener("change", (e) => {
+      const mode = e.target.value;
+      if (!mode) return;
+      sortHotspotTalkgroups(mode);
+      e.target.value = "";
+    });
+
+    // Active-row highlighting across all spreadsheet-style editors
+    for (const id of ["tplEditorTbody", "dmrHsTgsTbody", "dmrOvTgsTbody", "radColMapTbody", "radCpsFilesTbody"]) {
+      bindSheetRowSelection($(id));
+    }
     $("btnDmrHsAddEssentials")?.addEventListener("click", () => {
       const cur = readHotspotTalkgroupsFromDom();
       const existingKeys = new Set(cur.map((t) => `${t.tg}|${(t.network || "").toLowerCase()}|${t.call_type}`));
@@ -8898,7 +9295,7 @@
     try {
       await refreshSuiteAppSwitcher();
       const cfg = await api("/api/config");
-      state.appVersion = cfg.version || "0.8.13";
+      state.appVersion = cfg.version || "0.8.14";
       state.installMode = cfg.install_mode || "source";
       state.configDir = cfg.config_dir || "";
       if ($("rpVersionPill")) $("rpVersionPill").textContent = `v${state.appVersion}`;

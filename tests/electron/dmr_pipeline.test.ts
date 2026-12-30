@@ -2643,7 +2643,7 @@ overrides:
       expect(hsPlanJson.recipe.sequence_order).toContain("MY_HOTSPOT");
       const hsRows = hsPlanJson.codeplug.channels.filter((c: { zoneName?: string }) => c.zoneName === HOTSPOT_ZONE_NAME);
       expect(hsRows.length).toBeGreaterThanOrEqual(2);
-      expect(hsRows.every((c: { name: string }) => c.name.startsWith("HS "))).toBe(true);
+      expect(hsRows.every((c: { name: string }) => !c.name.startsWith("HS "))).toBe(true);
 
       // Drag MY_HOTSPOT to index 0 via live sequence_order update -> hotspot channels move to slot #1
       const hsFirstSeq = ["MY_HOTSPOT", ...(hsPlanJson.recipe.sequence_order as string[]).filter((k) => k !== "MY_HOTSPOT")];
@@ -4888,6 +4888,9 @@ overrides:
         networkPrefixes: { TGIF: "4" },
       });
       expect(simplexCh).toHaveLength(4);
+      expect(simplexCh[0].name).toBe("Texas Statewide");
+      expect(simplexCh[0].name.startsWith("HS ")).toBe(false);
+      expect(simplexCh[1].name).toBe("TGIF Main");
       expect(simplexCh[0].timeSlot).toBe(2); // Simplex forces TS2 even when entry had TS1
       expect(simplexCh[0].dmrId).toBe("3148");
       expect(simplexCh[1].dmrId).toBe("431665"); // TGIF prefix "4" applied automatically

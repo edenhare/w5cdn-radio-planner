@@ -1013,6 +1013,7 @@ export class ApiRouter {
     return this.workspace.radioMgr.listRadios().map((spec) => ({
       ...spec,
       is_user: this.workspace.radioMgr.isUserRadio(spec.id),
+      zone_bank_profile: getRadioZoneBankProfile(spec),
     }));
   }
 

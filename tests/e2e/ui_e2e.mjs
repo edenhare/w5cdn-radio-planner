@@ -569,7 +569,7 @@ async function run() {
     await firstDetail.locator('[data-f="contact"]').fill("Texas Statewide");
     await firstDetail.locator('[data-f="dmrRepeaterId"]').fill("314801");
     await firstDetail.locator('[data-f="rxGroupList"]').fill("W5ETX TS1");
-    await firstDetail.locator('[data-f="zoneName"]').fill("East TX DMR");
+    await firstRow.locator('[data-f="zoneName"]').fill("East TX DMR");
     await firstDetail.locator('[data-f="callsign"]').fill("W5ETX");
 
     // Click "+ Add DMR Channel" button and test auto-Private for Parrot 9990
@@ -589,6 +589,7 @@ async function run() {
     await page.click('#templateEditorForm button[type="submit"]');
     await page.waitForSelector('#templatesList [data-tpl-id="e2e_dmr_template"]');
     await page.click('#templatesList [data-tpl-id="e2e_dmr_template"] [data-tpl-action="edit"]');
+    const reloadedFirstRow = page.locator("#tplEditorTbody tr.tpl-sheet-row").first();
     const reloadedFirstDetail = page.locator("#tplEditorTbody tr.tpl-sheet-detail-row").first();
     assert.equal(await reloadedFirstDetail.locator('[data-f="colorCode"]').inputValue(), "3");
     assert.equal(await reloadedFirstDetail.locator('[data-f="timeSlot"]').inputValue(), "1");
@@ -596,7 +597,7 @@ async function run() {
     assert.equal(await reloadedFirstDetail.locator('[data-f="contact"]').inputValue(), "Texas Statewide");
     assert.equal(await reloadedFirstDetail.locator('[data-f="dmrRepeaterId"]').inputValue(), "314801");
     assert.equal(await reloadedFirstDetail.locator('[data-f="rxGroupList"]').inputValue(), "W5ETX TS1");
-    assert.equal(await reloadedFirstDetail.locator('[data-f="zoneName"]').inputValue(), "East TX DMR");
+    assert.equal(await reloadedFirstRow.locator('[data-f="zoneName"]').inputValue(), "East TX DMR");
     assert.equal(await reloadedFirstDetail.locator('[data-f="callsign"]').inputValue(), "W5ETX");
     assert.equal(await reloadedFirstDetail.locator('[data-f="bandwidth"]').inputValue(), "12.5KHz");
 
@@ -624,8 +625,15 @@ async function run() {
     await page.click("#btnNewTemplate");
     await page.fill("#tplEditId", "e2e_ux_template");
     await page.fill("#tplEditName", "E2E UX Template");
+    await page.fill("#tplDefaultZone", "ETX Skywarn");
+    await page.click("#btnTplApplyDefaultZone");
 
     const uxRow1 = page.locator("#tplEditorTbody tr.tpl-sheet-row").first();
+    assert.equal(
+      await uxRow1.locator('[data-f="zoneName"]').inputValue(),
+      "ETX Skywarn",
+      "Apply to All should populate row 1 Zone/Bank from template default",
+    );
     await uxRow1.locator('[data-f="name"]').fill("Tyler 2m");
     await uxRow1.locator('[data-f="rxFreq"]').fill("147.200");
     await uxRow1.locator('[data-f="rxFreq"]').blur();
@@ -640,13 +648,23 @@ async function run() {
     assert.equal(await uxRow1.locator('[data-f="toneVal"]').isDisabled(), false, "Tone Value dropdown should enable for Tone mode");
     await uxRow1.locator('[data-f="toneVal"]').selectOption("136.5");
 
-    // Click bottom "+ Add Channel Row" -> inherits Power (Mid), Tone Mode (Tone), Tone Value (136.5)
+    // Click bottom "+ Add Channel Row" -> inherits Power (Mid), Tone Mode (Tone), Tone Value (136.5),
+    // and highlights & focuses the newly added row
     await page.click("#btnTplAddRowBottom");
     assert.equal(await page.locator("#tplEditorTbody tr.tpl-sheet-row").count(), 2, "Bottom Add button should append row 2");
     const uxRow2 = page.locator("#tplEditorTbody tr.tpl-sheet-row").nth(1);
+    assert.ok(
+      await uxRow2.evaluate((el) => el.classList.contains("sheet-row-active")),
+      "Newly added template channel row should be highlighted as .sheet-row-active",
+    );
+    assert.ok(
+      await uxRow2.locator('[data-f="name"]').evaluate((el) => document.activeElement === el),
+      "Newly added template channel row should focus its Name input",
+    );
     assert.equal(await uxRow2.locator('[data-f="power"]').inputValue(), "Mid", "New row should inherit Power from previous row");
     assert.equal(await uxRow2.locator('[data-f="toneMode"]').inputValue(), "Tone", "New row should inherit Tone Mode from previous row");
     assert.equal(await uxRow2.locator('[data-f="toneVal"]').inputValue(), "136.5", "New row should inherit Tone Value from previous row");
+    assert.equal(await uxRow2.locator('[data-f="zoneName"]').inputValue(), "ETX Skywarn", "New row should inherit Zone/Bank from previous row");
 
     // Fill 70cm repeater frequency -> blur auto-sets + 5.000, switch to DCS dropdown, press Enter to create row 3
     await uxRow2.locator('[data-f="name"]').fill("Tyler UHF");
@@ -963,8 +981,36 @@ async function run() {
     // Inline Channel Editor on slot #1
     await page.click('#channelsTbody tr >> nth=0 >> [data-row-action="edit"]');
     await page.waitForSelector("#editChannelBackdrop:not(.hidden)");
+    // Verify Edit Channel Tone Value is a <select> dropdown and Zone/Bank uses the interactive Chip Picker
+    const editToneTag = await page.locator("#editChToneVal").evaluate((el) => el.tagName);
+    assert.equal(editToneTag, "SELECT", "Edit Channel Tone Value should be a <select> dropdown");
+    await page.fill("#editChZoneNewInput", "Travel TX");
+    await page.click("#btnEditChZoneAdd");
+    await page.fill("#editChZoneNewInput", "Calling");
+    await page.keyboard.press("Enter");
+    assert.equal(
+      await page.locator("#editChZoneChips .zone-chip").count(),
+      2,
+      "Edit Channel Zone/Bank chip picker should display 2 added chips without raw comma editing",
+    );
+    await page.click('#editChZoneChips [data-remove-zone="Calling"]');
+    assert.equal(
+      await page.locator("#editChZoneChips .zone-chip").count(),
+      1,
+      "Clicking × on a Zone/Bank chip should remove only that chip",
+    );
     await page.fill("#editChComment", "E2E Edited Channel Note");
     await page.click('#editChannelForm button[type="submit"]');
+    await page.waitForSelector("#editChannelBackdrop", { state: "hidden" });
+    // Re-open channel #1 to verify chip round-trip persistence
+    await page.click('#channelsTbody tr >> nth=0 >> [data-row-action="edit"]');
+    await page.waitForSelector("#editChannelBackdrop:not(.hidden)");
+    assert.equal(
+      await page.locator("#editChZoneName").inputValue(),
+      "Travel TX",
+      "Saved Zone/Bank chip should persist across reload",
+    );
+    await page.click('#editChannelBackdrop [data-close-modal="editChannelBackdrop"]');
     await page.waitForSelector("#editChannelBackdrop", { state: "hidden" });
 
     // Delete channel #1 and click Undo (Ctrl+Z / #btnUndoDelete)
@@ -1393,6 +1439,55 @@ async function run() {
       "8 enabled / 8 total",
       "Hotspot TG count pill should display 8 enabled / 8 total",
     );
+
+    // Verify Hotspot Talkgroup Builder sorting (TG ID ascending + Name ascending)
+    await page.selectOption("#dmrHsSortSelect", "tg_asc");
+    await page.waitForTimeout(80);
+    const tgIdsAsc = await page.locator("#dmrHsTgsTbody tr[data-hs-tg-row] .hs-tg-id").evaluateAll((els) =>
+      els.map((el) => Number(el.value)),
+    );
+    assert.deepEqual(
+      tgIdsAsc,
+      [...tgIdsAsc].sort((a, b) => a - b),
+      `Sort by TG ID ascending should order talkgroups low->high, got ${JSON.stringify(tgIdsAsc)}`,
+    );
+
+    // Verify manual Move Down / Move Up swaps rows and highlights the moved row
+    const firstBefore = tgIdsAsc[0];
+    const secondBefore = tgIdsAsc[1];
+    await page.locator("#dmrHsTgsTbody tr[data-hs-tg-row]").first().locator(".hs-tg-down").click();
+    await page.waitForTimeout(60);
+    const tgIdsAfterDown = await page.locator("#dmrHsTgsTbody tr[data-hs-tg-row] .hs-tg-id").evaluateAll((els) =>
+      els.map((el) => Number(el.value)),
+    );
+    assert.equal(tgIdsAfterDown[0], secondBefore, "Move Down should swap row 0 with row 1");
+    assert.equal(tgIdsAfterDown[1], firstBefore, "Move Down should place former row 0 at row 1");
+    assert.ok(
+      await page.locator("#dmrHsTgsTbody tr[data-hs-tg-row]").nth(1).evaluate((el) => el.classList.contains("sheet-row-active")),
+      "Moved hotspot talkgroup row should stay highlighted as .sheet-row-active",
+    );
+
+    // Verify bottom "+ Add Talkgroup" button appends a visible, highlighted, focused draft row (and Build ignores blank draft)
+    await page.click("#btnDmrHsAddRowBottom");
+    await page.waitForTimeout(60);
+    assert.equal(
+      await page.locator("#dmrHsTgsTbody tr[data-hs-tg-row]").count(),
+      9,
+      "Bottom + Add Talkgroup button should append a new row",
+    );
+    const hsLastRow = page.locator("#dmrHsTgsTbody tr[data-hs-tg-row]").last();
+    assert.ok(
+      await hsLastRow.evaluate((el) => el.classList.contains("sheet-row-active")),
+      "Newly added hotspot talkgroup row should be highlighted as .sheet-row-active",
+    );
+    assert.ok(
+      await hsLastRow.locator(".hs-tg-id").evaluate((el) => document.activeElement === el),
+      "Newly added hotspot talkgroup row should focus its TG ID input",
+    );
+    // Clean up blank draft row before build
+    await hsLastRow.locator(".hs-tg-del").click();
+    await page.waitForTimeout(60);
+
     await page.click("#btnDmrHsBuildApply");
     await page.waitForSelector("#dmrHotspotResultCard:not(.hidden)");
     const hsBuildSummary = (await page.locator("#dmrHotspotResultSummary").textContent()) || "";
