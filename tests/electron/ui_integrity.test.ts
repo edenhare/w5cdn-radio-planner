@@ -191,7 +191,8 @@ describe("UI Integrity & Offline Assets", () => {
       "prefHotspotCc",
       "prefHotspotPrefixes",
       "btnToggleDmrStudio",
-      "railDmrBadge",
+      "appBusyPill",
+      "channelBusyOverlay",
       "dmrStudioBackdrop",
       "dmrOverridesList",
       "dmrOverrideForm",
@@ -502,6 +503,7 @@ describe("UI Integrity & Offline Assets", () => {
 
   it("exposes Multi-File CPS Export Bundle editor controls and auto-ZIP export handling in Radio Editor & Export bar", () => {
     const html = fs.readFileSync(path.join(staticDir, "index.html"), "utf-8");
+    const css = fs.readFileSync(path.join(staticDir, "styles.css"), "utf-8");
     const appJs = fs.readFileSync(path.join(staticDir, "app.js"), "utf-8");
     for (const id of [
       "radCpsFilesSection",
@@ -529,6 +531,14 @@ describe("UI Integrity & Offline Assets", () => {
     expect(html).toContain('id="prefHotspotCallsign"');
     expect(html).toContain('id="dmrHsZoneName"');
     expect(html).toContain('id="dmrHsCallsign"');
+    expect(html).not.toContain('id="railRecipeBadge"');
+    expect(html).not.toContain('id="railTplBadge"');
+    expect(html).not.toContain('id="railRadioBadge"');
+    expect(html).not.toContain('id="railDmrBadge"');
+    expect(html).toContain('id="appBusyPill"');
+    expect(html).toContain('id="channelBusyOverlay"');
+    expect(css).toContain("body.app-busy");
+    expect(css).toContain("@keyframes rfWavePulse");
     expect(appJs).toContain("proximity_zone_grouping");
   });
 });

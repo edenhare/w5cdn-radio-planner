@@ -189,6 +189,49 @@
 
   const $ = (id) => document.getElementById(id);
 
+  // Reference-counted busy indicator (Radio Tower cursor + topbar pill + optional Channel List overlay)
+  const appBusyStack = [];
+  function renderAppBusyState() {
+    const active = appBusyStack.length > 0;
+    const top = active ? appBusyStack[appBusyStack.length - 1] : null;
+    document.body.classList.toggle("app-busy", active);
+    const pill = $("appBusyPill");
+    if (pill) {
+      pill.classList.toggle("hidden", !active);
+      if (active && $("appBusyText")) {
+        $("appBusyText").textContent = top.label;
+      }
+    }
+    const overlay = $("channelBusyOverlay");
+    const showOverlay = active && Boolean(top?.showChannelOverlay);
+    if (overlay) {
+      overlay.classList.toggle("hidden", !showOverlay);
+      if (showOverlay) {
+        if ($("channelBusyTitle")) $("channelBusyTitle").textContent = top.label;
+        if ($("channelBusyDetail")) {
+          $("channelBusyDetail").textContent = top.detail || "Compiling channels & updating workspace…";
+        }
+      }
+    }
+  }
+
+  async function withAppBusy(label, fn, opts = {}) {
+    const token = {
+      label: label || "Working…",
+      detail: opts.detail || "",
+      showChannelOverlay: opts.showChannelOverlay !== false,
+    };
+    appBusyStack.push(token);
+    renderAppBusyState();
+    try {
+      return await fn();
+    } finally {
+      const idx = appBusyStack.lastIndexOf(token);
+      if (idx >= 0) appBusyStack.splice(idx, 1);
+      renderAppBusyState();
+    }
+  }
+
   /**
    * Sanitizes panel layout (delegates to shared W5cdnDockEngine when loaded).
    * @param raw — raw input parameter.
@@ -1512,24 +1555,33 @@
     };
 
     try {
-      const result = await api("/api/plan/generate", {
-        method: "POST",
-        body: JSON.stringify(payload),
-      });
-      if (state.builderMode === "PROXIMITY_SEARCH" && payload.center_location) {
-        state.prefs.lastProximityLocation = payload.center_location;
-        try {
-          localStorage.setItem("rp_last_proximity_location", payload.center_location);
-        } catch {
-          // ignore
-        }
-      }
-      state.checkedSlots.clear();
-      state.selectedSlot = null;
-      state.channelFilter = "ALL";
-      state.bandFilter = "ALL";
-      renderActivePlan(result);
-      toast(result.message || "Plan assembled", "success");
+      await withAppBusy(
+        "Assembling channels from recipe…",
+        async () => {
+          const result = await api("/api/plan/generate", {
+            method: "POST",
+            body: JSON.stringify(payload),
+          });
+          if (state.builderMode === "PROXIMITY_SEARCH" && payload.center_location) {
+            state.prefs.lastProximityLocation = payload.center_location;
+            try {
+              localStorage.setItem("rp_last_proximity_location", payload.center_location);
+            } catch {
+              // ignore
+            }
+          }
+          state.checkedSlots.clear();
+          state.selectedSlot = null;
+          state.channelFilter = "ALL";
+          state.bandFilter = "ALL";
+          renderActivePlan(result);
+          toast(result.message || "Plan assembled", "success");
+        },
+        {
+          detail: "Querying repeaters, organizing zones & compiling memory list…",
+          showChannelOverlay: true,
+        },
+      );
     } catch (err) {
       toast(`Plan assembly failed: ${err.message}`, "error", err);
     } finally {
@@ -2348,22 +2400,31 @@
     const includeCalling = callingChk ? callingChk.checked : undefined;
 
     try {
-      const updated = await api("/api/codeplug/update", {
-        method: "POST",
-        body: JSON.stringify({
-          radio_id: radioId,
-          naming_format: namingFormat,
-          bands,
-          modes,
-          changed,
-          include_gmrs_std: includeGmrsStd,
-          ...(includeCalling !== undefined ? { include_calling: includeCalling } : {}),
-          radio_changed: radioChanged,
-        }),
-      });
-      state.checkedSlots.clear();
-      renderActivePlan(updated);
-      toast(updated.message || "Target radio updated", "success");
+      await withAppBusy(
+        "Updating channel list…",
+        async () => {
+          const updated = await api("/api/codeplug/update", {
+            method: "POST",
+            body: JSON.stringify({
+              radio_id: radioId,
+              naming_format: namingFormat,
+              bands,
+              modes,
+              changed,
+              include_gmrs_std: includeGmrsStd,
+              ...(includeCalling !== undefined ? { include_calling: includeCalling } : {}),
+              radio_changed: radioChanged,
+            }),
+          });
+          state.checkedSlots.clear();
+          renderActivePlan(updated);
+          toast(updated.message || "Target radio updated", "success");
+        },
+        {
+          detail: "Applying target radio limits, bands, modes & zone grouping…",
+          showChannelOverlay: true,
+        },
+      );
     } catch (err) {
       toast(`Update failed: ${err.message}`, "error");
     }
@@ -2410,23 +2471,32 @@
   async function expandDmrTalkgroups() {
     if (!state.activePlan) return;
     try {
-      const routeZone = ($("dmrRouteZoneOverride")?.value || "").trim();
-      const updated = await api("/api/codeplug/expand-dmr", {
-        method: "POST",
-        body: JSON.stringify(routeZone ? { dmr_zone: routeZone } : {}),
-      });
-      state.dmrArtifacts = updated.dmr_artifacts || updated.active_plan?.dmr_artifacts || null;
-      renderActivePlan(updated);
-      if (!$("dmrStudioBackdrop")?.classList.contains("hidden")) {
-        renderDmrArtifactsView();
-      }
-      toast(updated.message || "DMR talkgroups expanded", "success");
-      const fallbackCount = (state.dmrArtifacts?.resolutions || []).filter(
-        (r) => r.status === "UNVERIFIED_NON_BM" || r.source === "FALLBACK"
-      ).length;
-      if (fallbackCount > 0) {
-        openDmrFallbackDialog(state.dmrArtifacts);
-      }
+      await withAppBusy(
+        "Expanding DMR talkgroups…",
+        async () => {
+          const routeZone = ($("dmrRouteZoneOverride")?.value || "").trim();
+          const updated = await api("/api/codeplug/expand-dmr", {
+            method: "POST",
+            body: JSON.stringify(routeZone ? { dmr_zone: routeZone } : {}),
+          });
+          state.dmrArtifacts = updated.dmr_artifacts || updated.active_plan?.dmr_artifacts || null;
+          renderActivePlan(updated);
+          if (!$("dmrStudioBackdrop")?.classList.contains("hidden")) {
+            renderDmrArtifactsView();
+          }
+          toast(updated.message || "DMR talkgroups expanded", "success");
+          const fallbackCount = (state.dmrArtifacts?.resolutions || []).filter(
+            (r) => r.status === "UNVERIFIED_NON_BM" || r.source === "FALLBACK"
+          ).length;
+          if (fallbackCount > 0) {
+            openDmrFallbackDialog(state.dmrArtifacts);
+          }
+        },
+        {
+          detail: "Resolving BrandMeister, TGIF & saved profile talkgroups and RX groups…",
+          showChannelOverlay: true,
+        },
+      );
     } catch (err) {
       toast(`DMR expansion failed: ${err.message}`, "error", err);
     }
@@ -2438,9 +2508,18 @@
   async function expandDstarPresets() {
     if (!state.activePlan) return;
     try {
-      const updated = await api("/api/codeplug/expand-dstar", { method: "POST" });
-      renderActivePlan(updated);
-      toast(updated.message || "D-STAR presets expanded", "success");
+      await withAppBusy(
+        "Expanding D-STAR presets…",
+        async () => {
+          const updated = await api("/api/codeplug/expand-dstar", { method: "POST" });
+          renderActivePlan(updated);
+          toast(updated.message || "D-STAR presets expanded", "success");
+        },
+        {
+          detail: "Generating D-STAR reflector & command channels…",
+          showChannelOverlay: true,
+        },
+      );
     } catch (err) {
       toast(`D-STAR expansion failed: ${err.message}`, "error");
     }
@@ -3510,7 +3589,6 @@
       return `${r.name} ${r.filename} ${r.mode} ${r.description || ""}`.toLowerCase().includes(q);
     });
     $("recipeCountLabel").textContent = String(state.recipes.length);
-    $("railRecipeBadge").textContent = String(state.recipes.length);
 
     if (!filtered.length) {
       $("recipesList").innerHTML = `<div class="table-empty">No saved recipes match your search.</div>`;
@@ -3610,7 +3688,6 @@
   // Preset Templates Window & Inline Spreadsheet Editor
   // -------------------------------------------------------------------------
   function renderTemplatesPanel() {
-    $("railTplBadge").textContent = String(state.templates.length);
     if ($("tplWindowCountPill")) {
       $("tplWindowCountPill").textContent = `${state.templates.length} template${state.templates.length === 1 ? "" : "s"}`;
     }
@@ -4576,7 +4653,6 @@
    * Renders radios panel.
    */
   function renderRadiosPanel() {
-    $("railRadioBadge").textContent = String(state.radios.length);
     if ($("radioWindowCountPill")) {
       $("radioWindowCountPill").textContent = `${state.radios.length} radio${state.radios.length === 1 ? "" : "s"}`;
     }
@@ -5917,7 +5993,6 @@
 
   function updateDmrOverridesBadges() {
     const count = state.dmrOverrides.length;
-    if ($("railDmrBadge")) $("railDmrBadge").textContent = String(count);
     if ($("dmrOverridesCountPill")) {
       $("dmrOverridesCountPill").textContent = `${count} profile${count === 1 ? "" : "s"}`;
     }
@@ -8767,9 +8842,6 @@
         if (res.radios) state.radios = res.radios;
         if (res.templates) state.templates = res.templates;
         if (res.recipes) state.recipes = res.recipes;
-        if (typeof res.dmr_overrides_count === "number" && $("railDmrBadge")) {
-          $("railDmrBadge").textContent = String(res.dmr_overrides_count);
-        }
         if (res.dmr_overrides_file) state.dmrOverridesPath = res.dmr_overrides_file;
         renderTemplatesPanel();
         renderRadiosPanel();
@@ -9123,16 +9195,24 @@
       try {
         const hotspotZoneName = ($("dmrHsZoneName")?.value || "").trim();
         const hotspotCallsign = ($("dmrHsCallsign")?.value || "").trim().toUpperCase();
-        const res = await api("/api/dmr/hotspot-talkgroups/build", {
-          method: "POST",
-          body: JSON.stringify({
-            talkgroups: rows,
-            standalone: Boolean(standalone),
-            radio_id: $("targetRadioSelect")?.value || undefined,
-            hotspotZoneName,
-            hotspotCallsign,
-          }),
-        });
+        const res = await withAppBusy(
+          `Building ${hotspotZoneName || getHotspotZoneName()}…`,
+          () =>
+            api("/api/dmr/hotspot-talkgroups/build", {
+              method: "POST",
+              body: JSON.stringify({
+                talkgroups: rows,
+                standalone: Boolean(standalone),
+                radio_id: $("targetRadioSelect")?.value || undefined,
+                hotspotZoneName,
+                hotspotCallsign,
+              }),
+            }),
+          {
+            detail: "Compiling hotspot talkgroups, prefixes & RX groups…",
+            showChannelOverlay: true,
+          },
+        );
         if (res.preferences) state.prefs = { ...state.prefs, ...res.preferences };
         if ($("dmrHsZoneName")) delete $("dmrHsZoneName").dataset.userEdited;
         if ($("dmrHsCallsign")) delete $("dmrHsCallsign").dataset.userEdited;
@@ -9170,16 +9250,24 @@
       try {
         const hotspotZoneName = ($("dmrHsZoneName")?.value || "").trim();
         const hotspotCallsign = ($("dmrHsCallsign")?.value || "").trim().toUpperCase();
-        const res = await api("/api/dmr/sync-hotspot", {
-          method: "POST",
-          body: JSON.stringify({
-            network: $("dmrHsNetwork").value,
-            use_fallback_if_empty: Boolean($("dmrHsUseFallback")?.checked),
-            append: Boolean($("dmrHsAppend")?.checked),
-            hotspotZoneName,
-            hotspotCallsign,
-          }),
-        });
+        const res = await withAppBusy(
+          `Syncing ${hotspotZoneName || getHotspotZoneName()}…`,
+          () =>
+            api("/api/dmr/sync-hotspot", {
+              method: "POST",
+              body: JSON.stringify({
+                network: $("dmrHsNetwork").value,
+                use_fallback_if_empty: Boolean($("dmrHsUseFallback")?.checked),
+                append: Boolean($("dmrHsAppend")?.checked),
+                hotspotZoneName,
+                hotspotCallsign,
+              }),
+            }),
+          {
+            detail: "Fetching live static talkgroups from DMR network…",
+            showChannelOverlay: true,
+          },
+        );
         if (res.preferences) state.prefs = { ...state.prefs, ...res.preferences };
         if ($("dmrHsZoneName")) delete $("dmrHsZoneName").dataset.userEdited;
         if ($("dmrHsCallsign")) delete $("dmrHsCallsign").dataset.userEdited;
@@ -9378,7 +9466,7 @@
     try {
       await refreshSuiteAppSwitcher();
       const cfg = await api("/api/config");
-      state.appVersion = cfg.version || "0.8.16";
+      state.appVersion = cfg.version || "0.8.17";
       state.installMode = cfg.install_mode || "source";
       state.configDir = cfg.config_dir || "";
       if ($("rpVersionPill")) $("rpVersionPill").textContent = `v${state.appVersion}`;
@@ -9388,8 +9476,6 @@
       if (Array.isArray(cfg.cir_export_fields) && cfg.cir_export_fields.length) {
         state.cirExportFields = cfg.cir_export_fields;
       }
-      $("railRecipeBadge").textContent = String(cfg.recipes_count || 0);
-      if ($("railDmrBadge")) $("railDmrBadge").textContent = String(cfg.dmr_overrides_count || 0);
       if (cfg.dmr_overrides_file) state.dmrOverridesPath = cfg.dmr_overrides_file;
       if (cfg.preferences) applySavedPrefs(cfg.preferences);
       renderTemplatesPanel();

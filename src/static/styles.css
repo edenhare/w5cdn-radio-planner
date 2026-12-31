@@ -640,6 +640,7 @@ textarea.mono,
 }
 
 .topbar {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -650,6 +651,110 @@ textarea.mono,
   background: var(--bg-chrome);
   border-bottom: 1px solid var(--border);
   user-select: none;
+}
+
+/* Radio Tower Working / Busy Cursor & Animated RF Signal Indicators */
+body.app-busy,
+body.app-busy * {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Cg fill='none' stroke='%230b1220' stroke-width='3.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5.5 6.5a9.5 9.5 0 0 0 0 9M26.5 6.5a9.5 9.5 0 0 1 0 9'/%3E%3Cpath d='M9.5 8.5a5.5 5.5 0 0 0 0 5M22.5 8.5a5.5 5.5 0 0 1 0 5'/%3E%3Cpath d='M16 13L11.8 29M16 13L20.2 29M13.3 23.5h5.4M14.3 18.8h3.4M9.5 29h13'/%3E%3C/g%3E%3Cg fill='none' stroke='%2338bdf8' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5.5 6.5a9.5 9.5 0 0 0 0 9M26.5 6.5a9.5 9.5 0 0 1 0 9'/%3E%3Cpath d='M9.5 8.5a5.5 5.5 0 0 0 0 5M22.5 8.5a5.5 5.5 0 0 1 0 5'/%3E%3C/g%3E%3Cg fill='none' stroke='%23f8fafc' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M16 13L11.8 29M16 13L20.2 29M13.3 23.5h5.4M14.3 18.8h3.4M9.5 29h13'/%3E%3C/g%3E%3Ccircle cx='16' cy='11' r='2.5' fill='%2338bdf8' stroke='%230b1220' stroke-width='1.2'/%3E%3C/svg%3E") 16 11, progress !important;
+}
+
+body.app-busy .topbar::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: linear-gradient(90deg, transparent 0%, var(--accent-cyan) 35%, var(--accent-blue) 50%, var(--accent-cyan) 65%, transparent 100%);
+  background-size: 200% 100%;
+  animation: rfSweepBar 1.25s linear infinite;
+  pointer-events: none;
+  z-index: 6;
+}
+
+.app-busy-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px 4px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--accent-cyan);
+  background: var(--accent-cyan-bg);
+  color: var(--accent-cyan-text);
+  font-size: 0.82em;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  box-shadow: 0 0 14px color-mix(in srgb, var(--accent-cyan) 28%, transparent);
+  white-space: nowrap;
+}
+
+.app-busy-pill.hidden {
+  display: none !important;
+}
+
+.rf-tower-svg {
+  display: block;
+  flex-shrink: 0;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.rf-tower-sm {
+  width: 22px;
+  height: 22px;
+}
+
+.rf-tower-lg {
+  width: 56px;
+  height: 56px;
+}
+
+.rf-tower-mast {
+  stroke: var(--text-primary);
+  stroke-width: 2.1;
+}
+
+.rf-beacon {
+  fill: var(--accent-cyan);
+  animation: rfBeaconPulse 1.3s ease-in-out infinite;
+}
+
+.rf-wave {
+  stroke: var(--accent-cyan);
+  stroke-width: 2;
+  opacity: 0.15;
+  animation: rfWavePulse 1.5s ease-out infinite;
+}
+
+.rf-wave-1 { animation-delay: 0s; }
+.rf-wave-2 { animation-delay: 0.28s; }
+.rf-wave-3 { animation-delay: 0.56s; }
+
+@keyframes rfWavePulse {
+  0% { opacity: 0.15; }
+  30% { opacity: 1; }
+  100% { opacity: 0.12; }
+}
+
+@keyframes rfBeaconPulse {
+  0%, 100% { opacity: 0.7; }
+  50% { opacity: 1; }
+}
+
+@keyframes rfSweepBar {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rf-wave,
+  .rf-beacon,
+  body.app-busy .topbar::after {
+    animation: none !important;
+  }
+  .rf-wave { opacity: 0.85; }
 }
 
 .brand {
@@ -1135,24 +1240,6 @@ textarea.mono,
   stroke-width: 1.9;
   stroke-linecap: round;
   stroke-linejoin: round;
-}
-
-.rail-badge {
-  position: absolute;
-  top: 2px;
-  right: 4px;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: var(--accent-blue);
-  color: var(--text-on-accent);
-  font-family: var(--font-mono);
-  font-size: 0.78rem;
-  font-weight: 800;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
 }
 
 /* Left-Rail Slide-Out Drawer: Saved Recipes */
@@ -2354,12 +2441,63 @@ textarea.mono,
 }
 
 /* Codeplug Channel Memory Table */
+.table-stage-wrap {
+  position: relative;
+  flex: 1 1 180px;
+  min-height: 160px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .table-wrap {
   flex: 1 1 180px;
   min-height: 160px;
   min-width: 0;
   overflow: auto;
   background: var(--bg-app);
+}
+
+.channel-busy-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: color-mix(in srgb, var(--bg-app) 76%, transparent);
+  backdrop-filter: blur(3px);
+}
+
+.channel-busy-overlay.hidden {
+  display: none !important;
+}
+
+.channel-busy-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: 380px;
+  padding: 20px 28px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--accent-cyan);
+  background: var(--bg-panel);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35), 0 0 24px color-mix(in srgb, var(--accent-cyan) 18%, transparent);
+  text-align: center;
+}
+
+.channel-busy-title {
+  font-weight: 800;
+  font-size: 1.02em;
+  color: var(--text-primary);
+}
+
+.channel-busy-detail {
+  font-size: 0.84em;
+  color: var(--text-muted);
+  line-height: 1.4;
 }
 
 table.channels-table {
