@@ -53,8 +53,10 @@ import {
   syncHotspotChannels,
 } from "../../src/electron/main/engines/dmrPlanner";
 import {
+  applyProximityZoneGrouping,
   applyZoneBankRule,
   assignManualZoneBank,
+  computeProximityRingBounds,
   formatChannelZones,
   formatOverflowGroupName,
   getRadioZoneBankProfile,
@@ -5128,6 +5130,194 @@ overrides:
           { name: "Texas Statewide", contacts: ["Texas Statewide"] },
           { name: "North America", contacts: ["North America"] },
         ]);
+      }
+    });
+
+    it("supports custom Hotspot Zone Name and Hotspot Callsign across preferences, builder, fallback, and zone renaming", async () => {
+      const ws = new WebWorkspace({ baseDir: tmpDir, loadPersistedSession: false, offlineOnly: true });
+      const router = new ApiRouter(ws, "0.8.15");
+
+      // 1. Update Preferences with custom hotspotZoneName and hotspotCallsign
+      const prefRes = await router.handle({
+        method: "PUT",
+        pathname: "/api/preferences",
+        query: new URLSearchParams(),
+        bodyText: JSON.stringify({
+          hotspotZoneName: "W5CDN Shack",
+          hotspotCallsign: "w5cdn-hs",
+          autoIncludeHotspot: true,
+        }),
+      });
+      expect(prefRes.status).toBe(200);
+      const prefBody = JSON.parse(String(prefRes.body));
+      expect(prefBody.preferences.hotspotZoneName).toBe("W5CDN Shack");
+      expect(prefBody.preferences.hotspotCallsign).toBe("W5CDN-HS");
+
+      // Confirm persistence across workspace reload
+      const wsReloaded = new WebWorkspace({ baseDir: tmpDir, loadPersistedSession: false, offlineOnly: true });
+      expect(wsReloaded.prefsMgr.preferences.hotspotZoneName).toBe("W5CDN Shack");
+      expect(wsReloaded.prefsMgr.preferences.hotspotCallsign).toBe("W5CDN-HS");
+
+      // 2. Fallback hotspot builder uses custom zone & callsign
+      const fallbackChs = buildFallbackHotspotChannels({
+        zoneName: "W5CDN Shack",
+        callsign: "W5CDN-HS",
+      });
+      expect(fallbackChs.length).toBeGreaterThan(0);
+      expect(fallbackChs.every((c) => c.zoneName === "W5CDN Shack")).toBe(true);
+      expect(fallbackChs.every((c) => c.callsign === "W5CDN-HS")).toBe(true);
+
+      // 3. Standalone Hotspot Builder build uses custom zone & callsign
+      const router2 = new ApiRouter(wsReloaded, "0.8.15");
+      const buildRes = await router2.handle({
+        method: "POST",
+        pathname: "/api/dmr/hotspot-talkgroups/build",
+        query: new URLSearchParams(),
+        bodyText: JSON.stringify({
+          standalone: true,
+          radio_id: "anytone_atd890uv",
+          talkgroups: [
+            { tg: 3148, name: "Texas Statewide", network: "BrandMeister", ts: 2, call_type: "Group", enabled: true },
+            { tg: 9990, name: "Parrot", network: "BrandMeister", ts: 2, call_type: "Private", enabled: true },
+          ],
+        }),
+      });
+      expect(buildRes.status).toBe(200);
+      const built = JSON.parse(String(buildRes.body));
+      expect(built.hotspot_build.zone_name).toBe("W5CDN Shack");
+      expect(built.hotspot_build.callsign).toBe("W5CDN-HS");
+      expect(built.codeplug.name).toBe("W5CDN Shack");
+      expect(built.codeplug.channels).toHaveLength(2);
+      expect(built.codeplug.channels.every((c: { zoneName: string }) => c.zoneName === "W5CDN Shack")).toBe(true);
+      expect(built.codeplug.channels.every((c: { callsign: string }) => c.callsign === "W5CDN-HS")).toBe(true);
+
+      // 4. Renaming hotspot zone directly via Hotspot Builder replaces old hotspot channels without leaving duplicates
+      const renameRes = await router2.handle({
+        method: "POST",
+        pathname: "/api/dmr/hotspot-talkgroups/build",
+        query: new URLSearchParams(),
+        bodyText: JSON.stringify({
+          standalone: false,
+          hotspotZoneName: "OpenSpot 4",
+          hotspotCallsign: "W5CDN",
+          talkgroups: [
+            { tg: 3148, name: "Texas Statewide", network: "BrandMeister", ts: 2, call_type: "Group", enabled: true },
+          ],
+        }),
+      });
+      expect(renameRes.status).toBe(200);
+      const renamed = JSON.parse(String(renameRes.body));
+      expect(renamed.preferences.hotspotZoneName).toBe("OpenSpot 4");
+      expect(renamed.preferences.hotspotCallsign).toBe("W5CDN");
+      expect(renamed.hotspot_build.zone_name).toBe("OpenSpot 4");
+      expect(renamed.hotspot_build.callsign).toBe("W5CDN");
+      expect(renamed.codeplug.channels).toHaveLength(1);
+      expect(renamed.codeplug.channels[0].zoneName).toBe("OpenSpot 4");
+      expect(renamed.codeplug.channels[0].callsign).toBe("W5CDN");
+    });
+
+    it("separates Analog and DMR repeaters into distinct city zones alongside Proximity Rings while always isolating Hotspot in its own zone", () => {
+      const ws = new WebWorkspace({ baseDir: tmpDir, loadPersistedSession: false, offlineOnly: true });
+      const at890Spec = ws.radioMgr.getRadio("anytone_atd890uv")!;
+      const proxCtx = {
+        centerLat: 32.3513,
+        centerLon: -95.3011,
+        radiusMiles: 50,
+        rings: computeProximityRingBounds(50),
+      };
+
+      const mixedChannels: RadioChannel[] = [
+        createRadioChannel({
+          number: 1,
+          name: "Tyler FM",
+          callsign: "W5TYL",
+          rxFreq: 146.96,
+          txFreq: 146.36,
+          mode: "FM",
+          city: "Tyler",
+          state: "Texas",
+          lat: 32.35,
+          lon: -95.3,
+        }),
+        createRadioChannel({
+          number: 2,
+          name: "Tyler DMR",
+          callsign: "W5DMR",
+          rxFreq: 444.85,
+          txFreq: 449.85,
+          mode: "DMR",
+          colorCode: 1,
+          timeSlot: 1,
+          dmrId: "3148",
+          contact: "Texas Statewide",
+          city: "Tyler",
+          state: "Texas",
+          lat: 32.36,
+          lon: -95.31,
+        }),
+        createRadioChannel({
+          number: 3,
+          name: "Shreveport DMR",
+          callsign: "W5SHV",
+          rxFreq: 444.5,
+          txFreq: 449.5,
+          mode: "DMR",
+          colorCode: 2,
+          timeSlot: 1,
+          dmrId: "3122",
+          contact: "Louisiana",
+          city: "Shreveport",
+          state: "Louisiana",
+          lat: 32.525,
+          lon: -93.75,
+        }),
+        createRadioChannel({
+          number: 4,
+          name: "Texas Statewide",
+          callsign: "W5CDN-HS",
+          rxFreq: 438.8,
+          txFreq: 438.8,
+          mode: "DMR",
+          colorCode: 1,
+          timeSlot: 2,
+          dmrId: "3148",
+          contact: "Texas Statewide",
+          zoneName: "OpenSpot 4",
+          comment: "BrandMeister Hotspot 322490101 (simplex, Low) TG 3148 (Texas Statewide) TS2 [Group]",
+        }),
+      ];
+
+      // 1. BY_RING_AND_CITY_SPLIT_DMR puts Analog in Ring + "Tyler TX", DMR in Ring + "Tyler TX DMR" / "Shreveport DMR", and keeps Hotspot strictly in "OpenSpot 4"
+      const splitRingRes = applyProximityZoneGrouping(mixedChannels, "BY_RING_AND_CITY_SPLIT_DMR", {
+        radioSpec: at890Spec,
+        proximity: proxCtx,
+        hotspotZoneName: "OpenSpot 4",
+      });
+      const byNum = new Map(splitRingRes.channels.map((c) => [c.number, parseChannelZones(c.zoneName)]));
+      expect(byNum.get(1)).toEqual(["Ring 1 0-13mi", "Tyler TX"]);
+      expect(byNum.get(2)).toEqual(["Ring 1 0-13mi", "Tyler TX DMR"]);
+      expect(byNum.get(3)).toEqual(["Ring 4 38-50mi", "Shreveport DMR"]);
+      expect(byNum.get(4)).toEqual(["OpenSpot 4"]);
+
+      // 2. BY_CITY_SPLIT_DMR separates Analog and DMR city zones without rings while preserving Hotspot
+      const splitCityRes = applyProximityZoneGrouping(mixedChannels, "BY_CITY_SPLIT_DMR", {
+        radioSpec: at890Spec,
+        proximity: proxCtx,
+        hotspotZoneName: "OpenSpot 4",
+      });
+      expect(parseChannelZones(splitCityRes.channels[0].zoneName)).toEqual(["Tyler TX"]);
+      expect(parseChannelZones(splitCityRes.channels[1].zoneName)).toEqual(["Tyler TX DMR"]);
+      expect(parseChannelZones(splitCityRes.channels[2].zoneName)).toEqual(["Shreveport DMR"]);
+      expect(parseChannelZones(splitCityRes.channels[3].zoneName)).toEqual(["OpenSpot 4"]);
+
+      // 3. Every Zone/Bank Organizer rule keeps Hotspot isolated exclusively in its own zone
+      for (const rule of ["BY_BAND", "BY_MODE", "BY_BLOCK", "BY_LOCATION", "BY_LOCATION_SPLIT_DMR", "BY_NETWORK", "SINGLE"] as const) {
+        const res = applyZoneBankRule(mixedChannels, rule, {
+          radioSpec: at890Spec,
+          customName: "Trip",
+          hotspotZoneName: "OpenSpot 4",
+        });
+        expect(parseChannelZones(res.channels[3].zoneName)).toEqual(["OpenSpot 4"]);
       }
     });
   });

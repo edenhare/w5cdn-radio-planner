@@ -38,7 +38,7 @@
           <span class="brand-call">W5CDN</span>
           <span class="brand-title">RADIO PLANNER</span>
         </div>
-        <button type="button" class="app-version-pill mono" id="rpVersionPill" title="W5CDN RadioPlanner version — click to check for updates">v0.8.15</button>
+        <button type="button" class="app-version-pill mono" id="rpVersionPill" title="W5CDN RadioPlanner version — click to check for updates">v0.8.16</button>
         <button type="button" class="lookup-source-pill config-required hidden" id="lookupSourcePill" title="Click to configure QRZ XML credentials in Preferences">Configuration Required</button>
         <button type="button" class="lookup-source-pill update-available hidden" id="btnUpdateBanner" title="A newer version of W5CDN RadioPlanner is available — click to review and update">Update available</button>
       </div>
@@ -248,9 +248,11 @@
                           </div>
                           <div class="field" id="radialZoneGroupingWrap">
                             <label for="inProximityZoneGrouping">Zone / Bank Grouping</label>
-                            <select id="inProximityZoneGrouping" class="select select-sm" title="Group Proximity channels into both Distance Ring + City zones, Distance Ring only, or City only (combining analog &amp; digital channels)">
-                              <option value="BY_RING_AND_CITY" selected>By Distance Ring + City (Both)</option>
+                            <select id="inProximityZoneGrouping" class="select select-sm" title="Group Proximity channels into Distance Ring + City zones (with Analog and DMR separated or combined), Distance Ring only, or City only. Personal Hotspot always stays in its own zone.">
+                              <option value="BY_RING_AND_CITY_SPLIT_DMR" selected>By Distance Ring + City (Analog &amp; DMR Separate)</option>
+                              <option value="BY_RING_AND_CITY">By Distance Ring + City (Analog &amp; DMR Combined)</option>
                               <option value="BY_RING">By Distance Ring Only (Ring 1, Ring 2, ...)</option>
+                              <option value="BY_CITY_SPLIT_DMR">By City Only (Analog &amp; DMR Separate)</option>
                               <option value="BY_CITY">By City / Location Only (All Analog + Digital per City)</option>
                             </select>
                           </div>
@@ -1017,7 +1019,7 @@
                 <input type="checkbox" id="prefAutoExpandDmr" /> Automatically expand DMR talkgroups when assembling a plan (BrandMeister / Custom Profiles)
               </label>
               <label class="panel-toggle-switch">
-                <input type="checkbox" id="prefAutoIncludeHotspot" /> Automatically include Personal Hotspot (<code>My Hotspot</code> zone) when assembling DMR plans
+                <input type="checkbox" id="prefAutoIncludeHotspot" /> Automatically include Personal Hotspot (<code id="prefAutoIncludeHotspotZoneCode">My Hotspot</code> zone) when assembling DMR plans
               </label>
             </div>
 
@@ -1094,7 +1096,17 @@
                 <span class="pane-chevron" aria-hidden="true">▾</span>
               </summary>
               <div class="collapsible-pane-body" style="display:flex; flex-direction:column; gap:9px;">
-                <div class="mgr-card-sub">Single source of truth used by DMR Studio → Hotspot Sync to build your "My Hotspot" zone (uses the BrandMeister or TGIF DMR ID + ESSID configured above).</div>
+                <div class="mgr-card-sub">Single source of truth used by DMR Studio → Hotspot Builder &amp; Sync to build your Personal Hotspot zone (uses the BrandMeister or TGIF DMR ID + ESSID configured above).</div>
+                <div class="form-grid-2">
+                  <div class="field">
+                    <label for="prefHotspotZoneName">Hotspot Zone / Bank Name</label>
+                    <input type="text" id="prefHotspotZoneName" class="input mono" maxlength="32" placeholder="My Hotspot" />
+                  </div>
+                  <div class="field">
+                    <label for="prefHotspotCallsign">Hotspot Callsign (Optional)</label>
+                    <input type="text" id="prefHotspotCallsign" class="input mono" maxlength="16" placeholder="e.g. W5CDN or W5CDN-HS (blank = auto)" />
+                  </div>
+                </div>
                 <div class="form-grid-3">
                   <div class="field">
                     <label for="prefHotspotNetwork">Default Hotspot Network</label>
@@ -1337,7 +1349,7 @@
             <div class="system-card" id="updateSectionCard">
               <div class="plan-header-row">
                 <div class="plan-actions">
-                  <span class="pill pill-blue mono" id="updateVersionPill">v0.8.15</span>
+                  <span class="pill pill-blue mono" id="updateVersionPill">v0.8.16</span>
                 </div>
                 <div class="plan-actions">
                   <button type="button" class="btn btn-sm" id="btnCheckUpdate">Check for Updates</button>
@@ -2281,6 +2293,17 @@
 
               <div class="form-grid-2">
                 <div class="field">
+                  <label for="dmrHsZoneName">Hotspot Zone / Bank Name</label>
+                  <input type="text" id="dmrHsZoneName" class="input input-sm mono" maxlength="32" placeholder="My Hotspot" />
+                </div>
+                <div class="field">
+                  <label for="dmrHsCallsign">Hotspot Callsign (Optional)</label>
+                  <input type="text" id="dmrHsCallsign" class="input input-sm mono" maxlength="16" placeholder="e.g. W5CDN or W5CDN-HS (blank = auto)" />
+                </div>
+              </div>
+
+              <div class="form-grid-2">
+                <div class="field">
                   <label for="dmrHsNetwork">Network for Static TG Pull / Direct Sync</label>
                   <div class="plan-actions" style="flex-wrap:wrap; gap:6px;">
                     <select id="dmrHsNetwork" class="select select-sm" style="flex:1; min-width:170px;">
@@ -2301,7 +2324,7 @@
             <div class="system-card" style="display:flex; flex-direction:column; gap:8px;">
               <div class="plan-header-row" style="flex-wrap:wrap; gap:8px;">
                 <div class="plan-title-block">
-                  <span class="section-label">My Hotspot Talkgroups</span>
+                  <span class="section-label" id="dmrHsListTitle">My Hotspot Talkgroups</span>
                   <span class="pill pill-emerald mono" id="dmrHsTgCountPill">0 enabled</span>
                 </div>
                 <div class="plan-actions" style="flex-wrap:wrap; gap:6px;">
@@ -2365,7 +2388,7 @@
                   <input type="checkbox" id="dmrHsUseFallback" /> Use default talkgroups from Preferences if hotspot has 0 static TGs configured
                 </label>
                 <label class="panel-toggle-switch">
-                  <input type="checkbox" id="dmrHsAppend" checked /> Merge with other networks in "My Hotspot" (multi-network WPSD DMRGateway)
+                  <input type="checkbox" id="dmrHsAppend" checked /> <span id="dmrHsAppendLabelText">Merge with other networks in "My Hotspot" (multi-network WPSD DMRGateway)</span>
                 </label>
                 <div class="plan-actions">
                   <button type="submit" class="btn btn-xs" id="btnDmrSyncHotspot">⟳ Direct Live Sync → My Hotspot Zone</button>
@@ -2690,6 +2713,7 @@
                 <option value="BY_BLOCK">By Block / Type (Calling, Weather, Repeaters, Simplex)</option>
                 <option value="BY_RING">By Proximity Ring (Ring 1, Ring 2, ...)</option>
                 <option value="BY_LOCATION">By City / State (e.g. Tyler TX, Shreveport LA)</option>
+                <option value="BY_LOCATION_SPLIT_DMR">By City / State — Analog &amp; DMR Separate (e.g. Tyler TX, Tyler TX DMR)</option>
                 <option value="BY_REPEATER">By Repeater Callsign</option>
                 <option value="BY_NETWORK">By Network (BrandMeister, c-Bridge, D-STAR, Analog FM)</option>
                 <option value="SINGLE">Single Zone / Bank (Custom Name)</option>

@@ -868,14 +868,24 @@ export function validateRecipe(raw: Record<string, unknown>, sourceLabel?: strin
     const center = asString(p.center_location);
     const radius = p.radius_miles !== undefined ? asNumber(p.radius_miles) : 50.0;
     const rawGrouping = asString(p.zone_grouping ?? p.zoneGrouping).toUpperCase();
-    const zone_grouping: "BY_RING_AND_CITY" | "BY_CITY" | "BY_RING" | undefined =
-      rawGrouping === "BY_RING_AND_CITY" || rawGrouping === "BOTH" || rawGrouping === "RING_AND_CITY"
-        ? "BY_RING_AND_CITY"
-        : rawGrouping === "BY_CITY" || rawGrouping === "BY_LOCATION" || rawGrouping === "CITY"
-          ? "BY_CITY"
-          : rawGrouping === "BY_RING" || rawGrouping === "RING"
-            ? "BY_RING"
-            : undefined;
+    const zone_grouping:
+      | "BY_RING_AND_CITY_SPLIT_DMR"
+      | "BY_RING_AND_CITY"
+      | "BY_CITY_SPLIT_DMR"
+      | "BY_CITY"
+      | "BY_RING"
+      | undefined =
+      rawGrouping === "BY_RING_AND_CITY_SPLIT_DMR" || rawGrouping === "RING_AND_CITY_SPLIT_DMR"
+        ? "BY_RING_AND_CITY_SPLIT_DMR"
+        : rawGrouping === "BY_CITY_SPLIT_DMR" || rawGrouping === "CITY_SPLIT_DMR"
+          ? "BY_CITY_SPLIT_DMR"
+          : rawGrouping === "BY_RING_AND_CITY" || rawGrouping === "BOTH" || rawGrouping === "RING_AND_CITY"
+            ? "BY_RING_AND_CITY"
+            : rawGrouping === "BY_CITY" || rawGrouping === "BY_LOCATION" || rawGrouping === "CITY"
+              ? "BY_CITY"
+              : rawGrouping === "BY_RING" || rawGrouping === "RING"
+                ? "BY_RING"
+                : undefined;
     if (!center) issues.push("Field 'proximity.center_location' is required.");
     if (radius === null || radius <= 0) issues.push("Field 'proximity.radius_miles' must be > 0.");
     proximity = {
@@ -1057,6 +1067,8 @@ export function defaultUserPreferences(): UserPreferences {
     hotspotDmrId: null,
     bmHotspotDmrId: null,
     tgifHotspotDmrId: null,
+    hotspotZoneName: "My Hotspot",
+    hotspotCallsign: "",
     hotspotNetwork: "BRANDMEISTER",
     hotspotFreqMhz: 438.8,
     hotspotRxFreqMhz: 438.8,
@@ -1212,6 +1224,9 @@ export function normalizeUserPreferences(raw: Record<string, unknown>): UserPref
   const bmHotspotDmrId = asString(raw.bmHotspotDmrId ?? raw.hotspotDmrId ?? "") || null;
   const tgifHotspotDmrId = asString(raw.tgifHotspotDmrId ?? raw.hotspotDmrId ?? "") || null;
   const hotspotNetRaw = asString(raw.hotspotNetwork ?? base.hotspotNetwork).toUpperCase();
+  const hotspotZoneName =
+    asString(raw.hotspotZoneName ?? raw.hotspot_zone_name).slice(0, 32) || base.hotspotZoneName || "My Hotspot";
+  const hotspotCallsign = asString(raw.hotspotCallsign ?? raw.hotspot_callsign).toUpperCase().slice(0, 16);
   const hotspotNetwork: "BRANDMEISTER" | "TGIF" = hotspotNetRaw === "TGIF" ? "TGIF" : "BRANDMEISTER";
   const hsModeRaw = asString(raw.hotspotMode ?? base.hotspotMode).toLowerCase();
   const hotspotMode: "simplex" | "duplex" = hsModeRaw === "duplex" ? "duplex" : "simplex";
@@ -1312,6 +1327,8 @@ export function normalizeUserPreferences(raw: Record<string, unknown>): UserPref
     hotspotDmrId,
     bmHotspotDmrId,
     tgifHotspotDmrId,
+    hotspotZoneName,
+    hotspotCallsign,
     hotspotNetwork,
     hotspotFreqMhz,
     hotspotRxFreqMhz,

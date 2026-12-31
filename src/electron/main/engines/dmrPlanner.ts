@@ -129,6 +129,10 @@ export interface HotspotSyncOptions {
   /** Optional DMRGateway rewrite prefix for this network (or per-network map). */
   tgPrefix?: string | null;
   networkPrefixes?: Record<string, string>;
+  /** Optional custom Zone / Bank name for Personal Hotspot channels (defaults to "My Hotspot"). */
+  zoneName?: string | null;
+  /** Optional custom callsign for Personal Hotspot channels (defaults to HS<last4> / HOTSPOT when blank). */
+  callsign?: string | null;
   /** When true and hotspot has 0 static TGs configured, populate My Hotspot with default fallback TGs. */
   useFallbackIfEmpty?: boolean;
   defaultTalkgroupsSpec?: string;
@@ -179,12 +183,36 @@ export function normalizeSimplexHotspotSlot(_slot: number | null | undefined): 2
 }
 
 /**
- * Returns true if a channel belongs to the Personal Hotspot (`My Hotspot`),
+ * Resolves the Personal Hotspot Zone / Bank name, defaulting to `"My Hotspot"` when blank.
+ */
+export function resolveHotspotZoneName(zoneName?: string | null): string {
+  const clean = cleanSingleLine(zoneName, 32);
+  return clean || HOTSPOT_ZONE_NAME;
+}
+
+/**
+ * Resolves the Personal Hotspot callsign, falling back to `HS<last4>` or `"HOTSPOT"` when blank.
+ */
+export function resolveHotspotCallsign(callsign?: string | null, hotspotDmrId?: string | null): string {
+  const clean = cleanSingleLine(callsign, 16).toUpperCase();
+  if (clean) return clean;
+  const digits = String(hotspotDmrId || "").replace(/\D+/g, "");
+  return digits ? `HS${digits.slice(-4)}` : "HOTSPOT";
+}
+
+/**
+ * Returns true if a channel belongs to the Personal Hotspot (default `"My Hotspot"` or a custom hotspot zone),
  * even when assigned to multiple zones (e.g. `"My Hotspot; Local"`).
  */
-export function isHotspotChannel(ch: RadioChannel): boolean {
+export function isHotspotChannel(ch: RadioChannel, customZoneName?: string | null): boolean {
   const zones = parseChannelZones(ch.zoneName);
-  if (zones.some((z) => z.toLowerCase() === HOTSPOT_ZONE_NAME.toLowerCase())) {
+  const customZoneLow = cleanSingleLine(customZoneName, 32).toLowerCase();
+  if (
+    zones.some((z) => {
+      const zl = z.toLowerCase();
+      return zl === HOTSPOT_ZONE_NAME.toLowerCase() || (customZoneLow !== "" && zl === customZoneLow);
+    })
+  ) {
     return true;
   }
   const rxGrp = (ch.rxGroupList || "").toLowerCase();
@@ -914,6 +942,8 @@ export async function syncHotspotChannels(opts: HotspotSyncOptions): Promise<Hot
     Number.isFinite(opts.colorCode) && opts.colorCode >= 0 && opts.colorCode <= 15 ? Math.round(opts.colorCode) : 1;
   const primaryDmrId = opts.primaryDmrId ? cleanSingleLine(opts.primaryDmrId, 16) : null;
   const networkLabel = opts.network === "TGIF" ? "TGIF" : "BrandMeister";
+  const resolvedZoneName = resolveHotspotZoneName(opts.zoneName);
+  const resolvedCallsign = resolveHotspotCallsign(opts.callsign, cleanHotspotId);
 
   const talkgroups: DmrTalkgroupEntry[] = [];
 
@@ -1015,7 +1045,7 @@ export async function syncHotspotChannels(opts: HotspotSyncOptions): Promise<Hot
     return createRadioChannel({
       number: idx + 1,
       name: chName,
-      callsign: `HS${cleanHotspotId.slice(-4)}`,
+      callsign: resolvedCallsign,
       rxFreq,
       txFreq,
       offset,
@@ -1033,7 +1063,7 @@ export async function syncHotspotChannels(opts: HotspotSyncOptions): Promise<Hot
       dmrCallType: tg.call_type,
       dmrNetwork: networkLabel,
       rxGroupList: rxGroup,
-      zoneName: HOTSPOT_ZONE_NAME,
+      zoneName: resolvedZoneName,
       radioId: primaryDmrId,
       comment: `${networkLabel} Hotspot ${cleanHotspotId} (${mode}, ${power}) TG ${tg.tg} (${tg.name}) TS${tg.ts}`,
     });
@@ -1048,7 +1078,7 @@ export async function syncHotspotChannels(opts: HotspotSyncOptions): Promise<Hot
     hotspotDmrId: cleanHotspotId,
     mode,
     power,
-    zoneName: HOTSPOT_ZONE_NAME,
+    zoneName: resolvedZoneName,
     usedFallback,
     channels,
     contacts: artifacts.contacts,
@@ -1115,6 +1145,8 @@ export function buildFallbackHotspotChannels(opts: {
   tgPrefix?: string | null;
   networkPrefixes?: Record<string, string>;
   defaultTalkgroupsSpec?: string;
+  zoneName?: string | null;
+  callsign?: string | null;
 }): RadioChannel[] {
   const network: DmrHotspotNetwork = opts.network === "TGIF" ? "TGIF" : "BRANDMEISTER";
   const networkLabel = network === "TGIF" ? "TGIF" : "BrandMeister";
@@ -1133,6 +1165,8 @@ export function buildFallbackHotspotChannels(opts: {
   const colorCode = Number.isFinite(Number(opts.colorCode)) ? Math.max(0, Math.min(15, Math.round(Number(opts.colorCode)))) : 1;
   const cleanHotspotId = String(opts.hotspotDmrId || "").replace(/\D+/g, "");
   const primaryDmrId = opts.primaryDmrId ? cleanSingleLine(opts.primaryDmrId, 16) : null;
+  const resolvedZoneName = resolveHotspotZoneName(opts.zoneName);
+  const resolvedCallsign = resolveHotspotCallsign(opts.callsign, cleanHotspotId);
   const effectivePrefixes: Record<string, string> = { ...(opts.networkPrefixes || {}) };
   if (opts.tgPrefix && opts.tgPrefix.trim()) {
     effectivePrefixes[networkLabel] = opts.tgPrefix.trim();
@@ -1150,7 +1184,7 @@ export function buildFallbackHotspotChannels(opts: {
     return createRadioChannel({
       number: idx + 1,
       name: chName,
-      callsign: cleanHotspotId ? `HS${cleanHotspotId.slice(-4)}` : "HOTSPOT",
+      callsign: resolvedCallsign,
       rxFreq,
       txFreq,
       offset,
@@ -1168,7 +1202,7 @@ export function buildFallbackHotspotChannels(opts: {
       dmrCallType: tg.call_type,
       dmrNetwork: networkLabel,
       rxGroupList: rxGroup,
-      zoneName: HOTSPOT_ZONE_NAME,
+      zoneName: resolvedZoneName,
       radioId: primaryDmrId,
       comment: `${networkLabel} Hotspot${cleanHotspotId ? ` ${cleanHotspotId}` : ""} (${mode}, ${power}) TG ${tg.tg} (${tg.name}) TS${tg.ts} [Default TGs]`,
     });
@@ -1279,6 +1313,8 @@ export function buildCustomHotspotChannels(opts: {
   hotspotDmrId?: string | null;
   radioSpec?: TargetRadioSpec | null;
   networkPrefixes?: Record<string, string>;
+  zoneName?: string | null;
+  callsign?: string | null;
 }): RadioChannel[] {
   const enabledTgs = (opts.talkgroups || []).filter((t) => t && t.enabled !== false && Number(t.tg) >= 1);
   if (enabledTgs.length === 0) return [];
@@ -1301,6 +1337,7 @@ export function buildCustomHotspotChannels(opts: {
   const tgifId = String(opts.tgifHotspotDmrId || opts.hotspotDmrId || "").replace(/\D+/g, "");
   const genericId = String(opts.hotspotDmrId || bmId || tgifId || "").replace(/\D+/g, "");
   const prefixes: Record<string, string> = { ...(opts.networkPrefixes || {}) };
+  const resolvedZoneName = resolveHotspotZoneName(opts.zoneName);
 
   return enabledTgs.map((entry, idx) => {
     const netLabel = cleanSingleLine(entry.network || "BrandMeister", 32) || "BrandMeister";
@@ -1316,7 +1353,7 @@ export function buildCustomHotspotChannels(opts: {
     return createRadioChannel({
       number: idx + 1,
       name: chName,
-      callsign: hsId ? `HS${hsId.slice(-4)}` : "HOTSPOT",
+      callsign: resolveHotspotCallsign(opts.callsign, hsId),
       rxFreq,
       txFreq,
       offset,
@@ -1334,7 +1371,7 @@ export function buildCustomHotspotChannels(opts: {
       dmrCallType: callType,
       dmrNetwork: netLabel,
       rxGroupList: rxGroup,
-      zoneName: HOTSPOT_ZONE_NAME,
+      zoneName: resolvedZoneName,
       radioId: primaryDmrId,
       comment: `${netLabel} Hotspot${hsId ? ` ${hsId}` : ""} (${mode}, ${power}) TG ${dialedTg}${prefixNote} (${cleanName}) TS${effectiveTs} [${callType}]`,
     });
