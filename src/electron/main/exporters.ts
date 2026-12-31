@@ -34,9 +34,7 @@ import {
 } from "../shared/types";
 import { NameCondenser } from "./condenser";
 import {
-  HOTSPOT_RX_GROUP_NAME,
   buildDmrArtifactsFromChannels,
-  buildRxGroupListName,
   isSimplexHotspotChannel,
 } from "./engines/dmrPlanner";
 import { parseChannelZones } from "./engines/zonesBanks";
@@ -541,7 +539,7 @@ export function exportRtSystemsCsv(
       "Radio ID": ch.radioId || "1",
       "Color Code": ch.colorCode !== null ? ch.colorCode : 1,
       Slot: ch.timeSlot ? `Slot ${ch.timeSlot}` : "Slot 1",
-      "Rx Group List": ch.rxGroupList || "None",
+      "Rx Group List": resolveDmrRxGroupForChannel(ch, "Local 9"),
       "Tx Permit": "Always",
       "Scan List": "None",
       Squelch: "Normal",
@@ -625,6 +623,26 @@ export function exportGenericCsv(
   }
 
   return joinCsvLines(lines, resolveCsvLineEnding({ lineEnding: opts?.lineEnding, spec, formatType: "GENERIC_CSV" }));
+}
+
+/**
+ * Resolves the 1-to-1 RX Group List / Group List name for a DMR channel.
+ * Every Group Call talkgroup has a matching single-contact RX Group List with
+ * the exact same name as the talkgroup contact; Private Call channels (e.g.
+ * 9990 Parrot, 4000 Disconnect) and analog channels receive "None".
+ */
+function resolveDmrRxGroupForChannel(ch: RadioChannel, fallbackContact = "Local 9"): string {
+  const modeUp = (ch.mode || "").toUpperCase();
+  if (modeUp !== "DMR" && modeUp !== "DIGITAL" && ch.colorCode === null) return "None";
+  const rawTg = Number(ch.dmrId);
+  const isPrivate =
+    ch.dmrCallType === "Private" ||
+    (Number.isFinite(rawTg) && (Math.round(rawTg) === 9990 || Math.round(rawTg) === 4000));
+  if (isPrivate) return "None";
+  const contactName =
+    (ch.contact || "").trim() ||
+    (Number.isFinite(rawTg) && rawTg > 0 ? `TG ${Math.round(rawTg)}` : fallbackContact);
+  return contactName || "None";
 }
 
 /**
@@ -748,9 +766,11 @@ function resolveCirFieldValue(
     case "dmrCallType":
       raw = ch.dmrCallType === "Private" ? "Private Call" : ch.mode.toUpperCase() === "DMR" ? "Group Call" : "";
       break;
-    case "rxGroupList":
-      raw = ch.rxGroupList || "";
+    case "rxGroupList": {
+      const resolved = resolveDmrRxGroupForChannel(ch, "");
+      raw = resolved === "None" ? "" : resolved;
       break;
+    }
     case "zoneName":
       raw = parseChannelZones(ch.zoneName)[0] || "";
       break;
@@ -1304,7 +1324,7 @@ export function exportRtSystemsDmrMemoriesCsv(
       "Slot Suit": "Off",
       "Radio ID": resolvedRadioIdName,
       "Talk Group": isDmr ? rtSystemsSafeText(ch.contact || "Local 9") : "",
-      "Group List": isDmr ? rtSystemsSafeText(ch.rxGroupList || "None") : "None",
+      "Group List": isDmr ? rtSystemsSafeText(resolveDmrRxGroupForChannel(ch, "Local 9")) : "None",
       "DataACK Disable": "Off",
       "Call Confirmation": "Off",
       "SMS Confirmation": "Off",
@@ -1397,7 +1417,7 @@ export function exportBtechDmr6x2ChannelsCsv(
     const tgId = isDmr ? String(ch.dmrId || "9") : "0";
     const contactName = isDmr ? csvSafeCell(ch.contact || `TG ${tgId}`) : "";
     const callType = isDmr ? (ch.dmrCallType === "Private" ? "Private Call" : "Group Call") : "";
-    const rxGroup = isDmr ? csvSafeCell(ch.rxGroupList || "None") : "None";
+    const rxGroup = isDmr ? csvSafeCell(resolveDmrRxGroupForChannel(ch, `TG ${tgId}`)) : "None";
     const colorCode = isDmr && ch.colorCode !== null && ch.colorCode !== undefined ? String(ch.colorCode) : "1";
     const rawChRadioId = String(ch.radioId || "").replace(/\D+/g, "");
     const radioId = isDmr
@@ -1737,7 +1757,7 @@ export function exportOpenGd77ChannelsCsv(
         isDmr ? String(ch.colorCode ?? 1) : "None",
         isDmr ? String(ch.timeSlot ?? 1) : "None",
         isDmr ? csvSafeCell(ch.contact || "Local 9") : "None",
-        isDmr ? csvSafeCell(ch.rxGroupList || "None") : "None",
+        isDmr ? csvSafeCell(resolveDmrRxGroupForChannel(ch, "Local 9")) : "None",
         isDmr ? csvSafeCell(ch.radioId || "None") : "None",
         "Off",
         "Off",
@@ -1807,18 +1827,7 @@ export function exportDmrCpsBundle(
     const simplexHotspot = isSimplexHotspotChannel(ch);
     const ts: 1 | 2 = simplexHotspot ? 2 : ch.timeSlot === 2 ? 2 : 1;
     const canonicalContact = canonicalNameById.get(tgId) || ch.contact || (tgId === 9 ? "Local 9" : `TG ${tgId}`);
-    const candidateRxGroup =
-      simplexHotspot && (!ch.rxGroupList || /\bTS1$/i.test(ch.rxGroupList.trim()))
-        ? HOTSPOT_RX_GROUP_NAME
-        : ch.rxGroupList || buildRxGroupListName(ch.callsign || ch.zoneName || "DMR", ts);
-    const normalizedCandidateRxGroup = candidateRxGroup
-      .replace(/[\r\n\t]+/g, " ")
-      .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, 16)
-      .trim()
-      .toLowerCase();
-    const rxGroup = validRxGroupByLow.get(normalizedCandidateRxGroup) ?? null;
+    const rxGroup = validRxGroupByLow.get(canonicalContact.toLowerCase()) ?? null;
     return {
       ...ch,
       dmrId: String(tgId),

@@ -830,9 +830,10 @@ overrides:
 
       // Zones: 3 repeaters -> 3 zones
       expect(res.artifacts.zones.map((z) => z.name)).toEqual(["W5ETX 444.85", "W5KIL 443.40", "K5UNK 444.20"]);
-      // RX Group Lists per repeater/timeslot contain only Group Calls (Private Call 9990 Parrot excluded)
-      expect(res.artifacts.rxGroupLists.some((g) => g.name === "W5ETX TS1" && g.contacts.includes("Texas Statewide"))).toBe(true);
-      expect(res.artifacts.rxGroupLists.some((g) => g.name === "W5ETX TS2" && g.contacts.includes("Local 9"))).toBe(true);
+      // 1-to-1 RX Group Lists: every Group Call talkgroup has a matching RX Group List with the same name & only that 1 contact
+      expect(res.artifacts.rxGroupLists.some((g) => g.name === "Texas Statewide" && g.contacts.length === 1 && g.contacts[0] === "Texas Statewide")).toBe(true);
+      expect(res.artifacts.rxGroupLists.some((g) => g.name === "Local 9" && g.contacts.length === 1 && g.contacts[0] === "Local 9")).toBe(true);
+      expect(res.artifacts.rxGroupLists.every((g) => g.contacts.length === 1 && g.contacts[0] === g.name)).toBe(true);
       expect(res.artifacts.rxGroupLists.some((g) => g.contacts.includes("Parrot") || g.contacts.includes("Disconnect"))).toBe(false);
 
       // Summary table includes all 3 sources & UNVERIFIED_NON_BM manual review hint
@@ -902,7 +903,9 @@ overrides:
       expect(bmSync.channels.every((c) => c.timeSlot === 2)).toBe(true);
       expect(bmSync.channels.every((c) => c.rxFreq === 438.8 && c.txFreq === 438.8 && c.offset === 0)).toBe(true);
       expect(bmSync.channels.every((c) => c.zoneName === HOTSPOT_ZONE_NAME)).toBe(true);
-      expect(bmSync.channels.every((c) => c.rxGroupList === HOTSPOT_RX_GROUP_NAME)).toBe(true);
+      // 1-to-1 RX Group List: Group Call channel matches its talkgroup contact name; Private Call (Parrot 9990) has null
+      expect(bmSync.channels.find((c) => c.dmrId === "3148")?.rxGroupList).toBe("Texas Statewide");
+      expect(bmSync.channels.find((c) => c.dmrId === "9990")?.rxGroupList).toBeNull();
       expect(bmSync.contacts.find((c) => c.id === 9990)?.callType).toBe("Private");
 
       const tgifSync = await syncHotspotChannels({
@@ -1049,11 +1052,12 @@ overrides:
         }),
       ];
 
-      // RT Systems channel CSV reflects Private Call, Radio ID, and Rx Group List
+      // RT Systems channel CSV reflects Private Call, Radio ID, and 1-to-1 per-talkgroup Rx Group List
       const rtCsv = exportRtSystemsCsv(channels, spec);
       expect(rtCsv).toContain("Private Call");
       expect(rtCsv).toContain("3148001");
-      expect(rtCsv).toContain("W5ETX TS1");
+      expect(rtCsv).toContain("Slot 1,Texas Statewide,Tyler Texas");
+      expect(rtCsv).toContain("Slot 2,None,Tyler Parrot");
 
       // Custom CPS column mappings support all new DMR CIR fields
       const customSpec = makeDmrSpec({
@@ -1068,7 +1072,8 @@ overrides:
         ],
       });
       const customCsv = exportCustomCpsCsv(channels, customSpec);
-      expect(customCsv).toContain("Private Call,W5ETX TS2,W5ETX 444.85,3148001,314801");
+      expect(customCsv).toContain("Group Call,Texas Statewide,W5ETX 444.85,3148001,314801");
+      expect(customCsv).toContain("Private Call,,W5ETX 444.85,3148001,314801");
 
       // Linked BTECH CPS bundle
       const btechBundle = exportDmrCpsBundle(channels, spec, {
@@ -1096,7 +1101,7 @@ overrides:
       expect(tgFile.csvContent).toContain('"4000","Disconnect","Private Call"');
       expect(tgFile.csvContent).toContain('"9990","Parrot","Private Call"');
       const btechRxFile = btechBundle.files.find((f) => f.role === "rx_groups")!;
-      expect(btechRxFile.csvContent).toContain('"W5ETX TS1","Texas Statewide"');
+      expect(btechRxFile.csvContent).toContain('"Texas Statewide","Texas Statewide"');
       expect(btechRxFile.csvContent).not.toContain("Parrot");
       expect(btechRxFile.csvContent).not.toContain("Disconnect");
       const btechChFile = btechBundle.files.find((f) => f.role === "channels")!;
@@ -1110,7 +1115,8 @@ overrides:
       // OpenGD77 CPS bundle
       const ogdChannels = exportOpenGd77ChannelsCsv(channels, spec);
       expect(ogdChannels).toContain("Channel Number,Channel Name,Channel Type");
-      expect(ogdChannels).toContain("Tyler Parrot,Digital,444.85000,449.85000,12.5,1,2,Parrot,W5ETX TS2,3148001");
+      expect(ogdChannels).toContain("Tyler Texas,Digital,444.85000,449.85000,12.5,1,1,Texas Statewide,Texas Statewide,3148001");
+      expect(ogdChannels).toContain("Tyler Parrot,Digital,444.85000,449.85000,12.5,1,2,Parrot,None,3148001");
 
       const ogdBundle = exportDmrCpsBundle(channels, spec, { format: "OPENGD77" });
       expect(ogdBundle.files.map((f) => f.filename)).toEqual(["Channels.csv", "Contacts.csv", "TG_Lists.csv", "Zones.csv"]);
@@ -1118,7 +1124,7 @@ overrides:
       expect(ogdContactsCsv).toContain("Parrot,9990,Private,Disabled");
       expect(ogdContactsCsv).toContain("Disconnect,4000,Private,Disabled");
       const ogdTgListsCsv = ogdBundle.files.find((f) => f.filename === "TG_Lists.csv")!.csvContent;
-      expect(ogdTgListsCsv).toContain("W5ETX TS1,Texas Statewide");
+      expect(ogdTgListsCsv).toContain("Texas Statewide,Texas Statewide");
       expect(ogdTgListsCsv).not.toContain("Parrot");
       expect(ogdTgListsCsv).not.toContain("Disconnect");
       const ogdBundleChCsv = ogdBundle.files.find((f) => f.filename === "Channels.csv")!.csvContent;
@@ -2981,7 +2987,7 @@ overrides:
       expect(dmrTs1Row["Contact"]).toBe("Texas Statewide");
       expect(dmrTs1Row["Contact Call Type"]).toBe("Group Call");
       expect(dmrTs1Row["Busy channel Lock-Out/TX Permit"]).toBe("Same Color Code");
-      expect(dmrTs1Row["Receive Group List"]).toBe("W5DMR TS1");
+      expect(dmrTs1Row["Receive Group List"]).toBe("Texas Statewide");
       expect(dmrTs1Row["Extend Encryption Type"]).toBe("Normal Encryption");
       expect(dmrTs1Row["AES Digital Encryption"]).toBe("0");
       expect(dmrTs1Row["DigiAprsUpDate1"]).toBe("0");
@@ -2992,7 +2998,7 @@ overrides:
       expect(dmrTs2Row["Slot"]).toBe("2");
       expect(dmrTs2Row["Contact"]).toBe("Parrot");
       expect(dmrTs2Row["Contact Call Type"]).toBe("Private Call");
-      expect(dmrTs2Row["Receive Group List"]).toBe("W5DMR TS2");
+      expect(dmrTs2Row["Receive Group List"]).toBe("None");
 
       // Load btech_dmr6x2 radio config and verify declarative dmr.cpsFiles for all 8 BTECH DMR-6X2 Factory CPS CSVs
       const cpsSpec = ws.radioMgr.getRadio("btech_dmr6x2")!;
@@ -3057,7 +3063,7 @@ overrides:
       const rxCsv = fullBtechBundle.files.find((f) => f.role === "rx_groups")!.csvContent;
       const rxLines = rxCsv.trim().split("\r\n");
       expect(parseQuotedRow(rxLines[0])).toEqual([...BTECH_RX_GROUP_COLUMNS]);
-      expect(rxCsv).toContain('"1","W5DMR TS1","Texas Statewide"');
+      expect(rxCsv).toContain('"1","Texas Statewide","Texas Statewide"');
       // Private Call contacts (Parrot 9990, Disconnect 4000) are excluded from RX Group Lists
       expect(rxCsv).not.toContain("Parrot");
       expect(rxCsv).not.toContain("Disconnect");
@@ -3249,7 +3255,7 @@ overrides:
       expect(dmrRptRow["Repeater Slot"]).toBe("1");
       expect(dmrRptRow["Radio ID"]).toBe("W5CDN");
       expect(dmrRptRow["Talk Group"]).toBe("Texas Statewide");
-      expect(dmrRptRow["Group List"]).toBe("W5DMR TS1");
+      expect(dmrRptRow["Group List"]).toBe("Texas Statewide");
       expect(dmrRptRow["DMR Mode"]).toBe("Repeater");
 
       const hsRow = Object.fromEntries(memHdr.map((k, i) => [k, singleLines[3].split(",")[i]]));
@@ -3259,7 +3265,7 @@ overrides:
       expect(hsRow["Offset Frequency"]).toBe("");
       expect(hsRow["Repeater Slot"]).toBe("2");
       expect(hsRow["Talk Group"]).toBe("Parrot");
-      expect(hsRow["Group List"]).toBe("My Hotspot");
+      expect(hsRow["Group List"]).toBe("None");
       expect(hsRow["DMR Mode"]).toBe("Simplex");
       expect(hsRow["Tx Power"]).toBe("Low");
 
@@ -3309,7 +3315,7 @@ overrides:
       expect(tgCsv).toContain("3148,Texas Statewide,Group Call,Off,,,,,");
       expect(tgCsv).toContain("9990,Parrot,Private Call,Off,,,,,");
 
-      // Group Lists CSV (Name + Contact 1..Contact 32, capped at 32)
+      // Group Lists CSV (Name + Contact 1..Contact 32, 1-to-1 per-talkgroup RX Group List with identical name & 1 contact)
       const glCsv = rtBundle.files.find((f) => f.role === "rx_groups")!.csvContent;
       const glLines = glCsv.trim().split("\n");
       const glHdr = glLines[0].split(",");
@@ -3317,10 +3323,10 @@ overrides:
       expect(glHdr[0]).toBe("Name");
       expect(glHdr[1]).toBe("Contact 1");
       expect(glHdr[32]).toBe("Contact 32");
-      const bigGrpRow = glLines.find((l) => l.startsWith("BigGroup35,"))!;
-      expect(bigGrpRow.split(",").length).toBe(33);
-      expect(bigGrpRow).toContain("TG 40031");
-      expect(bigGrpRow).not.toContain("TG 40032");
+      const tg40031GrpRow = glLines.find((l) => l.startsWith("TG 40031,"))!;
+      expect(tg40031GrpRow.split(",").length).toBe(33);
+      expect(tg40031GrpRow.split(",").slice(0, 3)).toEqual(["TG 40031", "TG 40031", ""]);
+      expect(glLines.some((l) => l.startsWith("Texas Statewide,Texas Statewide,"))).toBe(true);
 
       // Memories CSV maps secondary numeric Radio ID to its Name in Radio ID CSV
       const memCsv = rtBundle.files.find((f) => f.role === "channels")!.csvContent;
@@ -3371,11 +3377,11 @@ overrides:
         radioSpec: rtSpec,
       });
       expect(sameFreqDuplexHs.every((c) => c.timeSlot === 2)).toBe(true);
-      expect(sameFreqDuplexHs.every((c) => c.rxGroupList === "My Hotspot TS2")).toBe(true);
+      expect(sameFreqDuplexHs.every((c) => c.rxGroupList === c.contact)).toBe(true);
 
       const staleTs1Hotspot = createRadioChannel({
         number: 1,
-        name: "HS Worldwide",
+        name: "Worldwide",
         callsign: "HS0101",
         rxFreq: 438.8,
         txFreq: 438.8,
@@ -3393,11 +3399,11 @@ overrides:
       expect(isHotspotChannel(staleTs1Hotspot)).toBe(true);
       expect(isSimplexHotspotChannel(staleTs1Hotspot)).toBe(true);
       const staleBundle = exportDmrCpsBundle([staleTs1Hotspot], rtSpec, { format: "RT_SYSTEMS" });
-      expect(staleBundle.files.find((f) => f.role === "rx_groups")!.csvContent).toContain("My Hotspot TS2");
+      expect(staleBundle.files.find((f) => f.role === "rx_groups")!.csvContent).toContain("Worldwide,Worldwide,");
       expect(staleBundle.files.find((f) => f.role === "rx_groups")!.csvContent).not.toContain("My Hotspot TS1");
-      expect(staleBundle.files.find((f) => f.role === "channels")!.csvContent).toContain(",2,My Radio,Worldwide,My Hotspot TS2,");
+      expect(staleBundle.files.find((f) => f.role === "channels")!.csvContent).toContain(",2,My Radio,Worldwide,Worldwide,");
 
-      // Case-insensitive Group List name deduplication (never emits duplicate Group List names differing only by case)
+      // 1-to-1 per-talkgroup Group Lists (every distinct Group Call talkgroup gets its own 1-contact RX Group List with matching name)
       const caseDupChannels = [
         createRadioChannel({
           number: 1,
@@ -3425,9 +3431,9 @@ overrides:
         }),
       ];
       const dedupBundle = exportDmrCpsBundle(caseDupChannels, rtSpec, { format: "RT_SYSTEMS" });
-      expect(dedupBundle.artifacts.rxGroupLists).toHaveLength(1);
-      expect(dedupBundle.artifacts.rxGroupLists[0].name).toBe("W5DMR TS1");
-      expect(dedupBundle.artifacts.rxGroupLists[0].contacts).toEqual(["Texas", "USA"]);
+      expect(dedupBundle.artifacts.rxGroupLists).toHaveLength(2);
+      expect(dedupBundle.artifacts.rxGroupLists[0]).toEqual({ name: "Texas", contacts: ["Texas"], contactIds: [3148] });
+      expect(dedupBundle.artifacts.rxGroupLists[1]).toEqual({ name: "USA", contacts: ["USA"], contactIds: [3100] });
 
       // 3. Router defaults to RT_SYSTEMS for btech_dmr6x2 and wires user prefs (callsign + primaryDmrId)
       const router = new ApiRouter(ws, "0.7.0");
@@ -3457,7 +3463,7 @@ overrides:
       });
       expect(rSingleRes.status).toBe(200);
       expect(String(rSingleRes.body)).toContain("Operating Mode,Bandwidth,Name");
-      expect(String(rSingleRes.body)).toContain(",W5CDN,Texas Statewide,W5DMR TS1,");
+      expect(String(rSingleRes.body)).toContain(",W5CDN,Texas Statewide,Texas Statewide,");
 
       // 4. Radio Editor POST /api/radios persists multi-file dmr.cpsFiles and custom bundle subsets drive ZIP contents
       expect(Object.keys(rtSpec.dmr?.cpsFiles || {})).toEqual(["radio_id", "talkgroups", "rx_groups", "channel", "zones"]);
@@ -3746,7 +3752,7 @@ overrides:
 
       const rxLines = bundle.files.find((f) => f.role === "rx_groups")!.csvContent.trim().split("\r\n");
       expect(rxLines[0]).toBe("No.,RX Group Name,Contact Members");
-      expect(rxLines).toContain("1,W5DMR TS1,Texas Statewide");
+      expect(rxLines).toContain("1,Texas Statewide,Texas Statewide");
       // Private Calls are excluded from rxgroups.csv, and Parrot channel's RX Group List falls back cleanly to None
       expect(rxLines.join("\n")).not.toContain("Parrot");
       expect(rxLines.join("\n")).not.toContain("Disconnect");
@@ -3764,7 +3770,7 @@ overrides:
       const dmrRow = Object.fromEntries(chCols.map((k, i) => [k, chLines[2].split(",")[i]]));
       expect(dmrRow["Channel Type"]).toBe("Digital");
       expect(dmrRow["TX Contact"]).toBe("Texas Statewide");
-      expect(dmrRow["RX Group List"]).toBe("W5DMR TS1");
+      expect(dmrRow["RX Group List"]).toBe("Texas Statewide");
       expect(dmrRow["Color Code"]).toBe("3");
       expect(dmrRow["Time Slot"]).toBe("Slot 1");
       expect(dmrRow["DMR ID"]).toBe("W5CDN");
@@ -3883,7 +3889,7 @@ overrides:
         "digital-contacts.csv",
       ]);
       const chCsv = bundle.files.find((f) => f.role === "channels")!.csvContent;
-      expect(chCsv).toContain("W5DMR TS1");
+      expect(chCsv).toContain("Texas Statewide,Texas Statewide");
       expect(chCsv).toContain("W5CDN");
 
       const dm32Zip = await JSZip.loadAsync(await createDmrCpsBundleZipBytes(bundle));
@@ -4194,11 +4200,11 @@ overrides:
       expect(tgLines.some((l) => l.includes('"4000","Disconnect","Private Call","None"'))).toBe(true);
       expect(tgLines.some((l) => l.includes('"9990","Parrot","Private Call","None"'))).toBe(true);
 
-      // 3. RX Groups (4 columns including Contact TG/DMR ID)
+      // 3. RX Groups (4 columns including Contact TG/DMR ID — 1-to-1 per talkgroup, deduplicated across repeater & hotspot)
       const rxLines = bundle.files.find((f) => f.role === "rx_groups")!.csvContent.trim().split("\r\n");
       expect(rxLines[0]).toBe('"No.","Group Name","Contact","Contact TG/DMR ID"');
-      expect(rxLines.some((l) => l.includes('"W5DMR TS1","Texas Statewide","3148"'))).toBe(true);
-      expect(rxLines.some((l) => l.includes('"Hotspot RX","Texas Statewide","3148"'))).toBe(true);
+      expect(rxLines).toHaveLength(2);
+      expect(rxLines[1]).toBe('"1","Texas Statewide","Texas Statewide","3148"');
 
       // 4. Channels (exact 77-column header verbatim from AT-D890UV CPS export)
       const chLines = bundle.files.find((f) => f.role === "channels")!.csvContent.trim().split("\r\n");
@@ -4222,7 +4228,7 @@ overrides:
       expect(rptByCol["RX Color Code"]).toBe("2");
       expect(rptByCol["txcc"]).toBe("2");
       expect(rptByCol["Slot"]).toBe("1");
-      expect(rptByCol["Receive Group List"]).toBe("W5DMR TS1");
+      expect(rptByCol["Receive Group List"]).toBe("Texas Statewide");
       expect(rptByCol["PTT Prohibit"]).toBe("Off");
       expect(rptByCol["AES Digital Encryption"]).toBe("Normal Encryption");
       expect(rptByCol["Custom CTCSS"]).toBe("251.1");
@@ -4390,7 +4396,7 @@ overrides:
       expect(rptByCol["Slot Suit"]).toBe("Off");
       expect(rptByCol["Radio ID"]).toBe("W5CDN");
       expect(rptByCol["Talk Group"]).toBe("Texas Statewide");
-      expect(rptByCol["Group List"]).toBe("W5DMR TS1");
+      expect(rptByCol["Group List"]).toBe("Texas Statewide");
       expect(rptByCol["Encryption"]).toBe("None");
       expect(rptByCol["DMR Mode"]).toBe("Repeater");
       expect(rptByCol["DMR CRC Ignore"]).toBe("Off");
@@ -4766,7 +4772,7 @@ overrides:
       expect(plan.dmr_artifacts).toBeTruthy();
       expect(plan.dmr_artifacts.contacts.some((c: { id: number }) => c.id === 3148)).toBe(true);
       expect(plan.dmr_artifacts.contacts.some((c: { id: number }) => c.id === 99)).toBe(true);
-      expect(plan.dmr_artifacts.rxGroupLists.some((g: { name: string }) => g.name === "W5ETX TS1")).toBe(true);
+      expect(plan.dmr_artifacts.rxGroupLists.some((g: { name: string; contacts: string[] }) => g.name === "Texas Statewide" && g.contacts.length === 1 && g.contacts[0] === "Texas Statewide")).toBe(true);
       expect(plan.dmr_artifacts.zones.some((z: { name: string }) => z.name === "East TX DMR")).toBe(true);
 
       // Manual Expand DMR must also preserve explicit custom template DMR channels
@@ -4893,9 +4899,11 @@ overrides:
       expect(simplexCh[1].name).toBe("TGIF Main");
       expect(simplexCh[0].timeSlot).toBe(2); // Simplex forces TS2 even when entry had TS1
       expect(simplexCh[0].dmrId).toBe("3148");
+      expect(simplexCh[0].rxGroupList).toBe("Texas Statewide");
       expect(simplexCh[1].dmrId).toBe("431665"); // TGIF prefix "4" applied automatically
-      expect(simplexCh[1].rxGroupList).toBe(HOTSPOT_RX_GROUP_NAME);
+      expect(simplexCh[1].rxGroupList).toBe("TGIF Main");
       expect(simplexCh[2].dmrCallType).toBe("Private");
+      expect(simplexCh[2].rxGroupList).toBeNull();
 
       const duplexCh = buildCustomHotspotChannels({
         talkgroups: parsed,
@@ -4906,7 +4914,7 @@ overrides:
         colorCode: 3,
       });
       expect(duplexCh[0].timeSlot).toBe(1);
-      expect(duplexCh[0].rxGroupList).toBe("My Hotspot TS1");
+      expect(duplexCh[0].rxGroupList).toBe("Texas Statewide");
       expect(duplexCh[0].offsetDir).toBe("-");
       expect(duplexCh[0].offset).toBe(5);
 
@@ -4999,6 +5007,128 @@ overrides:
       const myHsCh = genBody.codeplug.channels.filter((c: { zoneName: string }) => c.zoneName === HOTSPOT_ZONE_NAME);
       expect(myHsCh).toHaveLength(5);
       expect(myHsCh.some((c: { dmrId: string }) => c.dmrId === "431665")).toBe(true);
+    });
+
+    it("enforces 1-to-1 per-talkgroup RX Group Lists across single-file and multi-file RT Systems and CPS exports", () => {
+      const ws = new WebWorkspace({ baseDir: tmpDir, loadPersistedSession: false, offlineOnly: true });
+      const at890Spec = ws.radioMgr.getRadio("anytone_atd890uv")!;
+      const btechSpec = ws.radioMgr.getRadio("btech_dmr6x2")!;
+      const dm32Spec = ws.radioMgr.getRadio("baofeng_dm32uv")!;
+
+      // Mix of Group Call with blank rxGroupList, Group Call with legacy timeslot rxGroupList, and Private Call 9990
+      const channels: RadioChannel[] = [
+        createRadioChannel({
+          number: 1,
+          name: "W5DMR TX",
+          rxFreq: 444.85,
+          txFreq: 449.85,
+          mode: "DMR",
+          colorCode: 2,
+          timeSlot: 1,
+          dmrId: "3148",
+          contact: "Texas Statewide",
+          dmrCallType: "Group",
+          rxGroupList: null, // blank from template
+          zoneName: "East TX",
+        }),
+        createRadioChannel({
+          number: 2,
+          name: "W5DMR NA",
+          rxFreq: 444.85,
+          txFreq: 449.85,
+          mode: "DMR",
+          colorCode: 2,
+          timeSlot: 1,
+          dmrId: "93",
+          contact: "North America",
+          dmrCallType: "Group",
+          rxGroupList: "W5DMR TS1", // legacy timeslot RX group should be normalized 1:1
+          zoneName: "East TX",
+        }),
+        createRadioChannel({
+          number: 3,
+          name: "Parrot",
+          rxFreq: 438.8,
+          txFreq: 438.8,
+          mode: "DMR",
+          colorCode: 1,
+          timeSlot: 2,
+          dmrId: "9990",
+          contact: "Parrot",
+          dmrCallType: "Private",
+          rxGroupList: "My Hotspot TS2", // Private Call must emit None
+          zoneName: "My Hotspot",
+        }),
+      ];
+
+      // 1. Single-file RT Systems CSV (AT-D890UV & DMR-6X2)
+      for (const spec of [at890Spec, btechSpec]) {
+        const rtCsv = exportCodeplugCsv(channels, spec, "RT_SYSTEMS");
+        const lines = rtCsv.trim().split(/\r?\n/);
+        const header = lines[0].split(",");
+        const tgIdx = header.indexOf("Talk Group");
+        const grpIdx = header.indexOf("Group List");
+        expect(tgIdx).toBeGreaterThan(-1);
+        expect(grpIdx).toBeGreaterThan(-1);
+        const row1 = lines[1].split(",");
+        const row2 = lines[2].split(",");
+        const row3 = lines[3].split(",");
+        expect(row1[tgIdx]).toBe("Texas Statewide");
+        expect(row1[grpIdx]).toBe("Texas Statewide");
+        expect(row2[tgIdx]).toBe("North America");
+        expect(row2[grpIdx]).toBe("North America");
+        expect(row3[tgIdx]).toBe("Parrot");
+        expect(row3[grpIdx]).toBe("None");
+      }
+
+      // 2. Single-file Factory CPS CSV (AnyTone AT-D890UV & BTECH DMR-6X2)
+      for (const spec of [at890Spec, btechSpec]) {
+        const cpsCsv = exportCodeplugCsv(channels, spec, "VENDOR_CPS");
+        const lines = cpsCsv.trim().split(/\r?\n/);
+        const parseQ = (l: string) => l.replace(/^"/, "").replace(/"$/, "").split('","');
+        const header = parseQ(lines[0]);
+        const rxIdx = header.indexOf("Receive Group List");
+        expect(rxIdx).toBeGreaterThan(-1);
+        expect(parseQ(lines[1])[rxIdx]).toBe("Texas Statewide");
+        expect(parseQ(lines[2])[rxIdx]).toBe("North America");
+        expect(parseQ(lines[3])[rxIdx]).toBe("None");
+      }
+
+      // 3. Single-file Factory CPS CSV (Baofeng DM-32UV custom columnMappings)
+      const dm32Csv = exportCodeplugCsv(channels, dm32Spec, "VENDOR_CPS");
+      const dm32Lines = dm32Csv.trim().split(/\r?\n/);
+      const dm32Header = dm32Lines[0].split(",");
+      const dm32TxIdx = dm32Header.indexOf("TX Contact");
+      const dm32RxIdx = dm32Header.indexOf("RX Group List");
+      expect(dm32Lines[1].split(",")[dm32TxIdx]).toBe("Texas Statewide");
+      expect(dm32Lines[1].split(",")[dm32RxIdx]).toBe("Texas Statewide");
+      expect(dm32Lines[2].split(",")[dm32TxIdx]).toBe("North America");
+      expect(dm32Lines[2].split(",")[dm32RxIdx]).toBe("North America");
+      expect(dm32Lines[3].split(",")[dm32RxIdx]).toBe("None");
+
+      // 4. Single-file OpenGD77 CPS CSV
+      const ogCsv = exportOpenGd77ChannelsCsv(channels, btechSpec);
+      const ogLines = ogCsv.trim().split(/\r?\n/);
+      const ogHeader = ogLines[0].split(",");
+      const ogTgIdx = ogHeader.indexOf("TG List");
+      expect(ogLines[1].split(",")[ogTgIdx]).toBe("Texas Statewide");
+      expect(ogLines[2].split(",")[ogTgIdx]).toBe("North America");
+      expect(ogLines[3].split(",")[ogTgIdx]).toBe("None");
+
+      // 5. Multi-file bundles: RT Systems, AnyTone/BTECH/DM-32UV CPS, OpenGD77
+      for (const [spec, fmt] of [
+        [at890Spec, "RT_SYSTEMS"],
+        [btechSpec, "RT_SYSTEMS"],
+        [at890Spec, "BTECH_CPS"],
+        [dm32Spec, "BTECH_CPS"],
+        [btechSpec, "OPENGD77"],
+      ] as const) {
+        const bundle = exportDmrCpsBundle(channels, spec, { format: fmt });
+        expect(bundle.artifacts.rxGroupLists.map((g) => ({ name: g.name, contacts: g.contacts }))).toEqual([
+          { name: "Texas Statewide", contacts: ["Texas Statewide"] },
+          { name: "North America", contacts: ["North America"] },
+        ]);
+      }
     });
   });
 });

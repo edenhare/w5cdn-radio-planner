@@ -585,7 +585,6 @@ export function buildDmrArtifactsFromChannels(
 ): DmrCodeplugArtifacts {
   const contactById = new Map<number, DmrTalkgroupContact>();
   const rxGroupMap = new Map<string, { name: string; items: Array<{ name: string; id: number }> }>();
-  const rxGroupSeen = new Map<string, Set<string>>();
 
   const { channels: finalizedChannels, zones } = finalizeDmrZones(channels, radioSpec);
   let hasDmrChannels = false;
@@ -617,27 +616,20 @@ export function buildDmrArtifactsFromChannels(
       }
     }
 
-    // DMR RX Group Call Lists only accept Group Call contacts (exclude Private Calls like 9990 Parrot / 4000 Disconnect)
+    // DMR RX Group Call Lists only accept Group Call contacts (exclude Private Calls like 9990 Parrot / 4000 Disconnect).
+    // 1-to-1 per-talkgroup RX Group List model: every Group Call talkgroup gets a matching RX Group List
+    // with the exact same name containing only that single talkgroup contact.
     if (effectiveCallType === "Private") continue;
 
-    const simplexHotspot = isSimplexHotspotChannel(ch);
-    const ts: 1 | 2 = simplexHotspot ? 2 : ch.timeSlot === 2 ? 2 : 1;
-    const rawRxGroup =
-      simplexHotspot && (!ch.rxGroupList || /\bTS1$/i.test(ch.rxGroupList.trim()))
-        ? HOTSPOT_RX_GROUP_NAME
-        : ch.rxGroupList || buildRxGroupListName(ch.callsign || ch.zoneName || "DMR", ts);
-    const rxGroupName = cleanSingleLine(rawRxGroup, 16);
+    const rxGroupName = cleanSingleLine(canonicalContactName, 48);
     if (rxGroupName) {
       const rxGroupKey = rxGroupName.toLowerCase();
-      const seen = rxGroupSeen.get(rxGroupKey) ?? new Set<string>();
-      const entry = rxGroupMap.get(rxGroupKey) ?? { name: rxGroupName, items: [] };
-      const dedupKey = `${id}|${canonicalContactName.toLowerCase()}`;
-      if (!seen.has(dedupKey)) {
-        seen.add(dedupKey);
-        entry.items.push({ name: canonicalContactName, id });
+      if (!rxGroupMap.has(rxGroupKey)) {
+        rxGroupMap.set(rxGroupKey, {
+          name: rxGroupName,
+          items: [{ name: canonicalContactName, id }],
+        });
       }
-      rxGroupSeen.set(rxGroupKey, seen);
-      rxGroupMap.set(rxGroupKey, entry);
     }
   }
 
@@ -774,8 +766,11 @@ export async function expandDmrChannelsWithArtifacts(
   for (const ch of baseChannels) {
     if ((ch.mode || "").toUpperCase() !== "DMR" || isHotspotChannel(ch) || isExplicitCustomDmrChannel(ch)) {
       if (isSimplexHotspotChannel(ch)) {
-        const cleanRxGrp =
-          !ch.rxGroupList || /\bTS1$/i.test(ch.rxGroupList.trim()) ? HOTSPOT_RX_GROUP_NAME : ch.rxGroupList;
+        const rawTg = Number(ch.dmrId);
+        const tgId = Number.isFinite(rawTg) && rawTg > 0 ? Math.round(rawTg) : 9;
+        const callType = resolveTalkgroupCallType(tgId, ch.dmrCallType);
+        const contactName = cleanSingleLine(ch.contact || `TG ${tgId}`, 48) || `TG ${tgId}`;
+        const cleanRxGrp = callType === "Private" ? null : contactName;
         expanded.push({ ...ch, timeSlot: 2, rxGroupList: cleanRxGrp });
       } else if (isExplicitCustomDmrChannel(ch)) {
         expanded.push({
@@ -824,8 +819,9 @@ export async function expandDmrChannelsWithArtifacts(
             });
       assignedZones.add(rawZoneName);
 
-      const rxGroupName = buildRxGroupListName(resolved.callsign || rawZoneName, tg.ts);
-      usedRxGroups.add(rxGroupName);
+      const cleanTgName = cleanSingleLine(tg.name || `TG ${effectiveTgId}`, 48) || `TG ${effectiveTgId}`;
+      const rxGroupName = tg.call_type === "Private" ? null : cleanTgName;
+      if (rxGroupName) usedRxGroups.add(rxGroupName);
       const baseLabel = (ch.city || resolved.callsign || ch.name || "DMR").slice(0, 8).trim();
       const rawName = `${baseLabel} ${tg.name.slice(0, 7)}`.trim();
       const chName = opts.radioSpec ? NameCondenser.condense(rawName, opts.radioSpec, false) : rawName;
@@ -1015,7 +1011,7 @@ export async function syncHotspotChannels(opts: HotspotSyncOptions): Promise<Hot
   const channels: RadioChannel[] = talkgroups.map((tg, idx) => {
     const rawName = cleanSingleLine(tg.name || `TG ${tg.tg}`, 48) || `TG ${tg.tg}`;
     const chName = opts.radioSpec ? NameCondenser.condense(rawName, opts.radioSpec, false) : rawName;
-    const rxGroup = isSimplexRf ? HOTSPOT_RX_GROUP_NAME : `My Hotspot TS${tg.ts}`.slice(0, 16);
+    const rxGroup = tg.call_type === "Private" ? null : rawName;
     return createRadioChannel({
       number: idx + 1,
       name: chName,
@@ -1150,7 +1146,7 @@ export function buildFallbackHotspotChannels(opts: {
   return fallbackTgs.map((tg, idx) => {
     const rawName = cleanSingleLine(tg.name || `TG ${tg.tg}`, 48) || `TG ${tg.tg}`;
     const chName = opts.radioSpec ? NameCondenser.condense(rawName, opts.radioSpec, false) : rawName;
-    const rxGroup = isSimplexRf ? HOTSPOT_RX_GROUP_NAME : `My Hotspot TS${tg.ts}`.slice(0, 16);
+    const rxGroup = tg.call_type === "Private" ? null : rawName;
     return createRadioChannel({
       number: idx + 1,
       name: chName,
@@ -1314,7 +1310,7 @@ export function buildCustomHotspotChannels(opts: {
     const cleanName = cleanSingleLine(entry.name || `TG ${entry.tg}`, 48) || `TG ${entry.tg}`;
     const chName = opts.radioSpec ? NameCondenser.condense(cleanName, opts.radioSpec, false) : cleanName;
     const hsId = netLabel.toLowerCase() === "tgif" ? tgifId || genericId : bmId || genericId;
-    const rxGroup = isSimplexRf ? HOTSPOT_RX_GROUP_NAME : `My Hotspot TS${effectiveTs}`.slice(0, 16);
+    const rxGroup = callType === "Private" ? null : cleanName;
     const prefixNote = dialedTg !== Math.round(entry.tg) ? ` (base TG ${Math.round(entry.tg)})` : "";
 
     return createRadioChannel({

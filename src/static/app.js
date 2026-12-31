@@ -3850,40 +3850,34 @@
   }
 
   /**
-   * Updates Template Editor Zone/Bank labels, column header, and row input constraints to match
-   * the currently selected radio hardware profile.
+   * Updates Template Editor Zone/Bank labels so templates remain clearly radio-agnostic
+   * across any Zone- or Bank-enabled radio.
    */
   function syncTemplateEditorZoneLabels() {
-    const prof = getActiveTemplateZoneBankProfile();
     const colHeader = $("tplZoneColHeader");
     const defaultLabel = $("tplDefaultZoneLabel");
     const defaultInput = $("tplDefaultZone");
     const applyBtn = $("btnTplApplyDefaultZone");
-    const displayLabel = prof.supportsZonesOrBanks ? prof.label : "Zone / Bank";
 
     if (colHeader) {
-      colHeader.textContent = displayLabel;
-      colHeader.title = prof.supportsZonesOrBanks
-        ? `${prof.label} name for ${prof.radioLabel || "selected radio"} (max ${prof.maxNameLength} chars)`
-        : `${prof.radioLabel || "Selected radio"} does not use Zones/Banks; saved for Zone/Bank radios`;
+      colHeader.textContent = "Zone / Bank";
+      colHeader.title = "Zone or Bank name — applies to any Zone/Bank-enabled radio";
     }
     if (defaultLabel) {
-      defaultLabel.textContent = prof.supportsZonesOrBanks
-        ? `Default ${prof.label} (Optional — ${prof.radioLabel || "active radio"}, max ${prof.maxNameLength} chars)`
-        : `Default Zone / Bank (Optional — saved for Zone/Bank radios)`;
+      defaultLabel.textContent = "Default Zone / Bank (Optional — applies to any Zone/Bank-enabled radio)";
     }
     if (defaultInput) {
-      defaultInput.maxLength = Math.max(16, prof.maxNameLength * 2);
-      defaultInput.placeholder = prof.kind === "bank" && prof.supportsZonesOrBanks ? "e.g. Bank 1 or Calling" : "e.g. East TX Skywarn";
+      defaultInput.maxLength = 32;
+      defaultInput.placeholder = "e.g. East TX Skywarn";
     }
     if (applyBtn) {
-      applyBtn.title = `Apply this ${displayLabel} to all channel rows`;
+      applyBtn.title = "Apply this Zone / Bank to all channel rows";
     }
     $("tplEditorTbody")
       ?.querySelectorAll('input[data-f="zoneName"]')
       .forEach((inp) => {
-        inp.placeholder = displayLabel;
-        inp.maxLength = Math.max(16, prof.maxNameLength * 2);
+        inp.placeholder = "Zone / Bank";
+        inp.maxLength = 32;
       });
   }
 
@@ -4189,7 +4183,7 @@
             ${toneValOptionsHtml}
           </select>
         </td>
-        <td><input type="text" class="input input-sm mono" data-f="zoneName" list="activeZoneBankDatalist" maxlength="${Math.max(16, getActiveTemplateZoneBankProfile().maxNameLength * 2)}" value="${escHtml(ch.zoneName || "")}" placeholder="${escHtml(getActiveTemplateZoneBankProfile().supportsZonesOrBanks ? getActiveTemplateZoneBankProfile().label : "Zone / Bank")}" /></td>
+        <td><input type="text" class="input input-sm mono" data-f="zoneName" list="activeZoneBankDatalist" maxlength="32" value="${escHtml(ch.zoneName || "")}" placeholder="Zone / Bank" /></td>
         <td><input type="text" class="input input-sm" data-f="comment" value="${escHtml(ch.comment || "")}" /></td>
         <td><button type="button" class="btn btn-danger btn-xs" data-tpl-row="del" title="Remove row">✕</button></td>
       </tr>
@@ -4233,7 +4227,7 @@
               </div>
               <div class="tpl-detail-field tpl-detail-dmr-only${isDmr ? "" : " hidden"}">
                 <label>RX Group List</label>
-                <input type="text" class="input input-sm" data-f="rxGroupList" value="${escHtml(ch.rxGroupList || "")}" placeholder="e.g. W5ETX TS1" />
+                <input type="text" class="input input-sm" data-f="rxGroupList" value="${escHtml(ch.rxGroupList || "")}" placeholder="Auto (matches Talkgroup)" />
               </div>
               <div class="tpl-detail-field tpl-detail-dv-only${isDv ? "" : " hidden"}">
                 <label>D-STAR URCALL</label>
@@ -7818,7 +7812,6 @@
 
     $("btnTplApplyDefaultZone")?.addEventListener("click", () => {
       const val = ($("tplDefaultZone")?.value || "").trim();
-      const prof = getActiveTemplateZoneBankProfile();
       const rows = Array.from($("tplEditorTbody")?.querySelectorAll("tr.tpl-sheet-row") || []);
       let count = 0;
       for (const tr of rows) {
@@ -7830,8 +7823,8 @@
       }
       toast(
         val
-          ? `Applied ${prof.label} '${val}' to ${count} channel row${count === 1 ? "" : "s"}`
-          : `Cleared ${prof.label} on ${count} channel row${count === 1 ? "" : "s"}`,
+          ? `Applied Zone / Bank '${val}' to ${count} channel row${count === 1 ? "" : "s"}`
+          : `Cleared Zone / Bank on ${count} channel row${count === 1 ? "" : "s"}`,
         "info",
       );
     });
@@ -9295,7 +9288,7 @@
     try {
       await refreshSuiteAppSwitcher();
       const cfg = await api("/api/config");
-      state.appVersion = cfg.version || "0.8.14";
+      state.appVersion = cfg.version || "0.8.15";
       state.installMode = cfg.install_mode || "source";
       state.configDir = cfg.config_dir || "";
       if ($("rpVersionPill")) $("rpVersionPill").textContent = `v${state.appVersion}`;

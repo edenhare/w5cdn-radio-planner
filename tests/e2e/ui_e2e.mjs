@@ -625,6 +625,11 @@ async function run() {
     await page.click("#btnNewTemplate");
     await page.fill("#tplEditId", "e2e_ux_template");
     await page.fill("#tplEditName", "E2E UX Template");
+    const defaultZoneLabelTxt = (await page.locator("#tplDefaultZoneLabel").textContent()) || "";
+    assert.ok(
+      defaultZoneLabelTxt.includes("applies to any Zone/Bank-enabled radio"),
+      `Template Default Zone label should be radio-agnostic, got: ${defaultZoneLabelTxt}`,
+    );
     await page.fill("#tplDefaultZone", "ETX Skywarn");
     await page.click("#btnTplApplyDefaultZone");
 
