@@ -1512,6 +1512,26 @@ async function run() {
     await page.click('#dmrStudioBackdrop [data-close-modal="dmrStudioBackdrop"]');
     await page.waitForSelector("#dmrStudioBackdrop", { state: "hidden" });
 
+    // 16. Verify left-rail notification-style badges are removed and busy indicators cleanly reset
+    assert.equal(
+      await page.locator(".nav-rail .rail-badge").count(),
+      0,
+      "Left navigation rail should have no notification-style count badges",
+    );
+    assert.ok(
+      await page.locator("#appBusyPill.hidden").count(),
+      "Topbar busy pill should be hidden when idle",
+    );
+    assert.ok(
+      await page.locator("#channelBusyOverlay.hidden").count(),
+      "Channel busy overlay should be hidden when idle",
+    );
+    assert.equal(
+      await page.evaluate(() => document.body.classList.contains("app-busy")),
+      false,
+      "body.app-busy should be cleared after async work finishes",
+    );
+
     console.log(
       `PLAYWRIGHT_E2E_OK rows=${rowCount} theme=${activeTheme} checkedIds=${uiAudit.checkedIds} interactive=${uiAudit.interactiveCount}`
     );

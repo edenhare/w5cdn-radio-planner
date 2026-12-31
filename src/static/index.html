@@ -38,9 +38,21 @@
           <span class="brand-call">W5CDN</span>
           <span class="brand-title">RADIO PLANNER</span>
         </div>
-        <button type="button" class="app-version-pill mono" id="rpVersionPill" title="W5CDN RadioPlanner version — click to check for updates">v0.8.16</button>
+        <button type="button" class="app-version-pill mono" id="rpVersionPill" title="W5CDN RadioPlanner version — click to check for updates">v0.8.17</button>
         <button type="button" class="lookup-source-pill config-required hidden" id="lookupSourcePill" title="Click to configure QRZ XML credentials in Preferences">Configuration Required</button>
         <button type="button" class="lookup-source-pill update-available hidden" id="btnUpdateBanner" title="A newer version of W5CDN RadioPlanner is available — click to review and update">Update available</button>
+      </div>
+
+      <!-- Live Radio Tower Activity Indicator (visible while assembling channels or fetching network data) -->
+      <div class="app-busy-pill hidden" id="appBusyPill" role="status" aria-live="polite" aria-atomic="true">
+        <svg class="rf-tower-svg rf-tower-sm" viewBox="0 0 36 36" aria-hidden="true">
+          <path class="rf-wave rf-wave-3" d="M7.5 7.5a12.5 12.5 0 0 0 0 13M28.5 7.5a12.5 12.5 0 0 1 0 13" />
+          <path class="rf-wave rf-wave-2" d="M11 10a8.2 8.2 0 0 0 0 8M25 10a8.2 8.2 0 0 1 0 8" />
+          <path class="rf-wave rf-wave-1" d="M14.2 12a4.3 4.3 0 0 0 0 4M21.8 12a4.3 4.3 0 0 1 0 4" />
+          <circle class="rf-beacon" cx="18" cy="14" r="2.2" />
+          <path class="rf-tower-mast" d="M18 16.2L13.5 31M18 16.2L22.5 31M14.9 26.2h6.2M16 21.8h4M11 31h14" />
+        </svg>
+        <span class="app-busy-text" id="appBusyText">Assembling channels…</span>
       </div>
 
       <div class="topbar-right">
@@ -71,7 +83,6 @@
           <button type="button" class="rail-btn" id="btnToggleRecipes" title="Saved Configuration Recipes (Alt+S)">
             <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
             <span class="rail-label">Recipes</span>
-            <span class="rail-badge" id="railRecipeBadge">0</span>
           </button>
           <button type="button" class="rail-btn" id="btnToggleBuilder" title="Toggle Plan Builder Panel (Alt+B)">
             <svg viewBox="0 0 24 24"><path d="M4 5h16v4H4zM4 12h10v7H4zM17 12h3v7h-3z"/></svg>
@@ -88,17 +99,14 @@
           <button type="button" class="rail-btn" id="btnToggleTemplates" title="Open Preset Templates Window (Alt+T)">
             <svg viewBox="0 0 24 24"><path d="M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>
             <span class="rail-label">Templates</span>
-            <span class="rail-badge" id="railTplBadge">0</span>
           </button>
           <button type="button" class="rail-btn" id="btnToggleRadios" title="Open Radios &amp; Hardware Specs Window (Alt+R)">
             <svg viewBox="0 0 24 24"><rect x="6" y="7" width="12" height="14" rx="2"/><path d="M9 7V3M10 11h4M10 15h4"/></svg>
             <span class="rail-label">Radios</span>
-            <span class="rail-badge" id="railRadioBadge">0</span>
           </button>
           <button type="button" class="rail-btn" id="btnToggleDmrStudio" title="Open DMR Studio: Local Repeater Overrides, Contacts/Zones, CPS Export &amp; Hotspot Sync (Alt+D)">
             <svg viewBox="0 0 24 24"><path d="M5 12a7 7 0 0 1 14 0"/><path d="M8.5 12a3.5 3.5 0 0 1 7 0"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><path d="M12 13.5V20M9 20h6"/></svg>
             <span class="rail-label">DMR</span>
-            <span class="rail-badge" id="railDmrBadge">0</span>
           </button>
           <button type="button" class="rail-btn" id="btnRailPanels" title="Configure Panels &amp; Dock Positions (Alt+L)">
             <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
@@ -433,31 +441,47 @@
               </section>
 
               <!-- Codeplug Channel Memory Table -->
-              <section class="table-wrap" id="tableWrap">
-                <table class="channels-table" id="channelsTable">
-                  <thead>
-                    <tr>
-                      <th class="col-chk"><input type="checkbox" id="selectAllChannels" title="Select / Deselect all visible channels" /></th>
-                      <th class="col-slot" data-col="slot">Slot<span class="col-resize-handle" data-col-resize="slot" title="Drag to resize • Double-click to reset"></span></th>
-                      <th class="col-badges" data-col="badges">Type / Mode<span class="col-resize-handle" data-col-resize="badges" title="Drag to resize • Double-click to reset"></span></th>
-                      <th class="col-lcd" id="lcdColHeader" data-col="lcd">LCD Name<span class="col-resize-handle" data-col-resize="lcd" title="Drag to resize • Double-click to reset"></span></th>
-                      <th class="col-call" data-col="call">Callsign<span class="col-resize-handle" data-col-resize="call" title="Drag to resize • Double-click to reset"></span></th>
-                      <th class="col-freq" data-col="rx">RX (MHz)<span class="col-resize-handle" data-col-resize="rx" title="Drag to resize • Double-click to reset"></span></th>
-                      <th class="col-freq" data-col="tx">TX (MHz)<span class="col-resize-handle" data-col-resize="tx" title="Drag to resize • Double-click to reset"></span></th>
-                      <th class="col-dup" data-col="dup">Duplex<span class="col-resize-handle" data-col-resize="dup" title="Drag to resize • Double-click to reset"></span></th>
-                      <th class="col-tone" data-col="tone">Tone / CC<span class="col-resize-handle" data-col-resize="tone" title="Drag to resize • Double-click to reset"></span></th>
-                      <th class="col-power col-hidden" data-col="power">Power<span class="col-resize-handle" data-col-resize="power" title="Drag to resize • Double-click to reset"></span></th>
-                      <th class="col-zone col-hidden" id="zoneColHeader" data-col="zone">Zone / TG<span class="col-resize-handle" data-col-resize="zone" title="Drag to resize • Double-click to reset"></span></th>
-                      <th class="col-loc" data-col="loc">Location / Comment<span class="col-resize-handle" data-col-resize="loc" title="Drag to resize • Double-click to reset"></span></th>
-                      <th class="col-act">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody id="channelsTbody"></tbody>
-                </table>
-                <div class="table-empty hidden" id="tableEmpty">
-                  No channels match this filter. Clear search or switch filter buttons above.
+              <div class="table-stage-wrap">
+                <section class="table-wrap" id="tableWrap">
+                  <table class="channels-table" id="channelsTable">
+                    <thead>
+                      <tr>
+                        <th class="col-chk"><input type="checkbox" id="selectAllChannels" title="Select / Deselect all visible channels" /></th>
+                        <th class="col-slot" data-col="slot">Slot<span class="col-resize-handle" data-col-resize="slot" title="Drag to resize • Double-click to reset"></span></th>
+                        <th class="col-badges" data-col="badges">Type / Mode<span class="col-resize-handle" data-col-resize="badges" title="Drag to resize • Double-click to reset"></span></th>
+                        <th class="col-lcd" id="lcdColHeader" data-col="lcd">LCD Name<span class="col-resize-handle" data-col-resize="lcd" title="Drag to resize • Double-click to reset"></span></th>
+                        <th class="col-call" data-col="call">Callsign<span class="col-resize-handle" data-col-resize="call" title="Drag to resize • Double-click to reset"></span></th>
+                        <th class="col-freq" data-col="rx">RX (MHz)<span class="col-resize-handle" data-col-resize="rx" title="Drag to resize • Double-click to reset"></span></th>
+                        <th class="col-freq" data-col="tx">TX (MHz)<span class="col-resize-handle" data-col-resize="tx" title="Drag to resize • Double-click to reset"></span></th>
+                        <th class="col-dup" data-col="dup">Duplex<span class="col-resize-handle" data-col-resize="dup" title="Drag to resize • Double-click to reset"></span></th>
+                        <th class="col-tone" data-col="tone">Tone / CC<span class="col-resize-handle" data-col-resize="tone" title="Drag to resize • Double-click to reset"></span></th>
+                        <th class="col-power col-hidden" data-col="power">Power<span class="col-resize-handle" data-col-resize="power" title="Drag to resize • Double-click to reset"></span></th>
+                        <th class="col-zone col-hidden" id="zoneColHeader" data-col="zone">Zone / TG<span class="col-resize-handle" data-col-resize="zone" title="Drag to resize • Double-click to reset"></span></th>
+                        <th class="col-loc" data-col="loc">Location / Comment<span class="col-resize-handle" data-col-resize="loc" title="Drag to resize • Double-click to reset"></span></th>
+                        <th class="col-act">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody id="channelsTbody"></tbody>
+                  </table>
+                  <div class="table-empty hidden" id="tableEmpty">
+                    No channels match this filter. Clear search or switch filter buttons above.
+                  </div>
+                </section>
+                <!-- Channel Assembly Radio Tower Busy Overlay -->
+                <div class="channel-busy-overlay hidden" id="channelBusyOverlay" role="status" aria-live="polite">
+                  <div class="channel-busy-card">
+                    <svg class="rf-tower-svg rf-tower-lg" viewBox="0 0 48 48" aria-hidden="true">
+                      <path class="rf-wave rf-wave-3" d="M9 10a16 16 0 0 0 0 18M39 10a16 16 0 0 1 0 18" />
+                      <path class="rf-wave rf-wave-2" d="M14 13.5a10.5 10.5 0 0 0 0 11M34 13.5a10.5 10.5 0 0 1 0 11" />
+                      <path class="rf-wave rf-wave-1" d="M18.8 16.5a5.5 5.5 0 0 0 0 5M29.2 16.5a5.5 5.5 0 0 1 0 5" />
+                      <circle class="rf-beacon" cx="24" cy="19" r="3" />
+                      <path class="rf-tower-mast" d="M24 22L18 42M24 22L30 42M19.8 36h8.4M21.2 30h5.6M14.5 42h19" />
+                    </svg>
+                    <div class="channel-busy-title" id="channelBusyTitle">Assembling channels from recipe…</div>
+                    <div class="channel-busy-detail" id="channelBusyDetail">Querying repeaters, organizing zones &amp; compiling memory list…</div>
+                  </div>
                 </div>
-              </section>
+              </div>
             </div>
           </main>
 
@@ -1349,7 +1373,7 @@
             <div class="system-card" id="updateSectionCard">
               <div class="plan-header-row">
                 <div class="plan-actions">
-                  <span class="pill pill-blue mono" id="updateVersionPill">v0.8.16</span>
+                  <span class="pill pill-blue mono" id="updateVersionPill">v0.8.17</span>
                 </div>
                 <div class="plan-actions">
                   <button type="button" class="btn btn-sm" id="btnCheckUpdate">Check for Updates</button>
