@@ -1324,6 +1324,27 @@
   /**
    * Renders sequence list.
    */
+  function getHotspotZoneName() {
+    const raw = (state.prefs?.hotspotZoneName || "").trim();
+    return raw || "My Hotspot";
+  }
+
+  function updateHotspotZoneLabels(zoneOverride = null) {
+    const zone = (zoneOverride !== null ? String(zoneOverride) : getHotspotZoneName()).trim() || "My Hotspot";
+    if ($("prefAutoIncludeHotspotZoneCode")) $("prefAutoIncludeHotspotZoneCode").textContent = zone;
+    if ($("dmrHsListTitle")) $("dmrHsListTitle").textContent = `${zone} Talkgroups`;
+    if ($("dmrHsAppendLabelText")) {
+      $("dmrHsAppendLabelText").textContent = `Merge with other networks in "${zone}" (multi-network WPSD DMRGateway)`;
+    }
+    if ($("btnDmrSyncHotspot") && !$("btnDmrSyncHotspot").disabled) {
+      $("btnDmrSyncHotspot").textContent = `⟳ Direct Live Sync → ${zone} Zone`;
+    }
+    if ($("btnDmrHsBuildApply") && !$("btnDmrHsBuildApply").disabled) {
+      $("btnDmrHsBuildApply").textContent = `✓ Build → ${zone} Zone`;
+      $("btnDmrHsBuildApply").title = `Save list and build all enabled talkgroups into your active plan's "${zone}" zone`;
+    }
+  }
+
   function renderSequenceList() {
     const list = $("sequenceList");
     const primMeta = PRIMARY_SEQ_META[state.builderMode];
@@ -1336,7 +1357,7 @@
           title = primMeta.title;
           badge = primMeta.badge;
         } else if (key === "MY_HOTSPOT") {
-          title = "Personal Hotspot (My Hotspot)";
+          title = `Personal Hotspot (${getHotspotZoneName()})`;
           badge = "HOTSPOT";
         } else if (key.startsWith("TEMPLATE:")) {
           const tplId = key.slice(9);
@@ -1369,7 +1390,7 @@
   function renderTemplatePicker() {
     const sel = $("addTemplateSelect");
     if (!sel) return;
-    const hotspotOpt = `<option value="MY_HOTSPOT">+ Personal Hotspot (My Hotspot) [HOTSPOT]</option>`;
+    const hotspotOpt = `<option value="MY_HOTSPOT">+ Personal Hotspot (${escHtml(getHotspotZoneName())}) [HOTSPOT]</option>`;
     sel.innerHTML =
       hotspotOpt +
       state.templates
@@ -1482,7 +1503,7 @@
       corridor_zone_grouping: $("inCorridorZoneGrouping")?.value || "BY_CITY",
       center_location: $("inCenterLocation").value.trim() || "Dallas, TX",
       radius_miles: Number($("inRadiusMiles").value) || 50,
-      proximity_zone_grouping: $("inProximityZoneGrouping")?.value || "BY_RING_AND_CITY",
+      proximity_zone_grouping: $("inProximityZoneGrouping")?.value || "BY_RING_AND_CITY_SPLIT_DMR",
       include_simplex:
         state.builderMode === "ROUTE_CORRIDOR" ? $("chkCorridorSimplex").checked : $("chkRadialSimplex").checked,
       repeater_access: accessOpts.length ? accessOpts : ["OPEN"],
@@ -3549,10 +3570,16 @@
       $("inCenterLocation").value = rec.proximity.center_location || "Dallas, TX";
       $("inRadiusMiles").value = String(rec.proximity.radius_miles ?? 50);
       if ($("inProximityZoneGrouping")) {
-        $("inProximityZoneGrouping").value =
-          rec.proximity.zone_grouping === "BY_CITY" || rec.proximity.zone_grouping === "BY_RING"
-            ? rec.proximity.zone_grouping
-            : "BY_RING_AND_CITY";
+        const validProx = new Set([
+          "BY_RING_AND_CITY_SPLIT_DMR",
+          "BY_RING_AND_CITY",
+          "BY_RING",
+          "BY_CITY_SPLIT_DMR",
+          "BY_CITY",
+        ]);
+        $("inProximityZoneGrouping").value = validProx.has(rec.proximity.zone_grouping)
+          ? rec.proximity.zone_grouping
+          : "BY_RING_AND_CITY_SPLIT_DMR";
       }
     }
     if (rec.aviation && mode === "AVIATION_PLANNER") {
@@ -4817,6 +4844,9 @@
       $("prefHotspotTxFreq").value = String(hsTx);
       $("prefHotspotTxFreq").disabled = (state.prefs.hotspotMode || "simplex") === "simplex";
     }
+    if ($("prefHotspotZoneName")) $("prefHotspotZoneName").value = getHotspotZoneName();
+    if ($("prefHotspotCallsign")) $("prefHotspotCallsign").value = (state.prefs.hotspotCallsign || "").trim();
+    if ($("prefAutoIncludeHotspotZoneCode")) $("prefAutoIncludeHotspotZoneCode").textContent = getHotspotZoneName();
     if ($("prefHotspotPower")) $("prefHotspotPower").value = state.prefs.hotspotPower || "Low";
     if ($("prefHotspotCc")) $("prefHotspotCc").value = String(state.prefs.hotspotColorCode ?? 1);
     if ($("prefHotspotPrefixes")) $("prefHotspotPrefixes").value = formatNetworkPrefixesStr(state.prefs.hotspotNetworkPrefixes);
@@ -6607,9 +6637,17 @@
   }
 
   function syncDmrHotspotFormDefaults(reloadTable = false) {
+    if ($("dmrHsZoneName") && (reloadTable || !$("dmrHsZoneName").dataset.userEdited)) {
+      $("dmrHsZoneName").value = getHotspotZoneName();
+    }
+    if ($("dmrHsCallsign") && (reloadTable || !$("dmrHsCallsign").dataset.userEdited)) {
+      $("dmrHsCallsign").value = (state.prefs.hotspotCallsign || "").trim();
+    }
     if ($("dmrHsNetwork") && !$("dmrHsNetwork").dataset.userEdited) {
       $("dmrHsNetwork").value = state.prefs.hotspotNetwork || "BRANDMEISTER";
     }
+    const activeZone = ($("dmrHsZoneName")?.value || "").trim() || getHotspotZoneName();
+    updateHotspotZoneLabels(activeZone);
     const net = $("dmrHsNetwork")?.value || "BRANDMEISTER";
     const netLabel = net === "TGIF" ? "TGIF" : "BrandMeister";
     const dmrId =
@@ -8476,6 +8514,8 @@
             dmrZoneNameTemplate: $("prefDmrZoneTemplate") ? $("prefDmrZoneTemplate").value.trim() : undefined,
             bmHotspotDmrId: $("prefBmDmrId") ? $("prefBmDmrId").value.trim() : undefined,
             tgifHotspotDmrId: $("prefTgifDmrId") ? $("prefTgifDmrId").value.trim() : undefined,
+            hotspotZoneName: $("prefHotspotZoneName") ? $("prefHotspotZoneName").value.trim() : undefined,
+            hotspotCallsign: $("prefHotspotCallsign") ? $("prefHotspotCallsign").value.trim().toUpperCase() : undefined,
             hotspotNetwork: $("prefHotspotNetwork") ? $("prefHotspotNetwork").value : undefined,
             hotspotMode: $("prefHotspotMode") ? $("prefHotspotMode").value : undefined,
             hotspotPower: $("prefHotspotPower") ? $("prefHotspotPower").value : undefined,
@@ -8513,6 +8553,11 @@
         });
         state.chirpModeUserOverride = null;
         applySavedPrefs(res.preferences);
+        if ($("dmrHsZoneName")) delete $("dmrHsZoneName").dataset.userEdited;
+        if ($("dmrHsCallsign")) delete $("dmrHsCallsign").dataset.userEdited;
+        updateHotspotZoneLabels();
+        renderSequenceList();
+        renderTemplatePicker();
         state.cachedStates = res.cached_states || [];
         $("prefsModalBackdrop").classList.add("hidden");
         if (!$("dmrStudioBackdrop")?.classList.contains("hidden")) {
@@ -9004,14 +9049,36 @@
         toast(`Bulk paste failed: ${err.message}`, "error", err);
       }
     });
+    $("prefHotspotZoneName")?.addEventListener("input", () => {
+      const z = ($("prefHotspotZoneName")?.value || "").trim() || "My Hotspot";
+      if ($("prefAutoIncludeHotspotZoneCode")) $("prefAutoIncludeHotspotZoneCode").textContent = z;
+    });
+    $("dmrHsZoneName")?.addEventListener("input", () => {
+      if ($("dmrHsZoneName")) $("dmrHsZoneName").dataset.userEdited = "1";
+      updateHotspotZoneLabels($("dmrHsZoneName")?.value || "");
+    });
+    $("dmrHsCallsign")?.addEventListener("input", () => {
+      if ($("dmrHsCallsign")) $("dmrHsCallsign").dataset.userEdited = "1";
+    });
     $("btnDmrHsSaveList")?.addEventListener("click", async () => {
       const rows = readHotspotTalkgroupsFromDom();
+      const hotspotZoneName = ($("dmrHsZoneName")?.value || "").trim();
+      const hotspotCallsign = ($("dmrHsCallsign")?.value || "").trim().toUpperCase();
       try {
         const res = await api("/api/dmr/hotspot-talkgroups/save", {
           method: "POST",
-          body: JSON.stringify({ talkgroups: rows }),
+          body: JSON.stringify({
+            talkgroups: rows,
+            hotspotZoneName,
+            hotspotCallsign,
+          }),
         });
         if (res.preferences) state.prefs = { ...state.prefs, ...res.preferences };
+        if ($("dmrHsZoneName")) delete $("dmrHsZoneName").dataset.userEdited;
+        if ($("dmrHsCallsign")) delete $("dmrHsCallsign").dataset.userEdited;
+        syncDmrHotspotFormDefaults(false);
+        renderSequenceList();
+        renderTemplatePicker();
         renderHotspotTalkgroupsTable(res.hotspotTalkgroups || []);
         toast(res.message || "Saved hotspot talkgroup list", "success");
       } catch (err) {
@@ -9054,24 +9121,34 @@
         btn.textContent = "Building...";
       }
       try {
+        const hotspotZoneName = ($("dmrHsZoneName")?.value || "").trim();
+        const hotspotCallsign = ($("dmrHsCallsign")?.value || "").trim().toUpperCase();
         const res = await api("/api/dmr/hotspot-talkgroups/build", {
           method: "POST",
           body: JSON.stringify({
             talkgroups: rows,
             standalone: Boolean(standalone),
             radio_id: $("targetRadioSelect")?.value || undefined,
+            hotspotZoneName,
+            hotspotCallsign,
           }),
         });
         if (res.preferences) state.prefs = { ...state.prefs, ...res.preferences };
+        if ($("dmrHsZoneName")) delete $("dmrHsZoneName").dataset.userEdited;
+        if ($("dmrHsCallsign")) delete $("dmrHsCallsign").dataset.userEdited;
         if (Array.isArray(res.hotspotTalkgroups)) renderHotspotTalkgroupsTable(res.hotspotTalkgroups);
         state.dmrArtifacts = res.dmr_artifacts || state.dmrArtifacts;
         renderActivePlan(res);
         renderDmrArtifactsView();
+        syncDmrHotspotFormDefaults(false);
+        renderSequenceList();
+        renderTemplatePicker();
         if (res.hotspot_build) {
           $("dmrHotspotResultCard")?.classList.remove("hidden");
-          $("dmrHotspotResultSummary").textContent = `Built ${res.hotspot_build.channel_count} talkgroup(s) across ${(res.hotspot_build.networks || []).join(", ")} @ ${Number(res.hotspot_build.rx_freq_mhz).toFixed(4)} MHz (${res.hotspot_build.mode}, CC ${res.hotspot_build.color_code}, ${res.hotspot_build.power}) -> Zone "${res.hotspot_build.zone_name}"`;
+          const csNote = res.hotspot_build.callsign ? ` • Callsign ${res.hotspot_build.callsign}` : "";
+          $("dmrHotspotResultSummary").textContent = `Built ${res.hotspot_build.channel_count} talkgroup(s) across ${(res.hotspot_build.networks || []).join(", ")} @ ${Number(res.hotspot_build.rx_freq_mhz).toFixed(4)} MHz (${res.hotspot_build.mode}, CC ${res.hotspot_build.color_code}, ${res.hotspot_build.power}${csNote}) -> Zone "${res.hotspot_build.zone_name}"`;
         }
-        toast(res.message || "Built My Hotspot zone", "success");
+        toast(res.message || `Built ${getHotspotZoneName()} zone`, "success");
       } catch (err) {
         toast(`Hotspot build failed: ${err.message}`, "error", err);
       } finally {
@@ -9079,6 +9156,7 @@
           btn.disabled = false;
           btn.textContent = prev;
         }
+        updateHotspotZoneLabels();
       }
     };
     $("btnDmrHsBuildApply")?.addEventListener("click", () => runHotspotBuilderBuild(false));
@@ -9090,27 +9168,39 @@
       submitBtn.disabled = true;
       submitBtn.textContent = "Syncing...";
       try {
+        const hotspotZoneName = ($("dmrHsZoneName")?.value || "").trim();
+        const hotspotCallsign = ($("dmrHsCallsign")?.value || "").trim().toUpperCase();
         const res = await api("/api/dmr/sync-hotspot", {
           method: "POST",
           body: JSON.stringify({
             network: $("dmrHsNetwork").value,
             use_fallback_if_empty: Boolean($("dmrHsUseFallback")?.checked),
             append: Boolean($("dmrHsAppend")?.checked),
+            hotspotZoneName,
+            hotspotCallsign,
           }),
         });
+        if (res.preferences) state.prefs = { ...state.prefs, ...res.preferences };
+        if ($("dmrHsZoneName")) delete $("dmrHsZoneName").dataset.userEdited;
+        if ($("dmrHsCallsign")) delete $("dmrHsCallsign").dataset.userEdited;
         state.dmrArtifacts = res.dmr_artifacts || state.dmrArtifacts;
         renderActivePlan(res);
         renderDmrArtifactsView();
+        syncDmrHotspotFormDefaults(false);
+        renderSequenceList();
+        renderTemplatePicker();
         if (res.hotspot_sync) {
           $("dmrHotspotResultCard").classList.remove("hidden");
-          $("dmrHotspotResultSummary").textContent = `${res.hotspot_sync.network} Hotspot ${res.hotspot_sync.hotspot_dmr_id} (${res.hotspot_sync.mode}, ${res.hotspot_sync.power}) -> Zone "${res.hotspot_sync.zone_name}" (${res.hotspot_sync.channel_count} channel(s), RX Group "${res.hotspot_sync.rx_group_list?.name || "My Hotspot TS2"}")`;
+          const csNote = res.hotspot_sync.callsign ? `, Callsign ${res.hotspot_sync.callsign}` : "";
+          $("dmrHotspotResultSummary").textContent = `${res.hotspot_sync.network} Hotspot ${res.hotspot_sync.hotspot_dmr_id} (${res.hotspot_sync.mode}, ${res.hotspot_sync.power}${csNote}) -> Zone "${res.hotspot_sync.zone_name}" (${res.hotspot_sync.channel_count} channel(s))`;
         }
-        toast(res.message || "Hotspot synced to My Hotspot zone", "success");
+        toast(res.message || `Hotspot synced to ${getHotspotZoneName()} zone`, "success");
       } catch (err) {
         toast(`Hotspot sync failed: ${err.message}`, "error", err);
       } finally {
         submitBtn.disabled = false;
         submitBtn.textContent = prev;
+        updateHotspotZoneLabels();
       }
     });
 
@@ -9288,7 +9378,7 @@
     try {
       await refreshSuiteAppSwitcher();
       const cfg = await api("/api/config");
-      state.appVersion = cfg.version || "0.8.15";
+      state.appVersion = cfg.version || "0.8.16";
       state.installMode = cfg.install_mode || "source";
       state.configDir = cfg.config_dir || "";
       if ($("rpVersionPill")) $("rpVersionPill").textContent = `v${state.appVersion}`;

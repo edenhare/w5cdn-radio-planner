@@ -31,6 +31,7 @@ export type ZoneBankRule =
   | "BY_MODE"
   | "BY_BLOCK"
   | "BY_LOCATION"
+  | "BY_LOCATION_SPLIT_DMR"
   | "BY_REPEATER"
   | "BY_NETWORK"
   | "BY_RING"
@@ -80,12 +81,86 @@ export const VALID_ZONE_BANK_RULES: ReadonlySet<ZoneBankRule> = new Set<ZoneBank
   "BY_MODE",
   "BY_BLOCK",
   "BY_LOCATION",
+  "BY_LOCATION_SPLIT_DMR",
   "BY_REPEATER",
   "BY_NETWORK",
   "BY_RING",
   "SINGLE",
   "CLEAR",
 ]);
+
+/**
+ * Returns true if a channel belongs to the Personal Hotspot (default `"My Hotspot"` or
+ * a user-configured custom hotspot zone name) so it is always kept isolated in its own zone.
+ */
+function isHotspotChannelForZoning(ch: RadioChannel, customHotspotZoneName?: string | null): boolean {
+  const existing = parseChannelZones(ch.zoneName, 48);
+  const customLow = cleanSingleLine(customHotspotZoneName || "", 48).toLowerCase();
+  if (
+    existing.some((z) => {
+      const zl = z.toLowerCase();
+      return zl === "my hotspot" || (customLow !== "" && zl === customLow);
+    })
+  ) {
+    return true;
+  }
+  const rxGrp = (ch.rxGroupList || "").toLowerCase();
+  if (rxGrp.includes("hotspot")) return true;
+  const cmt = (ch.comment || "").toLowerCase();
+  if (cmt.includes("hotspot")) return true;
+  return false;
+}
+
+/**
+ * Returns the dedicated hotspot zone name to preserve for a hotspot channel.
+ */
+function resolvePreservedHotspotZoneName(
+  ch: RadioChannel,
+  maxLen: number,
+  customHotspotZoneName?: string | null,
+): string {
+  const existing = parseChannelZones(ch.zoneName, maxLen);
+  const customClean = truncateGroupName(customHotspotZoneName || "", maxLen);
+  const customLow = customClean.toLowerCase();
+  const matched = existing.find((z) => {
+    const zl = z.toLowerCase();
+    return zl === "my hotspot" || (customLow !== "" && zl === customLow);
+  });
+  if (matched) return matched;
+  if (existing.length > 0) return existing[0];
+  return customClean || truncateGroupName("My Hotspot", maxLen) || "My Hotspot";
+}
+
+/**
+ * Formats a City + optional DMR suffix zone name while guaranteeing the `" DMR"` suffix
+ * is never clipped off on 16-character radio zone limits (e.g. `Tyler TX DMR`, `Shreveport DMR`).
+ */
+function formatCityZoneName(city: string, st: string, isDmr: boolean, maxLen: number): string {
+  const limit = Math.max(4, Math.round(maxLen || 16));
+  if (!isDmr) {
+    if (city && st) {
+      const withState = `${city} ${st}`;
+      return withState.length <= limit ? withState : truncateGroupName(city, limit);
+    }
+    return truncateGroupName(city || st, limit);
+  }
+  const suffix = " DMR";
+  if (city && st) {
+    const full = `${city} ${st}${suffix}`;
+    if (full.length <= limit) return full;
+  }
+  if (city) {
+    const cityDmr = `${city}${suffix}`;
+    if (cityDmr.length <= limit) return cityDmr;
+    const baseMax = Math.max(1, limit - suffix.length);
+    return `${city.slice(0, baseMax).trimEnd()}${suffix}`.slice(0, limit).trim();
+  }
+  if (st) {
+    const stDmr = `${st}${suffix}`;
+    return stDmr.length <= limit ? stDmr : truncateGroupName(stDmr, limit);
+  }
+  return truncateGroupName("DMR", limit);
+}
 
 /**
  * Determines whether the target radio organizes channels into Zones (DMR / VENDOR_CPS)
@@ -184,10 +259,11 @@ export function resolveProximityRingGroupName(
   ch: RadioChannel,
   ctx: ProximityRingContext,
   maxLen = 16,
+  hotspotZoneName?: string | null,
 ): string {
   const existing = parseChannelZones(ch.zoneName, maxLen);
-  if (existing.some((z) => z.toLowerCase() === "my hotspot")) {
-    return "My Hotspot";
+  if (isHotspotChannelForZoning(ch, hotspotZoneName)) {
+    return resolvePreservedHotspotZoneName(ch, maxLen, hotspotZoneName);
   }
 
   const band = channelBand(ch.rxFreq);
@@ -283,8 +359,12 @@ export function resolveChannelGroupName(
   rule: ZoneBankRule,
   customName?: string | null,
   maxLen = 16,
+  hotspotZoneName?: string | null,
 ): string {
   if (rule === "CLEAR") return "";
+  if (isHotspotChannelForZoning(ch, hotspotZoneName)) {
+    return resolvePreservedHotspotZoneName(ch, maxLen, hotspotZoneName);
+  }
   if (rule === "SINGLE") {
     return cleanSingleLine(customName || "Main", 48) || "Main";
   }
@@ -316,24 +396,25 @@ export function resolveChannelGroupName(
       if (special === "CUSTOM") return "Custom";
       return modeUp === "DMR" ? "DMR Repeaters" : "Repeaters";
     }
-    case "BY_LOCATION": {
+    case "BY_LOCATION":
+    case "BY_LOCATION_SPLIT_DMR": {
       const existing = parseChannelZones(ch.zoneName, maxLen);
-      if (existing.some((z) => z.toLowerCase() === "my hotspot")) return "My Hotspot";
+      if (isHotspotChannelForZoning(ch, hotspotZoneName)) {
+        return resolvePreservedHotspotZoneName(ch, maxLen, hotspotZoneName);
+      }
       if (special === "CUSTOM" && existing.length > 0) return existing.join(", ");
       if (special === "CALLING") return "Calling";
       if (special === "WX" || band === "WX") return "Weather";
       if (band === "GMRS" && (ch.lat === null || ch.lon === null)) return "GMRS";
       const city = cleanSingleLine(ch.city || "", 32);
       const st = abbreviateStateName(ch.state);
-      if (city && st) {
-        const withState = `${city} ${st}`;
-        return withState.length <= maxLen ? withState : city;
+      const isDmrSplit = rule === "BY_LOCATION_SPLIT_DMR" && modeUp === "DMR";
+      if (city || st) {
+        return formatCityZoneName(city, st, isDmrSplit, maxLen);
       }
-      if (city) return city;
-      if (st) return st;
       if (special === "AVIATION" || band === "Airband") return "Aviation";
       if (band === "GMRS") return "GMRS";
-      return "General";
+      return isDmrSplit ? "General DMR" : "General";
     }
     case "BY_REPEATER": {
       const call = cleanSingleLine(ch.callsign || "", 16).toUpperCase();
@@ -391,6 +472,7 @@ export function applyZoneBankRule(
     targetSlots?: number[] | null;
     mode?: "replace" | "append";
     proximity?: ProximityRingContext | null;
+    hotspotZoneName?: string | null;
   } = {},
 ): ZoneBankApplyResult {
   const profile = getRadioZoneBankProfile(opts.radioSpec);
@@ -410,10 +492,20 @@ export function applyZoneBankRule(
     if (rule === "CLEAR") {
       return [];
     }
+    // Always keep Personal Hotspot channels strictly isolated in their own dedicated hotspot zone
+    if (!slotFilter && isHotspotChannelForZoning(ch, opts.hotspotZoneName)) {
+      return [resolvePreservedHotspotZoneName(ch, profile.maxNameLength, opts.hotspotZoneName)];
+    }
     const raw =
       rule === "BY_RING" && opts.proximity
-        ? resolveProximityRingGroupName(ch, opts.proximity, profile.maxNameLength)
-        : resolveChannelGroupName(ch, rule === "BY_RING" ? "BY_LOCATION" : rule, opts.customName, profile.maxNameLength);
+        ? resolveProximityRingGroupName(ch, opts.proximity, profile.maxNameLength, opts.hotspotZoneName)
+        : resolveChannelGroupName(
+            ch,
+            rule === "BY_RING" ? "BY_LOCATION" : rule,
+            opts.customName,
+            profile.maxNameLength,
+            opts.hotspotZoneName,
+          );
     const derived = parseChannelZones(raw, profile.maxNameLength);
     if (applyMode === "append") {
       return parseChannelZones([...existing, ...derived], profile.maxNameLength);
@@ -473,9 +565,8 @@ export function applyZoneBankRule(
   };
 }
 
-function hasCityLocationForMultiZone(ch: RadioChannel): boolean {
-  const existing = parseChannelZones(ch.zoneName, 48);
-  if (existing.some((z) => z.toLowerCase() === "my hotspot")) return false;
+function hasCityLocationForMultiZone(ch: RadioChannel, hotspotZoneName?: string | null): boolean {
+  if (isHotspotChannelForZoning(ch, hotspotZoneName)) return false;
   const band = channelBand(ch.rxFreq);
   const special = String(ch.specialType || "").trim().toUpperCase();
   if (special === "CALLING" || special === "WX" || band === "WX") return false;
@@ -483,10 +574,15 @@ function hasCityLocationForMultiZone(ch: RadioChannel): boolean {
 }
 
 /**
- * Applies a Proximity Zone/Bank grouping strategy (`BY_RING_AND_CITY`, `BY_RING`, or `BY_CITY`).
- * On multi-zone radios (`profile.kind === "zone"`), `BY_RING_AND_CITY` assigns every repeater to
- * BOTH its concentric distance ring (`Ring 1 0-13mi`, ...) AND its city zone (`Tyler TX`, ...).
- * On single-bank analog radios (`profile.kind === "bank"`), `BY_RING_AND_CITY` cleanly uses `BY_RING`.
+ * Applies a Proximity Zone/Bank grouping strategy (`BY_RING_AND_CITY_SPLIT_DMR`, `BY_RING_AND_CITY`,
+ * `BY_RING`, `BY_CITY_SPLIT_DMR`, or `BY_CITY`).
+ * - `BY_RING_AND_CITY_SPLIT_DMR`: on multi-zone radios, places repeaters in their concentric distance
+ *   ring (`Ring 1 0-13mi`) AND separates Analog vs DMR city zones (`Tyler TX` for analog, `Tyler TX DMR` for DMR).
+ * - `BY_RING_AND_CITY`: on multi-zone radios, places repeaters in both Ring and combined City (`Tyler TX`).
+ * - `BY_CITY_SPLIT_DMR`: places Analog repeaters in `Tyler TX` and DMR repeaters in `Tyler TX DMR` (no rings).
+ * - `BY_CITY`: combines Analog + Digital per city (`Tyler TX`).
+ * - `BY_RING`: distance rings only.
+ * Personal Hotspot channels always stay isolated in their own dedicated hotspot zone.
  */
 export function applyProximityZoneGrouping(
   channels: RadioChannel[],
@@ -494,34 +590,54 @@ export function applyProximityZoneGrouping(
   opts: {
     radioSpec?: TargetRadioSpec | null;
     proximity: ProximityRingContext;
+    hotspotZoneName?: string | null;
   },
 ): ZoneBankApplyResult {
   const effective: ProximityZoneGrouping =
-    grouping === "BY_CITY" ? "BY_CITY" : grouping === "BY_RING" ? "BY_RING" : "BY_RING_AND_CITY";
+    grouping === "BY_RING_AND_CITY_SPLIT_DMR"
+      ? "BY_RING_AND_CITY_SPLIT_DMR"
+      : grouping === "BY_CITY_SPLIT_DMR"
+        ? "BY_CITY_SPLIT_DMR"
+        : grouping === "BY_CITY"
+          ? "BY_CITY"
+          : grouping === "BY_RING"
+            ? "BY_RING"
+            : "BY_RING_AND_CITY";
 
-  if (effective === "BY_CITY") {
-    return applyZoneBankRule(channels, "BY_LOCATION", { radioSpec: opts.radioSpec });
+  if (effective === "BY_CITY" || effective === "BY_CITY_SPLIT_DMR") {
+    return applyZoneBankRule(channels, effective === "BY_CITY_SPLIT_DMR" ? "BY_LOCATION_SPLIT_DMR" : "BY_LOCATION", {
+      radioSpec: opts.radioSpec,
+      hotspotZoneName: opts.hotspotZoneName,
+    });
   }
 
   const ringRes = applyZoneBankRule(channels, "BY_RING", {
     radioSpec: opts.radioSpec,
     proximity: opts.proximity,
+    hotspotZoneName: opts.hotspotZoneName,
   });
 
   if (effective === "BY_RING" || ringRes.profile.kind !== "zone") {
     return ringRes;
   }
 
-  const citySlots = ringRes.channels.filter(hasCityLocationForMultiZone).map((ch) => ch.number);
+  const citySlots = ringRes.channels
+    .filter((ch) => hasCityLocationForMultiZone(ch, opts.hotspotZoneName))
+    .map((ch) => ch.number);
   if (citySlots.length === 0) {
     return ringRes;
   }
 
-  return applyZoneBankRule(ringRes.channels, "BY_LOCATION", {
-    radioSpec: opts.radioSpec,
-    targetSlots: citySlots,
-    mode: "append",
-  });
+  return applyZoneBankRule(
+    ringRes.channels,
+    effective === "BY_RING_AND_CITY_SPLIT_DMR" ? "BY_LOCATION_SPLIT_DMR" : "BY_LOCATION",
+    {
+      radioSpec: opts.radioSpec,
+      targetSlots: citySlots,
+      mode: "append",
+      hotspotZoneName: opts.hotspotZoneName,
+    },
+  );
 }
 
 /**
@@ -537,6 +653,7 @@ export function applyCorridorZoneGrouping(
   opts: {
     radioSpec?: TargetRadioSpec | null;
     routeLabel?: string | null;
+    hotspotZoneName?: string | null;
   } = {},
 ): ZoneBankApplyResult {
   const profile = getRadioZoneBankProfile(opts.radioSpec);
@@ -553,14 +670,22 @@ export function applyCorridorZoneGrouping(
   }
 
   if (effective === "BY_CITY" || profile.kind !== "zone") {
-    return applyZoneBankRule(channels, "BY_LOCATION", { radioSpec: opts.radioSpec });
+    return applyZoneBankRule(channels, "BY_LOCATION", {
+      radioSpec: opts.radioSpec,
+      hotspotZoneName: opts.hotspotZoneName,
+    });
   }
 
   // BY_ROUTE_AND_CITY on multi-zone radios: route zone + per-city zone on geographic repeaters,
-  // while template channels (Calling, Weather, My Hotspot) keep their clean dedicated zone.
+  // while template channels (Calling, Weather, Hotspot) keep their clean dedicated zone.
   const routeZoneName = truncateGroupName(opts.routeLabel || "Route", profile.maxNameLength) || "Route";
-  const baseCityRes = applyZoneBankRule(channels, "BY_LOCATION", { radioSpec: opts.radioSpec });
-  const geoSlots = baseCityRes.channels.filter(hasCityLocationForMultiZone).map((ch) => ch.number);
+  const baseCityRes = applyZoneBankRule(channels, "BY_LOCATION", {
+    radioSpec: opts.radioSpec,
+    hotspotZoneName: opts.hotspotZoneName,
+  });
+  const geoSlots = baseCityRes.channels
+    .filter((ch) => hasCityLocationForMultiZone(ch, opts.hotspotZoneName))
+    .map((ch) => ch.number);
   if (geoSlots.length === 0) {
     return baseCityRes;
   }
@@ -571,11 +696,13 @@ export function applyCorridorZoneGrouping(
     customName: routeZoneName,
     targetSlots: geoSlots,
     mode: "replace",
+    hotspotZoneName: opts.hotspotZoneName,
   });
   return applyZoneBankRule(withRoute.channels, "BY_LOCATION", {
     radioSpec: opts.radioSpec,
     targetSlots: geoSlots,
     mode: "append",
+    hotspotZoneName: opts.hotspotZoneName,
   });
 }
 

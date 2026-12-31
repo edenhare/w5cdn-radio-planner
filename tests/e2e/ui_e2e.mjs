@@ -1493,10 +1493,22 @@ async function run() {
     await hsLastRow.locator(".hs-tg-del").click();
     await page.waitForTimeout(60);
 
+    // Verify custom Hotspot Zone Name & Callsign inputs update labels live and persist on build
+    await page.fill("#dmrHsZoneName", "OpenSpot 4");
+    await page.fill("#dmrHsCallsign", "W5CDN-HS");
+    await page.waitForTimeout(60);
+    const hsBuildBtnText = (await page.locator("#btnDmrHsBuildApply").textContent()) || "";
+    assert.ok(
+      hsBuildBtnText.includes("OpenSpot 4"),
+      `Build button should dynamically reflect custom hotspot zone name, got: ${hsBuildBtnText}`,
+    );
+
     await page.click("#btnDmrHsBuildApply");
     await page.waitForSelector("#dmrHotspotResultCard:not(.hidden)");
     const hsBuildSummary = (await page.locator("#dmrHotspotResultSummary").textContent()) || "";
     assert.ok(hsBuildSummary.includes("Built 8 talkgroup(s)"), `Expected hotspot build summary for 8 talkgroups, got: ${hsBuildSummary}`);
+    assert.ok(hsBuildSummary.includes('Zone "OpenSpot 4"'), `Expected custom zone name in build summary, got: ${hsBuildSummary}`);
+    assert.ok(hsBuildSummary.includes("Callsign W5CDN-HS"), `Expected custom callsign in build summary, got: ${hsBuildSummary}`);
     await page.click('#dmrStudioBackdrop [data-close-modal="dmrStudioBackdrop"]');
     await page.waitForSelector("#dmrStudioBackdrop", { state: "hidden" });
 

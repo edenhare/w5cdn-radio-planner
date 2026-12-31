@@ -384,7 +384,12 @@ export interface CorridorConfig {
 /**
  * Zone / Bank grouping strategy for Radial Proximity plans on supporting radios.
  */
-export type ProximityZoneGrouping = "BY_RING_AND_CITY" | "BY_RING" | "BY_CITY";
+export type ProximityZoneGrouping =
+  | "BY_RING_AND_CITY_SPLIT_DMR"
+  | "BY_RING_AND_CITY"
+  | "BY_RING"
+  | "BY_CITY_SPLIT_DMR"
+  | "BY_CITY";
 
 /**
  * Data contract and TypeScript shape for proximity config.
@@ -513,6 +518,10 @@ export interface UserPreferences {
   bmHotspotDmrId?: string | null;
   /** Dedicated TGIF 9-digit DMR ID + ESSID (independent from BrandMeister; TGIF API token is scoped to this ESSID). */
   tgifHotspotDmrId?: string | null;
+  /** Custom Zone / Bank name for Personal Hotspot channels (defaults to "My Hotspot"). */
+  hotspotZoneName?: string;
+  /** Optional custom callsign written to Personal Hotspot channels (defaults to HS<last4> / HOTSPOT when blank). */
+  hotspotCallsign?: string;
   hotspotNetwork?: "BRANDMEISTER" | "TGIF";
   hotspotFreqMhz?: number;
   hotspotRxFreqMhz?: number;

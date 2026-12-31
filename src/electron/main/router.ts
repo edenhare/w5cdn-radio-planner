@@ -84,7 +84,6 @@ import {
 } from "w5cdn-suite-core";
 import { AviationEngine } from "./engines/aviation";
 import {
-  HOTSPOT_ZONE_NAME,
   buildCustomHotspotChannels,
   buildDmrArtifactsFromChannels,
   buildDmrFallbackNotice,
@@ -94,6 +93,8 @@ import {
   isHotspotChannel,
   matchesDmrOverrideEntry,
   parseBulkHotspotTalkgroupsText,
+  resolveHotspotCallsign,
+  resolveHotspotZoneName,
   resolveTalkgroupCallType,
   syncHotspotChannels,
 } from "./engines/dmrPlanner";
@@ -947,6 +948,8 @@ export class ApiRouter {
       hotspotDmrId: prefs.hotspotDmrId || "",
       bmHotspotDmrId: prefs.bmHotspotDmrId || prefs.hotspotDmrId || "",
       tgifHotspotDmrId: prefs.tgifHotspotDmrId || prefs.hotspotDmrId || "",
+      hotspotZoneName: resolveHotspotZoneName(prefs.hotspotZoneName),
+      hotspotCallsign: cleanSingleLine(prefs.hotspotCallsign, 16).toUpperCase(),
       hotspotNetwork: prefs.hotspotNetwork || "BRANDMEISTER",
       hotspotFreqMhz: prefs.hotspotRxFreqMhz ?? prefs.hotspotFreqMhz ?? 438.8,
       hotspotRxFreqMhz: prefs.hotspotRxFreqMhz ?? prefs.hotspotFreqMhz ?? 438.8,
@@ -1358,6 +1361,14 @@ export class ApiRouter {
         }
         if (body.tgifHotspotDmrId !== undefined) {
           nextPrefs.tgifHotspotDmrId = cleanSingleLine(body.tgifHotspotDmrId, 16) || null;
+        }
+        const hsZoneIn = body.hotspotZoneName ?? body.hotspot_zone_name;
+        if (hsZoneIn !== undefined && hsZoneIn !== null) {
+          nextPrefs.hotspotZoneName = resolveHotspotZoneName(String(hsZoneIn));
+        }
+        const hsCallIn = body.hotspotCallsign ?? body.hotspot_callsign;
+        if (hsCallIn !== undefined && hsCallIn !== null) {
+          nextPrefs.hotspotCallsign = cleanSingleLine(hsCallIn, 16).toUpperCase();
         }
         if (body.hotspotNetwork !== undefined && body.hotspotNetwork !== null) {
           nextPrefs.hotspotNetwork =
@@ -2488,14 +2499,18 @@ export class ApiRouter {
       const radiusMiles = Math.max(1, Math.min(300, Number(body.radius_miles ?? 50) || 50));
       const rawZoneGrouping = cleanSingleLine(
         body.proximity_zone_grouping ?? body.zone_grouping ?? "",
-        32,
+        40,
       ).toUpperCase();
       const proximityZoneGrouping =
-        rawZoneGrouping === "BY_CITY" || rawZoneGrouping === "BY_LOCATION" || rawZoneGrouping === "CITY"
-          ? "BY_CITY"
-          : rawZoneGrouping === "BY_RING" || rawZoneGrouping === "RING"
-            ? "BY_RING"
-            : "BY_RING_AND_CITY";
+        rawZoneGrouping === "BY_RING_AND_CITY_SPLIT_DMR" || rawZoneGrouping === "RING_AND_CITY_SPLIT_DMR"
+          ? "BY_RING_AND_CITY_SPLIT_DMR"
+          : rawZoneGrouping === "BY_CITY_SPLIT_DMR" || rawZoneGrouping === "CITY_SPLIT_DMR"
+            ? "BY_CITY_SPLIT_DMR"
+            : rawZoneGrouping === "BY_CITY" || rawZoneGrouping === "BY_LOCATION" || rawZoneGrouping === "CITY"
+              ? "BY_CITY"
+              : rawZoneGrouping === "BY_RING" || rawZoneGrouping === "RING"
+                ? "BY_RING"
+                : "BY_RING_AND_CITY";
       if (sequenceOrder.length === 0) {
         sequenceOrder = ["TEMPLATE:calling_channels", "PROXIMITY_PLAN", "TEMPLATE:noaa_wx_channels"];
       }
@@ -2759,6 +2774,7 @@ export class ApiRouter {
     });
 
     // Automatically create Zones / Banks for Proximity (Ring + City / Ring / City) and Route Corridor (City / Route + City) on supporting radios
+    const configuredHotspotZone = resolveHotspotZoneName(this.workspace.prefsMgr.preferences.hotspotZoneName);
     let finalRawChannels = [...rawAssembled.channels];
     if (getRadioZoneBankProfile(radioSpec).supportsZonesOrBanks) {
       if (
@@ -2778,11 +2794,13 @@ export class ApiRouter {
           channels: applyProximityZoneGrouping(codeplug.channels, recipe.proximity.zone_grouping, {
             radioSpec,
             proximity: proxCtx,
+            hotspotZoneName: configuredHotspotZone,
           }).channels,
         };
         finalRawChannels = applyProximityZoneGrouping(finalRawChannels, recipe.proximity.zone_grouping, {
           radioSpec,
           proximity: proxCtx,
+          hotspotZoneName: configuredHotspotZone,
         }).channels;
       } else if (mode === "ROUTE_CORRIDOR" && recipe.corridor && recipe.corridor.zone_grouping !== "NONE") {
         const startShort = (recipe.corridor.waypoints[0] || "Route").split(",")[0].trim();
@@ -2793,11 +2811,13 @@ export class ApiRouter {
           channels: applyCorridorZoneGrouping(codeplug.channels, recipe.corridor.zone_grouping, {
             radioSpec,
             routeLabel,
+            hotspotZoneName: configuredHotspotZone,
           }).channels,
         };
         finalRawChannels = applyCorridorZoneGrouping(finalRawChannels, recipe.corridor.zone_grouping, {
           radioSpec,
           routeLabel,
+          hotspotZoneName: configuredHotspotZone,
         }).channels;
       }
     }
@@ -3052,6 +3072,7 @@ export class ApiRouter {
 
     let finalRawChannels = [...rawAssembled.channels];
     const centerArr = Array.isArray(sess.map_data?.center) ? sess.map_data.center : null;
+    const configuredHotspotZone = resolveHotspotZoneName(this.workspace.prefsMgr.preferences.hotspotZoneName);
     if (getRadioZoneBankProfile(spec).supportsZonesOrBanks) {
       if (
         updatedRecipe.mode === "PROXIMITY_SEARCH" &&
@@ -3070,11 +3091,13 @@ export class ApiRouter {
           channels: applyProximityZoneGrouping(assembled.channels, updatedRecipe.proximity.zone_grouping, {
             radioSpec: spec,
             proximity: proxCtx,
+            hotspotZoneName: configuredHotspotZone,
           }).channels,
         };
         finalRawChannels = applyProximityZoneGrouping(finalRawChannels, updatedRecipe.proximity.zone_grouping, {
           radioSpec: spec,
           proximity: proxCtx,
+          hotspotZoneName: configuredHotspotZone,
         }).channels;
       } else if (
         updatedRecipe.mode === "ROUTE_CORRIDOR" &&
@@ -3091,11 +3114,13 @@ export class ApiRouter {
           channels: applyCorridorZoneGrouping(assembled.channels, updatedRecipe.corridor.zone_grouping, {
             radioSpec: spec,
             routeLabel,
+            hotspotZoneName: configuredHotspotZone,
           }).channels,
         };
         finalRawChannels = applyCorridorZoneGrouping(finalRawChannels, updatedRecipe.corridor.zone_grouping, {
           radioSpec: spec,
           routeLabel,
+          hotspotZoneName: configuredHotspotZone,
         }).channels;
       }
     }
@@ -3505,6 +3530,7 @@ export class ApiRouter {
         targetSlots: slots,
         mode: ruleMode,
         proximity: proximityCtx,
+        hotspotZoneName: resolveHotspotZoneName(this.workspace.prefsMgr.preferences.hotspotZoneName),
       });
       message =
         rule === "CLEAR"
@@ -3767,6 +3793,8 @@ export class ApiRouter {
     const rxFreqMhz = Number(prefs.hotspotRxFreqMhz ?? prefs.hotspotFreqMhz ?? 438.8) || 438.8;
     const txFreqMhz = mode === "simplex" ? rxFreqMhz : Number(prefs.hotspotTxFreqMhz ?? rxFreqMhz) || rxFreqMhz;
     const colorCode = Number.isFinite(Number(prefs.hotspotColorCode)) ? Number(prefs.hotspotColorCode) : 1;
+    const hotspotZoneName = resolveHotspotZoneName(prefs.hotspotZoneName);
+    const hotspotCallsign = cleanSingleLine(prefs.hotspotCallsign, 16).toUpperCase() || null;
 
     // Prefer the user's curated Hotspot Talkgroup Builder list when any entries are enabled
     const savedCustomTgs = sanitizeHotspotTalkgroups(prefs.hotspotTalkgroups).filter((t) => t.enabled !== false);
@@ -3784,6 +3812,8 @@ export class ApiRouter {
         hotspotDmrId: prefs.hotspotDmrId,
         radioSpec,
         networkPrefixes: prefs.hotspotNetworkPrefixes,
+        zoneName: hotspotZoneName,
+        callsign: hotspotCallsign,
       });
       if (customChannels.length > 0) {
         return { channels: customChannels, notice: null };
@@ -3803,10 +3833,12 @@ export class ApiRouter {
         radioSpec,
         networkPrefixes: prefs.hotspotNetworkPrefixes,
         defaultTalkgroupsSpec: prefs.defaultDmrTalkgroups,
+        zoneName: hotspotZoneName,
+        callsign: hotspotCallsign,
       }),
       notice: {
         level,
-        message: `Personal Hotspot (My Hotspot) used your default talkgroups — ${reason}`,
+        message: `Personal Hotspot (${hotspotZoneName}) used your default talkgroups — ${reason}`,
       },
     });
 
@@ -3838,13 +3870,15 @@ export class ApiRouter {
         networkPrefixes: prefs.hotspotNetworkPrefixes,
         useFallbackIfEmpty: true,
         defaultTalkgroupsSpec: prefs.defaultDmrTalkgroups,
+        zoneName: hotspotZoneName,
+        callsign: hotspotCallsign,
       });
       if (syncRes.usedFallback) {
         return {
           channels: syncRes.channels,
           notice: {
             level: "info",
-            message: `Personal Hotspot (My Hotspot) used your default talkgroups — ${network === "TGIF" ? "TGIF" : "BrandMeister"} hotspot ${hotspotDmrId} is reachable with 0 static talkgroups configured.`,
+            message: `Personal Hotspot (${hotspotZoneName}) used your default talkgroups — ${network === "TGIF" ? "TGIF" : "BrandMeister"} hotspot ${hotspotDmrId} is reachable with 0 static talkgroups configured.`,
           },
         };
       }
@@ -3915,7 +3949,16 @@ export class ApiRouter {
     } else {
       parsed = sanitizeHotspotTalkgroups(rawList);
     }
-    const nextPrefs = { ...this.workspace.prefsMgr.preferences, hotspotTalkgroups: parsed };
+    const curPrefs = this.workspace.prefsMgr.preferences;
+    const nextPrefs = { ...curPrefs, hotspotTalkgroups: parsed };
+    const hsZoneIn = body.hotspotZoneName ?? body.hotspot_zone_name;
+    if (hsZoneIn !== undefined && hsZoneIn !== null) {
+      nextPrefs.hotspotZoneName = resolveHotspotZoneName(String(hsZoneIn));
+    }
+    const hsCallIn = body.hotspotCallsign ?? body.hotspot_callsign;
+    if (hsCallIn !== undefined && hsCallIn !== null) {
+      nextPrefs.hotspotCallsign = cleanSingleLine(hsCallIn, 16).toUpperCase();
+    }
     this.workspace.prefsMgr.savePreferences(nextPrefs);
     return {
       saved: true,
@@ -4014,13 +4057,30 @@ export class ApiRouter {
    * (either updating/appending to the active plan or generating a dedicated standalone hotspot plan).
    */
   private handleBuildHotspotTalkgroups(body: Record<string, unknown>): Record<string, unknown> {
-    const prefs = this.workspace.prefsMgr.preferences;
+    let prefs = this.workspace.prefsMgr.preferences;
     const rawList = body.talkgroups ?? body.hotspotTalkgroups ?? body.hotspot_talkgroups;
     const sanitizedList =
       rawList !== undefined ? sanitizeHotspotTalkgroups(rawList) : sanitizeHotspotTalkgroups(prefs.hotspotTalkgroups);
 
-    if (rawList !== undefined) {
-      this.workspace.prefsMgr.savePreferences({ ...prefs, hotspotTalkgroups: sanitizedList });
+    const hsZoneIn = body.hotspotZoneName ?? body.hotspot_zone_name;
+    const hsCallIn = body.hotspotCallsign ?? body.hotspot_callsign;
+    const hotspotZoneName =
+      hsZoneIn !== undefined && hsZoneIn !== null
+        ? resolveHotspotZoneName(String(hsZoneIn))
+        : resolveHotspotZoneName(prefs.hotspotZoneName);
+    const hotspotCallsign =
+      hsCallIn !== undefined && hsCallIn !== null
+        ? cleanSingleLine(hsCallIn, 16).toUpperCase()
+        : cleanSingleLine(prefs.hotspotCallsign, 16).toUpperCase();
+
+    if (rawList !== undefined || hsZoneIn !== undefined || hsCallIn !== undefined) {
+      prefs = {
+        ...prefs,
+        hotspotTalkgroups: sanitizedList,
+        hotspotZoneName,
+        hotspotCallsign,
+      };
+      this.workspace.prefsMgr.savePreferences(prefs);
     }
 
     const enabledTgs = sanitizedList.filter((t) => t.enabled !== false);
@@ -4060,13 +4120,16 @@ export class ApiRouter {
       hotspotDmrId: prefs.hotspotDmrId,
       radioSpec,
       networkPrefixes: prefs.hotspotNetworkPrefixes,
+      zoneName: hotspotZoneName,
+      callsign: hotspotCallsign || null,
     });
 
     const uniqueNetworks = Array.from(new Set(enabledTgs.map((t) => t.network || "BrandMeister")));
+    const zoneSlug = hotspotZoneName.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "my_hotspot";
 
     if (!standaloneRequested && sess.codeplug && sess.recipe && sess.radio_spec) {
-      sess.pushUndo(`Build My Hotspot (${builtChannels.length} TGs)`);
-      const kept = sess.codeplug.channels.filter((c) => c.zoneName !== HOTSPOT_ZONE_NAME);
+      sess.pushUndo(`Build ${hotspotZoneName} (${builtChannels.length} TGs)`);
+      const kept = sess.codeplug.channels.filter((c) => !isHotspotChannel(c, hotspotZoneName));
       const combined = renumberChannels([...kept, ...builtChannels], sess.radio_spec.startChannel);
       sess.codeplug = { name: sess.codeplug.name, channels: combined };
       sess.hotspot_channels = builtChannels;
@@ -4088,11 +4151,11 @@ export class ApiRouter {
       const bands = Array.from(new Set(renumbered.map((c) => channelBand(c.rxFreq))));
       const hsRecipe: RadioPlannerRecipe = {
         version: "1.0",
-        name: "My Hotspot",
+        name: hotspotZoneName,
         mode: "PROXIMITY_SEARCH",
         description: `Custom ${mode === "duplex" ? "Duplex" : "Simplex"} Hotspot (${uniqueNetworks.join(", ")}) — ${renumbered.length} talkgroups`,
         corridor: null,
-        proximity: { center_location: "Personal Hotspot", radius_miles: 5 },
+        proximity: { center_location: hotspotZoneName, radius_miles: 5 },
         aviation: null,
         radio_target: {
           radio_id: radioSpec.id,
@@ -4104,17 +4167,17 @@ export class ApiRouter {
           programmer_format: radioSpec.programmerType,
         },
         sequence_order: ["MY_HOTSPOT"],
-        export: { output_dir: "exports", filename_pattern: "my_hotspot.csv" },
+        export: { output_dir: "exports", filename_pattern: `${zoneSlug}.csv` },
       };
       sess.recipe = hsRecipe;
       sess.radio_spec = radioSpec;
-      sess.codeplug = { name: "My Hotspot", channels: renumbered };
+      sess.codeplug = { name: hotspotZoneName, channels: renumbered };
       sess.primary_channels = renumbered;
       sess.raw_channels = renumbered;
       sess.hotspot_channels = renumbered;
       const { bandCounts, mapChannels } = computeBandCountsAndMapChannels(renumbered, hsRecipe.radio_target.bands);
       sess.summary_data = {
-        title: `My Hotspot (DMR ${mode === "duplex" ? "Duplex" : "Simplex TS2"})`,
+        title: `${hotspotZoneName} (DMR ${mode === "duplex" ? "Duplex" : "Simplex TS2"})`,
         subtitle: `${uniqueNetworks.join(" / ")} @ ${rxFreqMhz.toFixed(4)} MHz CC ${colorCode} (${power}) • ${renumbered.length} TGs`,
         band_counts: bandCounts,
         states: [],
@@ -4131,14 +4194,15 @@ export class ApiRouter {
       sess.radio_spec || radioSpec,
     );
     const activePlan = this.serializeActivePlan(
-      `Built ${builtChannels.length} hotspot talkgroup${builtChannels.length === 1 ? "" : "s"} into "${HOTSPOT_ZONE_NAME}" (${uniqueNetworks.join(", ")}).`,
+      `Built ${builtChannels.length} hotspot talkgroup${builtChannels.length === 1 ? "" : "s"} into "${hotspotZoneName}" (${uniqueNetworks.join(", ")}).`,
     );
     return {
       ...activePlan,
       hotspotTalkgroups: sanitizedList,
       preferences: this.serializePreferences(),
       hotspot_build: {
-        zone_name: HOTSPOT_ZONE_NAME,
+        zone_name: hotspotZoneName,
+        callsign: resolveHotspotCallsign(hotspotCallsign, prefs.bmHotspotDmrId || prefs.tgifHotspotDmrId || prefs.hotspotDmrId),
         channel_count: builtChannels.length,
         networks: uniqueNetworks,
         mode,
@@ -4177,6 +4241,19 @@ export class ApiRouter {
     const colorCode = Number(body.color_code ?? body.hotspotColorCode ?? prefs.hotspotColorCode ?? 1);
     const tgPrefix = cleanSingleLine(body.tg_prefix ?? body.tgPrefix ?? "", 8) || null;
     const appendNetwork = body.append === true || body.merge_networks === true;
+    const hsZoneIn = body.hotspotZoneName ?? body.hotspot_zone_name;
+    const hsCallIn = body.hotspotCallsign ?? body.hotspot_callsign;
+    const hotspotZoneName =
+      hsZoneIn !== undefined && hsZoneIn !== null
+        ? resolveHotspotZoneName(String(hsZoneIn))
+        : resolveHotspotZoneName(prefs.hotspotZoneName);
+    const hotspotCallsign =
+      hsCallIn !== undefined && hsCallIn !== null
+        ? cleanSingleLine(hsCallIn, 16).toUpperCase()
+        : cleanSingleLine(prefs.hotspotCallsign, 16).toUpperCase();
+    if (hsZoneIn !== undefined || hsCallIn !== undefined) {
+      this.workspace.prefsMgr.savePreferences({ ...prefs, hotspotZoneName, hotspotCallsign });
+    }
 
     const sess = this.workspace.session;
     const fallbackSpec =
@@ -4203,6 +4280,8 @@ export class ApiRouter {
       networkPrefixes: prefs.hotspotNetworkPrefixes,
       useFallbackIfEmpty,
       defaultTalkgroupsSpec: prefs.defaultDmrTalkgroups,
+      zoneName: hotspotZoneName,
+      callsign: hotspotCallsign || null,
     });
 
     if (sess.codeplug && sess.recipe && sess.radio_spec) {
@@ -4210,9 +4289,9 @@ export class ApiRouter {
       const netLabel = network === "TGIF" ? "TGIF" : "BrandMeister";
       const kept = appendNetwork
         ? sess.codeplug.channels.filter(
-            (c) => !(c.zoneName === HOTSPOT_ZONE_NAME && (c.dmrNetwork || "").toLowerCase() === netLabel.toLowerCase()),
+            (c) => !(isHotspotChannel(c, hotspotZoneName) && (c.dmrNetwork || "").toLowerCase() === netLabel.toLowerCase()),
           )
-        : sess.codeplug.channels.filter((c) => c.zoneName !== HOTSPOT_ZONE_NAME);
+        : sess.codeplug.channels.filter((c) => !isHotspotChannel(c, hotspotZoneName));
       const combined = renumberChannels([...kept, ...syncRes.channels], sess.radio_spec.startChannel);
       sess.codeplug = { name: sess.codeplug.name, channels: combined };
       const keptHs = appendNetwork
@@ -4230,13 +4309,14 @@ export class ApiRouter {
       // Create a clean standalone hotspot plan if no active plan exists yet
       const renumbered = renumberChannels(syncRes.channels, fallbackSpec.startChannel);
       const bands = Array.from(new Set(renumbered.map((c) => channelBand(c.rxFreq))));
+      const zoneSlug = syncRes.zoneName.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "my_hotspot";
       const hsRecipe: RadioPlannerRecipe = {
         version: "1.0",
-        name: "My Hotspot",
+        name: syncRes.zoneName,
         mode: "PROXIMITY_SEARCH",
         description: `${network} ${mode === "duplex" ? "Duplex" : "Simplex"} Hotspot (${syncRes.hotspotDmrId}) — ${power} Power`,
         corridor: null,
-        proximity: { center_location: "Personal Hotspot", radius_miles: 5 },
+        proximity: { center_location: syncRes.zoneName, radius_miles: 5 },
         aviation: null,
         radio_target: {
           radio_id: fallbackSpec.id,
@@ -4248,16 +4328,16 @@ export class ApiRouter {
           programmer_format: fallbackSpec.programmerType,
         },
         sequence_order: ["ROUTE_PLAN"],
-        export: { output_dir: "exports", filename_pattern: "my_hotspot.csv" },
+        export: { output_dir: "exports", filename_pattern: `${zoneSlug}.csv` },
       };
       sess.recipe = hsRecipe;
       sess.radio_spec = fallbackSpec;
-      sess.codeplug = { name: "My Hotspot", channels: renumbered };
+      sess.codeplug = { name: syncRes.zoneName, channels: renumbered };
       sess.primary_channels = renumbered;
       sess.raw_channels = renumbered;
       const { bandCounts, mapChannels } = computeBandCountsAndMapChannels(renumbered, hsRecipe.radio_target.bands);
       sess.summary_data = {
-        title: `My Hotspot (DMR ${mode === "duplex" ? "Duplex" : "Simplex TS2"})`,
+        title: `${syncRes.zoneName} (DMR ${mode === "duplex" ? "Duplex" : "Simplex TS2"})`,
         subtitle: `${network} Hotspot ${syncRes.hotspotDmrId} @ ${rxFreqMhz.toFixed(4)} MHz CC ${colorCode} (${power})`,
         band_counts: bandCounts,
         states: [],
@@ -4271,12 +4351,14 @@ export class ApiRouter {
     const msg = `Synced ${syncRes.channels.length} ${network} hotspot talkgroup(s) into zone '${syncRes.zoneName}' (${syncRes.mode}, ${syncRes.power} power${syncRes.mode === "simplex" ? ", TS2" : ""}).`;
     return {
       ...this.serializeActivePlan(msg),
+      preferences: this.serializePreferences(),
       hotspot_sync: {
         network: syncRes.network,
         hotspot_dmr_id: syncRes.hotspotDmrId,
         mode: syncRes.mode,
         power: syncRes.power,
         zone_name: syncRes.zoneName,
+        callsign: resolveHotspotCallsign(hotspotCallsign, syncRes.hotspotDmrId),
         channel_count: syncRes.channels.length,
         contacts: syncRes.contacts,
         zone: syncRes.zone,

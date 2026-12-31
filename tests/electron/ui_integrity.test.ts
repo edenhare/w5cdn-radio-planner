@@ -521,8 +521,14 @@ describe("UI Integrity & Offline Assets", () => {
     expect(appJs).toContain("radCsvLineEnding");
     expect(appJs).toContain("prefCsvLineEnding");
     expect(html).toContain('id="inProximityZoneGrouping"');
+    expect(html).toContain('value="BY_RING_AND_CITY_SPLIT_DMR"');
+    expect(html).toContain('value="BY_CITY_SPLIT_DMR"');
     expect(html).toContain('value="BY_CITY"');
     expect(html).toContain('value="BY_RING"');
+    expect(html).toContain('id="prefHotspotZoneName"');
+    expect(html).toContain('id="prefHotspotCallsign"');
+    expect(html).toContain('id="dmrHsZoneName"');
+    expect(html).toContain('id="dmrHsCallsign"');
     expect(appJs).toContain("proximity_zone_grouping");
   });
 });
